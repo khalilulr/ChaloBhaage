@@ -1,0 +1,107 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// NOTE: citext is a PostgreSQL extension. Prisma maps it to String.
+// The actual citext column type and the UNIQUE index on lower(email) are
+// created via raw SQL in the migration file.
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id
+  email         String?   @unique // citext in DB – see migration
+  emailVerified Boolean   @default(false) @map("email_verified")
+  displayName   String    @map("display_name")
+  authProvider  String    @map("auth_provider")
+  providerSub   String?   @map("provider_sub")
+  passwordHash  String?   @map("password_hash")
+  premium       Boolean   @default(false)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  guestsMergedInto Guest[]
+
+  @@unique([authProvider, providerSub], name: "uq_auth_provider_sub")
+  @@map("users")
+}
+
+model Guest {
+  id         String    @id
+  deviceId   String    @map("device_id")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  mergedInto String?   @map("merged_into")
+  status     String    @default("active")
+
+  user User? @relation(fields: [mergedInto], references: [id])
+
+  @@index([deviceId])
+  @@map("guests")
+}
+
+model Session {
+  id          String    @id
+  familyId    String    @map("family_id")
+  subjectId   String    @map("subject_id")
+  subjectType String    @map("subject_type")
+  refreshHash String    @map("refresh_hash")
+  deviceId    String?   @map("device_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  revokedAt   DateTime? @map("revoked_at")
+
+  @@index([subjectId])
+  @@index([familyId])
+  @@map("sessions")
+}
+
+model MergeRequest {
+  id              String   @id
+  guestId         String   @map("guest_id")
+  userId          String   @map("user_id")
+  pendingServices String[] @map("pending_services")
+  state           String   @default("pending")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@map("merge_requests")
+}
+
+model IdempotencyKey {
+  key        String
+  scope      String
+  requestHash String  @map("request_hash")
+  response   Json
+  statusCode Int      @map("status_code")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@id([key, scope])
+  @@map("idempotency_keys")
+}
+
+model Outbox {
+  id          String    @id
+  topic       String
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  eventId     String   @id @map("event_id")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_events")
+}

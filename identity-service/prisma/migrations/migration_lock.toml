@@ -1,0 +1,2 @@
+# Required by Prisma Migrate — do not edit manually.
+provider = "postgresql"

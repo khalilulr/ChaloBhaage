@@ -1,0 +1,82 @@
+version: "3.9"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# ChaloBhaage · identity-service · local development stack
+# Usage:
+#   docker compose up --build          # start everything
+#   docker compose down -v             # tear down and remove volumes
+# ──────────────────────────────────────────────────────────────────────────────
+
+services:
+  # ── PostgreSQL 16 ─────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: identity-postgres
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity -d identity_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── RabbitMQ 3 (management UI on :15672) ──────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: identity-rabbitmq
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # ── identity-service ──────────────────────────────────────────────────────
+  identity:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: development
+    container_name: identity-service
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      NODE_ENV: development
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      # Hot-reload in dev: mount source, skip node_modules
+      - ./src:/app/src:ro
+      - ./prisma:/app/prisma:ro
+    command: >
+      sh -c "npx prisma migrate deploy && node dist/main"
+
+volumes:
+  pgdata:
+  rmqdata:

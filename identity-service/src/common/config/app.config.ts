@@ -1,0 +1,50 @@
+import { registerAs } from '@nestjs/config';
+
+export default registerAs('app', () => ({
+  port: parseInt(process.env.PORT ?? '3001', 10),
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  logLevel: process.env.LOG_LEVEL ?? 'info',
+
+  database: {
+    url: process.env.DATABASE_URL,
+  },
+
+  rabbitmq: {
+    url: process.env.RABBITMQ_URL,
+  },
+
+  jwt: {
+    privateKey: (process.env.JWT_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
+    publicKey: (process.env.JWT_PUBLIC_KEY ?? '').replace(/\\n/g, '\n'),
+    kid: process.env.JWT_KID ?? 'kid-1',
+    accessTokenTtlS: parseInt(process.env.ACCESS_TOKEN_TTL_S ?? '900', 10),
+    refreshTokenTtlDays: parseInt(process.env.REFRESH_TOKEN_TTL_DAYS ?? '30', 10),
+  },
+
+  guest: {
+    expiryDays: parseInt(process.env.GUEST_EXPIRY_DAYS ?? '30', 10),
+  },
+
+  argon2: {
+    memoryCost: parseInt(process.env.ARGON2_MEMORY_KIB ?? '65536', 10),
+    timeCost: parseInt(process.env.ARGON2_TIME_COST ?? '3', 10),
+    parallelism: parseInt(process.env.ARGON2_PARALLELISM ?? '4', 10),
+  },
+
+  google: {
+    clientIds: (process.env.GOOGLE_CLIENT_IDS ?? '').split(',').filter(Boolean),
+  },
+
+  apple: {
+    clientIds: (process.env.APPLE_CLIENT_IDS ?? '').split(',').filter(Boolean),
+  },
+
+  deletion: {
+    graceDays: parseInt(process.env.DELETION_GRACE_DAYS ?? '7', 10),
+  },
+
+  otel: {
+    serviceName: process.env.OTEL_SERVICE_NAME ?? 'identity-service',
+    exporterEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? '',
+  },
+}));
