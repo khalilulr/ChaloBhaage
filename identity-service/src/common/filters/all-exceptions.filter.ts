@@ -6,7 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { FastifyReply, FastifyRequest } from 'fastify';
+import { Request, Response } from 'express';
 import { AppException } from '../errors/app.exception';
 import { ErrorCode } from '../errors/error-codes';
 
@@ -20,9 +20,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
-    const reply = ctx.getResponse<FastifyReply>();
-    const request = ctx.getRequest<FastifyRequest>();
-    const traceId = (request.headers['x-trace-id'] as string) ?? '';
+    const res = ctx.getResponse<Response>();
+    const req = ctx.getRequest<Request>();
+    const traceId = (req.headers['x-trace-id'] as string) ?? '';
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code: string = ErrorCode.INTERNAL;
@@ -47,10 +47,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message = String(body);
       }
     } else {
-      this.logger.error('Unhandled exception', exception instanceof Error ? exception.stack : String(exception));
+      this.logger.error(
+        'Unhandled exception',
+        exception instanceof Error ? exception.stack : String(exception),
+      );
     }
 
-    reply.status(status).send({
+    res.status(status).json({
       data: null,
       error: { code, message, details, trace_id: traceId },
     });

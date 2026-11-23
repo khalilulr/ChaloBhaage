@@ -1,14 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import {
-  HealthCheck,
-  HealthCheckService,
-  PrismaHealthIndicator,
-  MicroserviceHealthIndicator,
-} from '@nestjs/terminus';
-import { Transport } from '@nestjs/microservices';
-import { ConfigService } from '@nestjs/config';
+import { HealthCheck, HealthCheckService, PrismaHealthIndicator } from '@nestjs/terminus';
 import { PrismaService } from '../prisma/prisma.service';
+import { RabbitMQHealthIndicator } from './indicators/rabbitmq.health';
 
 @ApiTags('Health')
 @Controller()
@@ -16,9 +10,8 @@ export class HealthController {
   constructor(
     private readonly health: HealthCheckService,
     private readonly prismaIndicator: PrismaHealthIndicator,
-    private readonly microserviceIndicator: MicroserviceHealthIndicator,
+    private readonly rabbitmqIndicator: RabbitMQHealthIndicator,
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
   ) {}
 
   /** Liveness: the process is up. */
@@ -35,13 +28,7 @@ export class HealthController {
   ready() {
     return this.health.check([
       () => this.prismaIndicator.pingCheck('postgres', this.prisma),
-      () =>
-        this.microserviceIndicator.pingCheck('rabbitmq', {
-          transport: Transport.RMQ,
-          options: {
-            urls: [this.config.get<string>('app.rabbitmq.url', 'amqp://localhost:5672')],
-          },
-        }),
+      () => this.rabbitmqIndicator.isHealthy('rabbitmq'),
     ]);
   }
 }
