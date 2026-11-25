@@ -1,0 +1,132 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// ChaloBhaage – activity-service Prisma schema
+// DB: PostgreSQL 16   ORM: Prisma 5   migrations: Prisma Migrate
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider      = "prisma-client-js"
+  // linux-musl-openssl-3.0.x is required for node:20-alpine Docker images
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums ─────────────────────────────────────────────────────────────────────
+
+enum ActivityType {
+  run
+  walk
+  treadmill
+}
+
+enum ActivityStatus {
+  pending       // just submitted; waiting for verification-service
+  verified      // verification-service approved
+  needs_review  // flagged; waiting for human or re-verification
+  rejected      // permanently rejected (terminal)
+}
+
+// ── Core tables ──────────────────────────────────────────────────────────────
+
+/// One activity (run / walk / treadmill session) submitted by a user.
+model Activity {
+  id                  String         @id                      // a_<ULID>
+  owner_id            String                                   // user ULID from identity-service
+  client_run_id       String         @unique                  // == Idempotency-Key; client-generated
+  activity_type       ActivityType
+  status              ActivityStatus @default(pending)
+  started_at          DateTime                                 // client clock, validated server-side
+  ended_at            DateTime
+  duration_s          Int                                      // ended_at - started_at in seconds (server)
+  distance_m          Float?                                   // server-computed haversine (null for treadmill)
+  reported_distance_m Float?                                   // client value – stored for cross-check only
+  elevation_gain_m    Float?
+  avg_pace_s_per_km   Float?                                   // null if distance_m == 0 or treadmill
+  polyline            String?                                  // Douglas-Peucker encoded polyline (run/walk)
+  track_ref           String?                                  // S3 key: tracks/{yyyy}/{mm}/{id}.json.gz
+  estimated_coins     Int            @default(0)              // stub: round(km * ESTIMATED_COINS_PER_KM)
+  device_model        String?        @db.VarChar(120)
+  app_version         String?        @db.VarChar(40)
+  created_at          DateTime       @default(now())
+  updated_at          DateTime       @updatedAt
+  deleted_at          DateTime?                               // soft-delete
+
+  splits   Split[]
+  outcome  ActivityOutcome?
+
+  @@index([owner_id, started_at(sort: Desc), id(sort: Desc)]) // base index; partial WHERE deleted_at IS NULL added in raw migration
+  @@index([status])
+  @@index([created_at])                                        // used by reaper & retention jobs
+  @@map("activities")
+}
+
+/// Per-kilometre split times (runs only; walks and treadmill have no splits).
+model Split {
+  id          Int      @id @default(autoincrement())
+  activity_id String
+  km_index    Int                                              // 1-based kilometre number
+  split_s     Int                                             // seconds for this kilometre
+  activity    Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
+
+  @@unique([activity_id, km_index])
+  @@map("splits")
+}
+
+/// Outcome written by the event consumer when verification-service responds.
+model ActivityOutcome {
+  id          Int      @id @default(autoincrement())
+  activity_id String   @unique
+  event_id    String   @unique                               // idempotency – the event_id that wrote this row
+  verified    Boolean
+  reason      String?  @db.Text
+  decided_at  DateTime
+  created_at  DateTime @default(now())
+  activity    Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
+
+  @@map("activity_outcomes")
+}
+
+// ── Idempotency cache ────────────────────────────────────────────────────────
+
+/// Stores the first response for each Idempotency-Key (24 h TTL enforced by reaper job).
+model IdempotencyRecord {
+  key          String   @id @db.VarChar(128)
+  status_code  Int
+  response_body Json
+  created_at   DateTime @default(now())
+  expires_at   DateTime
+
+  @@index([expires_at])
+  @@map("idempotency_records")
+}
+
+// ── Transactional outbox ─────────────────────────────────────────────────────
+
+/// Events written in the same transaction as the data change; published to RabbitMQ by the relay.
+model Outbox {
+  id           String    @id                // ev_<ULID>
+  event_type   String    @db.VarChar(100)  // e.g. activity.submitted
+  routing_key  String    @db.VarChar(200)
+  payload      Json
+  created_at   DateTime  @default(now())
+  published_at DateTime?
+  error        String?   @db.Text          // last relay error (if any)
+  attempts     Int       @default(0)
+
+  // partial index "WHERE published_at IS NULL" added in raw migration
+  @@index([created_at])
+  @@map("outbox")
+}
+
+// ── Event deduplication ──────────────────────────────────────────────────────
+
+/// Records event_id of every consumed event so consumers can skip replays.
+model ProcessedEvent {
+  event_id     String   @id               // the event_id from the envelope
+  processed_at DateTime @default(now())
+
+  @@map("processed_events")
+}
