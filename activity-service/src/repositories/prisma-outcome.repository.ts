@@ -24,16 +24,24 @@ export class PrismaOutcomeRepository implements OutcomeRepository {
     });
   }
 
-  async upsertLevel(
+  async upsertLevelOutcome(
     activityId: string,
-    level: number,
+    levelCleared: boolean,
+    newLevel: number | null,
     tx?: Prisma.TransactionClient,
   ): Promise<ActivityOutcome> {
     const db = this.client(tx);
     return db.activityOutcome.upsert({
       where: { activity_id: activityId },
-      create: { activity_id: activityId, level },
-      update: { level },
+      create: {
+        activity_id: activityId,
+        level_cleared: levelCleared,
+        new_level: newLevel,
+      },
+      update: {
+        level_cleared: levelCleared,
+        new_level: newLevel,
+      },
     });
   }
 

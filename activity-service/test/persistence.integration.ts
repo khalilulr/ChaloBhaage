@@ -415,7 +415,7 @@ describe('Activity Service Persistence (Testcontainers Postgres + MinIO)', () =>
     expect(await env.prisma.activity.count()).toBe(0);
   });
 
-  it('OutcomeRepository upserts coins_awarded and level independently in either order', async () => {
+  it('OutcomeRepository upserts coins_awarded and level_cleared/new_level independently in either order', async () => {
     const a1 = await env.persistenceService.saveNewActivity(
       makeRunInput({ client_run_id: 'out-order-1' }),
     );
@@ -425,18 +425,20 @@ describe('Activity Service Persistence (Testcontainers Postgres + MinIO)', () =>
     if (a1.status !== 'created' || a2.status !== 'created') throw new Error('expected created');
 
     await env.outcomeRepo.upsertCoinsAwarded(a1.activity.id, 42);
-    await env.outcomeRepo.upsertLevel(a1.activity.id, 7);
+    await env.outcomeRepo.upsertLevelOutcome(a1.activity.id, true, 7);
 
-    await env.outcomeRepo.upsertLevel(a2.activity.id, 7);
+    await env.outcomeRepo.upsertLevelOutcome(a2.activity.id, true, 7);
     await env.outcomeRepo.upsertCoinsAwarded(a2.activity.id, 42);
 
     const o1 = await env.outcomeRepo.findByActivityId(a1.activity.id);
     const o2 = await env.outcomeRepo.findByActivityId(a2.activity.id);
 
     expect(o1?.coins_awarded).toBe(42);
-    expect(o1?.level).toBe(7);
+    expect(o1?.level_cleared).toBe(true);
+    expect(o1?.new_level).toBe(7);
     expect(o2?.coins_awarded).toBe(42);
-    expect(o2?.level).toBe(7);
+    expect(o2?.level_cleared).toBe(true);
+    expect(o2?.new_level).toBe(7);
   });
 
   it('OutboxRepository FOR UPDATE SKIP LOCKED ensures two concurrent workers never claim the same row', async () => {

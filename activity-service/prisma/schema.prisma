@@ -79,19 +79,14 @@ model Split {
   @@map("splits")
 }
 
-/// Outcome populated asynchronously as coins.credited / level.cleared / verification events arrive.
+/// Outcome populated asynchronously as coins.credited / level.cleared events arrive.
 model ActivityOutcome {
-  id            Int       @id @default(autoincrement())
-  activity_id   String    @unique
-  event_id      String?   @unique
-  verified      Boolean?
-  reason        String?   @db.Text
-  decided_at    DateTime?
+  activity_id   String   @id
   coins_awarded Int?
-  level         Int?
-  created_at    DateTime  @default(now())
-  updated_at    DateTime  @updatedAt
-  activity      Activity  @relation(fields: [activity_id], references: [id], onDelete: Cascade)
+  level_cleared Boolean?
+  new_level     Int?
+  updated_at    DateTime @updatedAt
+  activity      Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
 
   @@map("activity_outcomes")
 }

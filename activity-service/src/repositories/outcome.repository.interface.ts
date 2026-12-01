@@ -9,9 +9,10 @@ export interface OutcomeRepository {
     tx?: Prisma.TransactionClient,
   ): Promise<ActivityOutcome>;
 
-  upsertLevel(
+  upsertLevelOutcome(
     activityId: string,
-    level: number,
+    levelCleared: boolean,
+    newLevel: number | null,
     tx?: Prisma.TransactionClient,
   ): Promise<ActivityOutcome>;
 
