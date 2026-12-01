@@ -36,8 +36,10 @@ model Activity {
   id                  String         @id                      // a_<ULID>
   owner_id            String                                   // user ULID from identity-service
   client_run_id       String         @unique                  // == Idempotency-Key; client-generated
+  payload_hash        String         @db.VarChar(64)          // SHA-256 of canonical request for idempotency
   activity_type       ActivityType
   status              ActivityStatus @default(pending)
+  last_event_at       DateTime?                                // occurred_at of latest verification event applied
   started_at          DateTime                                 // client clock, validated server-side
   ended_at            DateTime
   duration_s          Int                                      // ended_at - started_at in seconds (server)
@@ -87,20 +89,6 @@ model ActivityOutcome {
   activity    Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
 
   @@map("activity_outcomes")
-}
-
-// ── Idempotency cache ────────────────────────────────────────────────────────
-
-/// Stores the first response for each Idempotency-Key (24 h TTL enforced by reaper job).
-model IdempotencyRecord {
-  key          String   @id @db.VarChar(128)
-  status_code  Int
-  response_body Json
-  created_at   DateTime @default(now())
-  expires_at   DateTime
-
-  @@index([expires_at])
-  @@map("idempotency_records")
 }
 
 // ── Transactional outbox ─────────────────────────────────────────────────────

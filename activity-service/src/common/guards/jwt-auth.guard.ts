@@ -1,9 +1,4 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { AppConfig } from '../config/app.config';
@@ -26,7 +21,7 @@ export class JwtAuthGuard implements CanActivate {
     if (!this.jwks) {
       this.jwks = createRemoteJWKSet(new URL(this.config.identityJwksUrl), {
         cacheMaxAge: 15 * 60 * 1000, // 15 minutes
-        cooldownDuration: 30_000,     // retry cooldown 30 s
+        cooldownDuration: 30_000, // retry cooldown 30 s
       });
     }
     return this.jwks;

@@ -1,9 +1,19 @@
 /**
- * Average pace in seconds per kilometre.
- * Returns null if distance is 0 or undefined (treadmill).
+ * Computes average pace in seconds per kilometre.
+ * Returns null when distance is 0, negative, or missing (e.g. stationary / treadmill without GPS).
  */
-export function computePace(durationS: number, distanceM: number | null | undefined): number | null {
-  if (!distanceM || distanceM === 0) return null;
+export function computeAvgPace(
+  durationS: number,
+  distanceM: number | null | undefined,
+): number | null {
+  if (
+    distanceM === null ||
+    distanceM === undefined ||
+    !Number.isFinite(distanceM) ||
+    distanceM <= 0
+  ) {
+    return null;
+  }
   const km = distanceM / 1000;
   return durationS / km;
 }

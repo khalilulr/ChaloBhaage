@@ -12,8 +12,10 @@ CREATE TABLE "activities" (
   "id"                  TEXT            NOT NULL,
   "owner_id"            TEXT            NOT NULL,
   "client_run_id"       TEXT            NOT NULL,
+  "payload_hash"        VARCHAR(64)     NOT NULL,
   "activity_type"       "ActivityType"  NOT NULL,
   "status"              "ActivityStatus" NOT NULL DEFAULT 'pending',
+  "last_event_at"       TIMESTAMPTZ,
   "started_at"          TIMESTAMPTZ     NOT NULL,
   "ended_at"            TIMESTAMPTZ     NOT NULL,
   "duration_s"          INTEGER         NOT NULL,
@@ -83,19 +85,6 @@ CREATE TABLE "activity_outcomes" (
   CONSTRAINT "activity_outcomes_activity_fkey" FOREIGN KEY ("activity_id")
     REFERENCES "activities" ("id") ON DELETE CASCADE
 );
-
--- ── idempotency_records ───────────────────────────────────────────────────────
-CREATE TABLE "idempotency_records" (
-  "key"           VARCHAR(128) NOT NULL,
-  "status_code"   INTEGER      NOT NULL,
-  "response_body" JSONB        NOT NULL,
-  "created_at"    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-  "expires_at"    TIMESTAMPTZ  NOT NULL,
-
-  CONSTRAINT "idempotency_records_pkey" PRIMARY KEY ("key")
-);
-
-CREATE INDEX "idempotency_records_expires_at_idx" ON "idempotency_records" ("expires_at");
 
 -- ── outbox ────────────────────────────────────────────────────────────────────
 CREATE TABLE "outbox" (

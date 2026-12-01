@@ -1,42 +1,46 @@
-import { TrackPoint } from '../geo/distance';
+import { Split, TrackPoint } from '../types';
+import { DEFAULT_MAX_ACCURACY_M, filterAccuratePoints } from '../geo/distance';
 import { haversineMetres } from '../geo/haversine';
 
-export interface Split {
-  km_index: number; // 1-based
-  split_s: number;  // seconds for this kilometre
-}
-
 /**
- * Compute per-kilometre splits from a GPS track.
- * Only called for runs (not walks, not treadmill).
- * Full implementation with edge-case tests in Step 2.
+ * Computes per-kilometre splits (runs only) from a GPS track.
+ * Uses linear interpolation at exact 1000 m marks; omits any partial final km.
+ * Cumulative flooring guarantees that the sum of split_s never exceeds track duration.
  */
-export function computeSplits(points: TrackPoint[]): Split[] {
-  if (points.length < 2) return [];
+export function computeSplits(
+  points: readonly TrackPoint[],
+  maxAccuracyM = DEFAULT_MAX_ACCURACY_M,
+): Split[] {
+  const { kept } = filterAccuratePoints(points, maxAccuracyM);
+  if (kept.length < 2) {
+    return [];
+  }
 
+  const startTime = kept[0].t;
   const splits: Split[] = [];
   let accumulated = 0;
   let kmIndex = 1;
-  let segStart = points[0].ts;
-  let prev = points[0];
+  let prevCumulativeS = 0;
 
-  for (let i = 1; i < points.length; i++) {
-    const curr = points[i];
-    const d = haversineMetres(prev.lat, prev.lon, curr.lat, curr.lon);
-    accumulated += d;
+  for (let i = 1; i < kept.length; i++) {
+    const prev = kept[i - 1];
+    const curr = kept[i];
+    const segDist = haversineMetres(prev.lat, prev.lng, curr.lat, curr.lng);
+    const prevAccumulated = accumulated;
+    accumulated += segDist;
 
-    while (accumulated >= kmIndex * 1000) {
-      // Interpolate timestamp at the exact kilometre boundary
-      const excess = accumulated - kmIndex * 1000;
-      const segD = haversineMetres(prev.lat, prev.lon, curr.lat, curr.lon);
-      const fraction = segD > 0 ? (d - excess) / segD : 1;
-      const kmTime = prev.ts + (curr.ts - prev.ts) * fraction;
-      splits.push({ km_index: kmIndex, split_s: Math.round(kmTime - segStart) });
-      segStart = kmTime;
-      kmIndex++;
+    while (accumulated >= kmIndex * 1000 && segDist > 0) {
+      const targetDist = kmIndex * 1000;
+      const distIntoSeg = targetDist - prevAccumulated;
+      const fraction = Math.min(1, Math.max(0, distIntoSeg / segDist));
+      const kmElapsedS = prev.t - startTime + (curr.t - prev.t) * fraction;
+      const cumulativeS = Math.floor(kmElapsedS);
+      const splitS = Math.max(0, cumulativeS - prevCumulativeS);
+
+      splits.push({ km_index: kmIndex, split_s: splitS });
+      prevCumulativeS = cumulativeS;
+      kmIndex += 1;
     }
-
-    prev = curr;
   }
 
   return splits;

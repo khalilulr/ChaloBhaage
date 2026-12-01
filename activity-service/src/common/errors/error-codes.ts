@@ -7,11 +7,12 @@ export const ErrorCode = {
   UNAUTHORIZED: 'UNAUTHORIZED',
   // ── 403 ──────────────────────────────────────────────────────────────────
   FORBIDDEN: 'FORBIDDEN',
-  ACCOUNT_REQUIRED: 'ACCOUNT_REQUIRED',       // guest tried to submit (guests must upgrade)
+  ACCOUNT_REQUIRED: 'ACCOUNT_REQUIRED', // guest tried to submit (guests must upgrade)
   // ── 404 ──────────────────────────────────────────────────────────────────
   NOT_FOUND: 'NOT_FOUND',
   // ── 409 ──────────────────────────────────────────────────────────────────
   CLIENT_RUN_ID_TAKEN: 'CLIENT_RUN_ID_TAKEN', // duplicate client_run_id from a different owner
+  IDEMPOTENCY_CONFLICT: 'IDEMPOTENCY_CONFLICT', // same owner & client_run_id with different payload
   // ── 413 ──────────────────────────────────────────────────────────────────
   TRACK_TOO_LARGE: 'TRACK_TOO_LARGE',
   // ── 415 ──────────────────────────────────────────────────────────────────

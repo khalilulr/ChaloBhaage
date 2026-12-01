@@ -35,7 +35,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
-      message = typeof body === 'string' ? body : (body as { message?: string }).message ?? message;
+      message =
+        typeof body === 'string' ? body : ((body as { message?: string }).message ?? message);
       code = ErrorCode.INTERNAL_ERROR;
     } else {
       this.logger.error(

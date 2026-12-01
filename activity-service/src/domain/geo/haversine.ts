@@ -3,12 +3,7 @@
  * Returns distance in metres.
  * Full implementation with property tests in Step 2.
  */
-export function haversineMetres(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
+export function haversineMetres(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6_371_000; // Earth radius metres
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);

@@ -45,6 +45,14 @@ export class AppException extends HttpException {
     );
   }
 
+  static idempotencyConflict(): AppException {
+    return new AppException(
+      ErrorCode.IDEMPOTENCY_CONFLICT,
+      'Idempotency-Key / client_run_id was already used with a different payload.',
+      HttpStatus.CONFLICT,
+    );
+  }
+
   static trackTooLarge(limitBytes: number): AppException {
     return new AppException(
       ErrorCode.TRACK_TOO_LARGE,

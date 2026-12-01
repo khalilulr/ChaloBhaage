@@ -1,6 +1,6 @@
-import { TrackPoint } from '../geo/distance';
+import { TrackPoint } from '../types';
 
-/** Errors thrown by the track validator. */
+/** Domain error thrown by track validation. */
 export class TrackValidationError extends Error {
   constructor(
     public readonly code: string,
@@ -12,37 +12,129 @@ export class TrackValidationError extends Error {
 }
 
 export interface TrackValidationOptions {
-  maxPoints: number;
-  maxUncompressedBytes: number;
+  minPoints?: number;
+  maxPoints?: number;
+  maxUncompressedBytes?: number;
+  /** Maximum accepted accuracy value at ingestion (points > 50 m are dropped from distance). */
+  maxAccuracyInputM?: number;
 }
 
+const DEFAULT_MIN_POINTS = 2;
+const DEFAULT_MAX_POINTS = 100_000;
+const DEFAULT_MAX_UNCOMPRESSED_BYTES = 20_971_520;
+const DEFAULT_MAX_ACCURACY_INPUT_M = 10_000;
+
 /**
- * Validates a decoded track array.
- * Full implementation with property tests in Step 2.
+ * Validates raw track JSON payload and every GPS sample.
+ * Rules: 2..100000 points, valid lat [-90, 90] and lng [-180, 180],
+ * strictly increasing finite t (>= 0), acc in [0, 10000] if provided,
+ * finite alt if provided.
  */
 export function validateTrack(
   points: unknown,
-  raw: Buffer,
-  opts: TrackValidationOptions,
+  opts: TrackValidationOptions = {},
+  rawBytes?: number,
 ): TrackPoint[] {
-  if (!Array.isArray(points)) {
-    throw new TrackValidationError('INVALID_FORMAT', 'Track must be a JSON array.');
-  }
+  const minPoints = opts.minPoints ?? DEFAULT_MIN_POINTS;
+  const maxPoints = opts.maxPoints ?? DEFAULT_MAX_POINTS;
+  const maxUncompressedBytes = opts.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES;
+  const maxAccuracyInputM = opts.maxAccuracyInputM ?? DEFAULT_MAX_ACCURACY_INPUT_M;
 
-  if (raw.length > opts.maxUncompressedBytes) {
+  if (rawBytes !== undefined && rawBytes > maxUncompressedBytes) {
     throw new TrackValidationError(
-      'TOO_LARGE',
-      `Uncompressed track exceeds ${opts.maxUncompressedBytes} bytes.`,
+      'TRACK_TOO_LARGE',
+      `Uncompressed track (${rawBytes} bytes) exceeds ${maxUncompressedBytes} bytes.`,
     );
   }
 
-  if (points.length > opts.maxPoints) {
+  if (!Array.isArray(points)) {
+    throw new TrackValidationError('INVALID_TRACK_FORMAT', 'Track must be an array of points.');
+  }
+
+  if (points.length < minPoints) {
+    throw new TrackValidationError(
+      'TOO_FEW_POINTS',
+      `Track has ${points.length} point(s); minimum is ${minPoints}.`,
+    );
+  }
+
+  if (points.length > maxPoints) {
     throw new TrackValidationError(
       'TOO_MANY_POINTS',
-      `Track has ${points.length} points; maximum is ${opts.maxPoints}.`,
+      `Track has ${points.length} points; maximum is ${maxPoints}.`,
     );
   }
 
-  // TODO Step 2: validate each point's shape and coordinate bounds
-  return points as TrackPoint[];
+  const validated: TrackPoint[] = new Array(points.length);
+  let prevT = -Infinity;
+
+  for (let i = 0; i < points.length; i++) {
+    const raw = points[i] as Record<string, unknown> | null;
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new TrackValidationError('INVALID_POINT', `Point at index ${i} must be an object.`);
+    }
+
+    const lat = raw.lat;
+    const lng = raw.lng;
+    const t = raw.t;
+    const acc = raw.acc;
+    const alt = raw.alt;
+
+    if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+      throw new TrackValidationError(
+        'INVALID_LATITUDE',
+        `Point ${i} has invalid lat: must be in [-90, 90].`,
+      );
+    }
+
+    if (typeof lng !== 'number' || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      throw new TrackValidationError(
+        'INVALID_LONGITUDE',
+        `Point ${i} has invalid lng: must be in [-180, 180].`,
+      );
+    }
+
+    if (typeof t !== 'number' || !Number.isFinite(t) || t < 0) {
+      throw new TrackValidationError(
+        'INVALID_TIMESTAMP',
+        `Point ${i} has invalid t: must be a finite number >= 0.`,
+      );
+    }
+
+    if (i > 0 && t <= prevT) {
+      throw new TrackValidationError(
+        'NON_INCREASING_TIMESTAMP',
+        `Point ${i} timestamp t=${t} is not strictly greater than previous t=${prevT}.`,
+      );
+    }
+    prevT = t;
+
+    if (acc !== undefined) {
+      if (typeof acc !== 'number' || !Number.isFinite(acc) || acc < 0 || acc > maxAccuracyInputM) {
+        throw new TrackValidationError(
+          'INVALID_ACCURACY',
+          `Point ${i} has invalid acc: must be in [0, ${maxAccuracyInputM}].`,
+        );
+      }
+    }
+
+    if (alt !== undefined) {
+      if (typeof alt !== 'number' || !Number.isFinite(alt)) {
+        throw new TrackValidationError(
+          'INVALID_ALTITUDE',
+          `Point ${i} has invalid alt: must be a finite number.`,
+        );
+      }
+    }
+
+    validated[i] = {
+      lat,
+      lng,
+      t,
+      ...(acc !== undefined ? { acc } : {}),
+      ...(alt !== undefined ? { alt } : {}),
+    };
+  }
+
+  return validated;
 }
