@@ -105,7 +105,7 @@ describe('Validation Domain (TrackValidator & ActivityValidator)', () => {
       ).toThrow('not strictly greater');
     });
 
-    it('enforces acc range [0, maxAccuracyInputM] when provided', () => {
+    it('enforces acc range [0, maxAccuracyInputM] (default 1000 m) when provided', () => {
       expect(() =>
         validateTrack([
           { lat: 0, lng: 0, t: 0, acc: -0.1 },
@@ -114,14 +114,14 @@ describe('Validation Domain (TrackValidator & ActivityValidator)', () => {
       ).toThrow('invalid acc');
       expect(() =>
         validateTrack([
-          { lat: 0, lng: 0, t: 0, acc: 10_001 },
+          { lat: 0, lng: 0, t: 0, acc: 1_001 },
           { lat: 0, lng: 0, t: 1 },
         ]),
       ).toThrow('invalid acc');
-      // acc > 50 m is still accepted at ingestion (dropped later by distance filter)
+      // acc in (50, 1000] is accepted at ingestion (dropped later from distance)
       expect(
         validateTrack([
-          { lat: 0, lng: 0, t: 0, acc: 80 },
+          { lat: 0, lng: 0, t: 0, acc: 1000 },
           { lat: 0, lng: 0, t: 1, acc: 0 },
         ]),
       ).toHaveLength(2);
@@ -236,6 +236,46 @@ describe('Validation Domain (TrackValidator & ActivityValidator)', () => {
           { now },
         ),
       ).toThrow('duration_s');
+    });
+
+    it('allows duration_s shorter than (ended_at - started_at) but rejects exceeding by > 5 s', () => {
+      // Window is 1740 s: paused shorter duration (1200 s) is valid across run, walk, treadmill
+      expect(validateActivity({ ...baseRunInput(), duration_s: 1200 }, { now }).duration_s).toBe(
+        1200,
+      );
+      expect(
+        validateActivity(
+          { ...baseRunInput(), activity_type: 'walk', steps: 1000, duration_s: 1200 },
+          { now },
+        ).duration_s,
+      ).toBe(1200);
+      // Up to +5 s clock rounding tolerance is allowed
+      expect(validateActivity({ ...baseRunInput(), duration_s: 1745 }, { now }).duration_s).toBe(
+        1745,
+      );
+
+      // Exceeding (ended_at - started_at) by > 5 s throws VALIDATION_FAILED
+      for (const payload of [
+        { ...baseRunInput(), duration_s: 1746 },
+        { ...baseRunInput(), activity_type: 'walk', steps: 1000, duration_s: 1746 },
+        {
+          activity_type: 'treadmill',
+          client_run_id: 'treadmill-1234',
+          started_at: startedAt,
+          ended_at: endedAt,
+          source: 'manual',
+          distance_m: 3000,
+          duration_s: 1746,
+        },
+      ]) {
+        try {
+          validateActivity(payload, { now });
+          fail('Expected ActivityValidationError');
+        } catch (err) {
+          expect(err).toBeInstanceOf(ActivityValidationError);
+          expect((err as ActivityValidationError).code).toBe('VALIDATION_FAILED');
+        }
+      }
     });
 
     it('enforces distance between 0 and 250000 metres', () => {

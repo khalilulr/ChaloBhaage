@@ -22,12 +22,12 @@ export interface TrackValidationOptions {
 const DEFAULT_MIN_POINTS = 2;
 const DEFAULT_MAX_POINTS = 100_000;
 const DEFAULT_MAX_UNCOMPRESSED_BYTES = 20_971_520;
-const DEFAULT_MAX_ACCURACY_INPUT_M = 10_000;
+const DEFAULT_MAX_ACCURACY_INPUT_M = 1_000;
 
 /**
  * Validates raw track JSON payload and every GPS sample.
  * Rules: 2..100000 points, valid lat [-90, 90] and lng [-180, 180],
- * strictly increasing finite t (>= 0), acc in [0, 10000] if provided,
+ * strictly increasing finite t (>= 0), acc in [0, 1000] if provided,
  * finite alt if provided.
  */
 export function validateTrack(

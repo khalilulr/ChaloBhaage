@@ -73,7 +73,9 @@ describe('Fixtures Loader (GPX) & Synthetic Track Generators', () => {
       const fixtures = loadRealGpxFixtures(realDir);
 
       if (fixtures.length === 0) {
-        // No real GPX files present in test/fixtures/real/; synthetic suite covers validation.
+        console.warn(
+          `[WARN] No real GPX fixtures found in ${realDir}; skipping real GPX assertions and using synthetic tracks only.`,
+        );
         expect(fixtures).toEqual([]);
         return;
       }

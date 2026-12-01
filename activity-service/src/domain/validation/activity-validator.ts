@@ -110,9 +110,10 @@ export function validateActivity(
     );
   }
 
-  const derivedDurationS = Math.round((endedAt.getTime() - startedAt.getTime()) / 1000);
+  const windowDurationS = (endedAt.getTime() - startedAt.getTime()) / 1000;
+  const derivedDurationS = Math.round(windowDurationS);
   const durationS =
-    activityType === 'treadmill' && input.duration_s !== undefined && input.duration_s !== null
+    input.duration_s !== undefined && input.duration_s !== null
       ? input.duration_s
       : derivedDurationS;
 
@@ -125,6 +126,13 @@ export function validateActivity(
     throw new ActivityValidationError(
       'INVALID_DURATION',
       `duration_s must be between 1 and ${maxDurationS} seconds.`,
+    );
+  }
+
+  if (durationS > windowDurationS + 5) {
+    throw new ActivityValidationError(
+      'VALIDATION_FAILED',
+      'duration_s must not exceed (ended_at - started_at) by more than 5 seconds.',
     );
   }
 
@@ -231,7 +239,7 @@ export function validateActivity(
     client_run_id: input.client_run_id,
     started_at: startedAt,
     ended_at: endedAt,
-    duration_s: derivedDurationS,
+    duration_s: Math.round(durationS),
     track: validatedTrack,
   };
 }

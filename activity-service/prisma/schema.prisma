@@ -42,13 +42,17 @@ model Activity {
   last_event_at       DateTime?                                // occurred_at of latest verification event applied
   started_at          DateTime                                 // client clock, validated server-side
   ended_at            DateTime
-  duration_s          Int                                      // ended_at - started_at in seconds (server)
-  distance_m          Float?                                   // server-computed haversine (null for treadmill)
+  duration_s          Int                                      // server-validated active duration in seconds
+  distance_m          Float?                                   // server-computed haversine (or treadmill distance)
   reported_distance_m Float?                                   // client value – stored for cross-check only
   elevation_gain_m    Float?
   avg_pace_s_per_km   Float?                                   // null if distance_m == 0 or treadmill
-  polyline            String?                                  // Douglas-Peucker encoded polyline (run/walk)
+  route_polyline      String?                                  // Douglas-Peucker encoded polyline (run/walk)
   track_ref           String?                                  // S3 key: tracks/{yyyy}/{mm}/{id}.json.gz
+  dropped_points      Int            @default(0)              // ADDITION: GPS points dropped due to acc > 50 m
+  steps               Int?                                     // walk step count
+  source              String?        @db.VarChar(64)          // treadmill source
+  room_id             String?                                  // optional room (run/walk only)
   estimated_coins     Int            @default(0)              // stub: round(km * ESTIMATED_COINS_PER_KM)
   device_model        String?        @db.VarChar(120)
   app_version         String?        @db.VarChar(40)
@@ -59,9 +63,7 @@ model Activity {
   splits   Split[]
   outcome  ActivityOutcome?
 
-  @@index([owner_id, started_at(sort: Desc), id(sort: Desc)]) // base index; partial WHERE deleted_at IS NULL added in raw migration
-  @@index([status])
-  @@index([created_at])                                        // used by reaper & retention jobs
+  @@index([owner_id, started_at(sort: Desc), id(sort: Desc)]) // base index; partial WHERE deleted_at IS NULL + activities_pending + activities_track_retention live in raw migrations
   @@map("activities")
 }
 
@@ -77,16 +79,19 @@ model Split {
   @@map("splits")
 }
 
-/// Outcome written by the event consumer when verification-service responds.
+/// Outcome populated asynchronously as coins.credited / level.cleared / verification events arrive.
 model ActivityOutcome {
-  id          Int      @id @default(autoincrement())
-  activity_id String   @unique
-  event_id    String   @unique                               // idempotency – the event_id that wrote this row
-  verified    Boolean
-  reason      String?  @db.Text
-  decided_at  DateTime
-  created_at  DateTime @default(now())
-  activity    Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
+  id            Int       @id @default(autoincrement())
+  activity_id   String    @unique
+  event_id      String?   @unique
+  verified      Boolean?
+  reason        String?   @db.Text
+  decided_at    DateTime?
+  coins_awarded Int?
+  level         Int?
+  created_at    DateTime  @default(now())
+  updated_at    DateTime  @updatedAt
+  activity      Activity  @relation(fields: [activity_id], references: [id], onDelete: Cascade)
 
   @@map("activity_outcomes")
 }
