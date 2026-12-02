@@ -1,5 +1,3 @@
-version: "3.9"
-
 # ─────────────────────────────────────────────────────────────────────────────
 # ChaloBhaage – activity-service local stack
 # One command: docker compose up --build
@@ -27,14 +25,15 @@ services:
       retries: 10
       start_period: 10s
 
-  # ── RabbitMQ 3 (management UI on :15673) ──────────────────────────────────
+  # ── RabbitMQ 3.13 (management UI on :15673) ───────────────────────────────
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: rabbitmq:3.13-management-alpine
     container_name: activity-rabbitmq
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_ERLANG_COOKIE: activity-dev-cookie
     volumes:
       - rmqdata:/var/lib/rabbitmq
     ports:
@@ -44,13 +43,14 @@ services:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 10s
-      retries: 10
-      start_period: 20s
+      retries: 15
+      start_period: 30s
 
   # ── MinIO (S3-compatible object storage) ──────────────────────────────────
   minio:
-    image: minio/minio:latest
+    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4}
     container_name: activity-minio
+    user: "0:0"
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -62,26 +62,31 @@ services:
       - "9000:9000"       # S3 API
       - "9001:9001"       # MinIO Console
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 10s
-      timeout: 10s
-      retries: 10
-      start_period: 20s
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf \"GET /minio/health/live HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && read -r line <&3 && [[ \"$$line\" == *\"200\"* ]]'",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   # ── MinIO bucket initialisation (runs once, exits) ────────────────────────
   minio-init:
-    image: minio/mc:latest
+    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4}
     container_name: activity-minio-init
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-        mc alias set local http://minio:9000 minioadmin minioadmin;
-        mc mb --ignore-existing local/chalobhaage-tracks;
-        mc anonymous set none local/chalobhaage-tracks;
-        echo 'MinIO bucket ready';
-      "
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mc --config-dir /tmp/.mc alias set local http://minio:9000 minioadmin minioadmin &&
+        mc --config-dir /tmp/.mc mb --ignore-existing local/chalobhaage-tracks &&
+        mc --config-dir /tmp/.mc anonymous set none local/chalobhaage-tracks &&
+        echo 'MinIO private bucket chalobhaage-tracks ready'
     restart: "no"
 
   # ── activity-service ──────────────────────────────────────────────────────

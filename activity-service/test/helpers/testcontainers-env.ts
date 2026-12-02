@@ -1,4 +1,5 @@
 import { execSync } from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
 import { CreateBucketCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { ConfigService } from '@nestjs/config';
@@ -33,6 +34,23 @@ export interface PersistenceTestEnv {
   stop: () => Promise<void>;
 }
 
+function resolveMinioImage(): string {
+  if (process.env['MINIO_IMAGE']) {
+    return process.env['MINIO_IMAGE'];
+  }
+  const serviceRoot = path.resolve(__dirname, '../..');
+  for (const envFile of ['.env', '.env.example']) {
+    const filePath = path.join(serviceRoot, envFile);
+    if (!fs.existsSync(filePath)) continue;
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const match = /^MINIO_IMAGE=(.+)$/m.exec(content);
+    if (match?.[1]) {
+      return match[1].trim();
+    }
+  }
+  throw new Error('MINIO_IMAGE must be set in environment, .env, or .env.example');
+}
+
 export async function startPersistenceTestEnv(): Promise<PersistenceTestEnv> {
   const pgContainer = await new GenericContainer('postgres:16-alpine')
     .withEnvironment({
@@ -44,7 +62,8 @@ export async function startPersistenceTestEnv(): Promise<PersistenceTestEnv> {
     .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
     .start();
 
-  const minioContainer = await new GenericContainer('cgr.dev/chainguard/minio:latest')
+  const minioImage = resolveMinioImage();
+  const minioContainer = await new GenericContainer(minioImage)
     .withCommand(['server', '/tmp/data'])
     .withEnvironment({
       MINIO_ROOT_USER: 'minioadmin',
