@@ -34,6 +34,7 @@ export class PrismaActivityRepository implements ActivityRepository {
         data: {
           id: input.id,
           owner_id: input.owner_id,
+          owner_type: input.owner_type ?? 'user',
           client_run_id: input.client_run_id,
           payload_hash: input.payload_hash,
           activity_type: input.activity_type,
@@ -107,6 +108,17 @@ export class PrismaActivityRepository implements ActivityRepository {
     return db.activity.findUnique({
       where: { client_run_id: clientRunId },
       include: { splits: { orderBy: { km_index: 'asc' } }, outcome: true },
+    });
+  }
+
+  async countPendingByOwner(ownerId: string, tx?: Prisma.TransactionClient): Promise<number> {
+    const db = this.client(tx);
+    return db.activity.count({
+      where: {
+        owner_id: ownerId,
+        status: 'pending',
+        deleted_at: null,
+      },
     });
   }
 

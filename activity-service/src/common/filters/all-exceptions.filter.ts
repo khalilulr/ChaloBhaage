@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
 import { AppException } from '../errors/app.exception';
 import { ErrorCode } from '../errors/error-codes';
@@ -19,7 +20,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    const traceId = (request.headers['x-trace-id'] as string | undefined) ?? '';
+    const headerTrace = request.headers['x-trace-id'];
+    const traceId =
+      typeof headerTrace === 'string' && headerTrace.trim().length > 0
+        ? headerTrace.trim()
+        : randomUUID();
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code: string = ErrorCode.INTERNAL_ERROR;
@@ -37,12 +42,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const body = exception.getResponse();
       message =
         typeof body === 'string' ? body : ((body as { message?: string }).message ?? message);
-      code = ErrorCode.INTERNAL_ERROR;
+      code =
+        status === HttpStatus.UNAUTHORIZED
+          ? ErrorCode.UNAUTHORIZED
+          : status === HttpStatus.BAD_REQUEST
+            ? ErrorCode.BAD_REQUEST
+            : ErrorCode.INTERNAL_ERROR;
     } else {
       this.logger.error(
         { err: exception, trace_id: traceId, path: request.url },
         'Unhandled exception',
       );
+    }
+
+    if (status === HttpStatus.SERVICE_UNAVAILABLE) {
+      response.setHeader('Retry-After', '30');
     }
 
     response.status(status).json({

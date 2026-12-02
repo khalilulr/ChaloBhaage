@@ -1,6 +1,12 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { ErrorCode } from './error-codes';
 
+export interface ValidationErrorDetail {
+  field: string;
+  rule: string;
+  message: string;
+}
+
 export class AppException extends HttpException {
   constructor(
     public readonly code: ErrorCode,
@@ -13,8 +19,20 @@ export class AppException extends HttpException {
 
   // ── Convenience factories ────────────────────────────────────────────────
 
-  static validationFailed(message: string, details?: unknown): AppException {
-    return new AppException(ErrorCode.VALIDATION_FAILED, message, HttpStatus.BAD_REQUEST, details);
+  static badRequest(message = 'Invalid JSON request body.'): AppException {
+    return new AppException(ErrorCode.BAD_REQUEST, message, HttpStatus.BAD_REQUEST);
+  }
+
+  static validationFailed(
+    message: string,
+    details?: ValidationErrorDetail[] | unknown,
+  ): AppException {
+    return new AppException(
+      ErrorCode.VALIDATION_FAILED,
+      message,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      details,
+    );
   }
 
   static unauthorized(message = 'Unauthorized'): AppException {
@@ -28,7 +46,7 @@ export class AppException extends HttpException {
   static accountRequired(): AppException {
     return new AppException(
       ErrorCode.ACCOUNT_REQUIRED,
-      'A registered account is required to submit activities.',
+      'A registered account is required for this operation.',
       HttpStatus.FORBIDDEN,
     );
   }
@@ -40,7 +58,7 @@ export class AppException extends HttpException {
   static clientRunIdTaken(): AppException {
     return new AppException(
       ErrorCode.CLIENT_RUN_ID_TAKEN,
-      'client_run_id is already used by a different activity.',
+      'client_run_id is already used by a different owner.',
       HttpStatus.CONFLICT,
     );
   }
@@ -56,17 +74,23 @@ export class AppException extends HttpException {
   static trackTooLarge(limitBytes: number): AppException {
     return new AppException(
       ErrorCode.TRACK_TOO_LARGE,
-      `Track exceeds the maximum allowed size of ${limitBytes} bytes.`,
+      `Payload exceeds the maximum allowed size of ${limitBytes} bytes.`,
       HttpStatus.PAYLOAD_TOO_LARGE,
     );
   }
 
-  static unsupportedMedia(): AppException {
+  static unsupportedMedia(
+    message = 'Content-Type must be application/json and Content-Encoding must be absent or gzip.',
+  ): AppException {
     return new AppException(
       ErrorCode.UNSUPPORTED_MEDIA,
-      'Track must be gzip-compressed JSON (Content-Type: application/gzip).',
+      message,
       HttpStatus.UNSUPPORTED_MEDIA_TYPE,
     );
+  }
+
+  static rateLimited(message = 'Too many pending activities.'): AppException {
+    return new AppException(ErrorCode.RATE_LIMITED, message, HttpStatus.TOO_MANY_REQUESTS);
   }
 
   static storageUnavailable(): AppException {

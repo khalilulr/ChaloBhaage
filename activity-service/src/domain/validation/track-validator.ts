@@ -5,6 +5,7 @@ export class TrackValidationError extends Error {
   constructor(
     public readonly code: string,
     message: string,
+    public readonly field = 'track',
   ) {
     super(message);
     this.name = 'TrackValidationError';
@@ -44,17 +45,23 @@ export function validateTrack(
     throw new TrackValidationError(
       'TRACK_TOO_LARGE',
       `Uncompressed track (${rawBytes} bytes) exceeds ${maxUncompressedBytes} bytes.`,
+      'track',
     );
   }
 
   if (!Array.isArray(points)) {
-    throw new TrackValidationError('INVALID_TRACK_FORMAT', 'Track must be an array of points.');
+    throw new TrackValidationError(
+      'INVALID_TRACK_FORMAT',
+      'Track must be an array of points.',
+      'track',
+    );
   }
 
   if (points.length < minPoints) {
     throw new TrackValidationError(
       'TOO_FEW_POINTS',
       `Track has ${points.length} point(s); minimum is ${minPoints}.`,
+      'track',
     );
   }
 
@@ -62,6 +69,7 @@ export function validateTrack(
     throw new TrackValidationError(
       'TOO_MANY_POINTS',
       `Track has ${points.length} points; maximum is ${maxPoints}.`,
+      'track',
     );
   }
 
@@ -71,7 +79,11 @@ export function validateTrack(
   for (let i = 0; i < points.length; i++) {
     const raw = points[i] as Record<string, unknown> | null;
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-      throw new TrackValidationError('INVALID_POINT', `Point at index ${i} must be an object.`);
+      throw new TrackValidationError(
+        'INVALID_POINT',
+        `Point at index ${i} must be an object.`,
+        `track[${i}]`,
+      );
     }
 
     const lat = raw.lat;
@@ -84,6 +96,7 @@ export function validateTrack(
       throw new TrackValidationError(
         'INVALID_LATITUDE',
         `Point ${i} has invalid lat: must be in [-90, 90].`,
+        `track[${i}].lat`,
       );
     }
 
@@ -91,6 +104,7 @@ export function validateTrack(
       throw new TrackValidationError(
         'INVALID_LONGITUDE',
         `Point ${i} has invalid lng: must be in [-180, 180].`,
+        `track[${i}].lng`,
       );
     }
 
@@ -98,6 +112,7 @@ export function validateTrack(
       throw new TrackValidationError(
         'INVALID_TIMESTAMP',
         `Point ${i} has invalid t: must be a finite number >= 0.`,
+        `track[${i}].t`,
       );
     }
 
@@ -105,6 +120,7 @@ export function validateTrack(
       throw new TrackValidationError(
         'NON_INCREASING_TIMESTAMP',
         `Point ${i} timestamp t=${t} is not strictly greater than previous t=${prevT}.`,
+        `track[${i}].t`,
       );
     }
     prevT = t;
@@ -114,6 +130,7 @@ export function validateTrack(
         throw new TrackValidationError(
           'INVALID_ACCURACY',
           `Point ${i} has invalid acc: must be in [0, ${maxAccuracyInputM}].`,
+          `track[${i}].acc`,
         );
       }
     }
@@ -123,6 +140,7 @@ export function validateTrack(
         throw new TrackValidationError(
           'INVALID_ALTITUDE',
           `Point ${i} has invalid alt: must be a finite number.`,
+          `track[${i}].alt`,
         );
       }
     }

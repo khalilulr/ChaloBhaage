@@ -129,6 +129,8 @@ services:
       SIGNED_URL_TTL_S: "300"
       DB_POOL_MAX: "20"
       ESTIMATED_COINS_PER_KM: "8"
+      ESTIMATED_TREADMILL_FACTOR: "0.5"
+      MAX_PENDING_PER_OWNER: "20"
     ports:
       - "3002:3002"
     extra_hosts:

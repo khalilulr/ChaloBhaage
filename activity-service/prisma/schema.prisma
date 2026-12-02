@@ -29,12 +29,18 @@ enum ActivityStatus {
   rejected      // permanently rejected (terminal)
 }
 
+enum OwnerType {
+  guest
+  user
+}
+
 // ── Core tables ──────────────────────────────────────────────────────────────
 
 /// One activity (run / walk / treadmill session) submitted by a user.
 model Activity {
   id                  String         @id                      // a_<ULID>
-  owner_id            String                                   // user ULID from identity-service
+  owner_id            String                                   // user or guest ULID from identity-service
+  owner_type          OwnerType      @default(user)           // sub_type from JWT ('guest' | 'user')
   client_run_id       String         @unique                  // == Idempotency-Key; client-generated
   payload_hash        String         @db.VarChar(64)          // SHA-256 of canonical request for idempotency
   activity_type       ActivityType

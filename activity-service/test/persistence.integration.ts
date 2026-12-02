@@ -529,11 +529,11 @@ describe('Activity Service Persistence (Testcontainers Postgres + MinIO)', () =>
     expect(decoded).toHaveLength(pts.length);
 
     // Signed URL works initially, then expires after TTL
-    const signed = await env.storage.signedGetUrl(key, 1);
+    const signed = await env.storage.signedGetUrl(key, 2);
     const okRes = await fetch(signed);
     expect(okRes.status).toBe(200);
 
-    await new Promise((r) => setTimeout(r, 2100));
+    await new Promise((r) => setTimeout(r, 2600));
     const expiredRes = await fetch(signed);
     expect(expiredRes.status).toBe(403);
 

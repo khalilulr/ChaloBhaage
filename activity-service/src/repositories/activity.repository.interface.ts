@@ -3,6 +3,7 @@ import {
   ActivityOutcome,
   ActivityStatus,
   ActivityType,
+  OwnerType,
   Prisma,
   Split,
 } from '@prisma/client';
@@ -17,6 +18,7 @@ export interface ActivityWithDetails extends Activity {
 export interface CreateActivityInput {
   id: string;
   owner_id: string;
+  owner_type?: OwnerType;
   client_run_id: string;
   payload_hash: string;
   activity_type: ActivityType;
@@ -105,6 +107,8 @@ export interface ActivityRepository {
     clientRunId: string,
     tx?: Prisma.TransactionClient,
   ): Promise<ActivityWithDetails | null>;
+
+  countPendingByOwner(ownerId: string, tx?: Prisma.TransactionClient): Promise<number>;
 
   listByOwner(query: ListByOwnerQuery, tx?: Prisma.TransactionClient): Promise<ListByOwnerResult>;
 

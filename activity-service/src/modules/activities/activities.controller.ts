@@ -1,0 +1,146 @@
+import { Controller, Post, Req, Res, UseGuards, UseInterceptors } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiHeader,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { Response } from 'express';
+import { CurrentSubject } from '../../common/decorators/current-subject.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ActivityUploadService } from './activity-upload.service';
+import { SubmitActivityDto, SubmitActivityResponseDto } from './dto/submit-activity.dto';
+import { UploadBodyInterceptor, UploadRequest } from './upload-body.interceptor';
+
+@ApiTags('activities')
+@ApiBearerAuth()
+@Controller('activities')
+export class ActivitiesController {
+  constructor(private readonly uploadService: ActivityUploadService) {}
+
+  @Post()
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(UploadBodyInterceptor)
+  @ApiOperation({
+    summary: 'Submit a finished run, walk, or treadmill activity',
+    description:
+      'Accepts uncompressed or gzip-compressed JSON payloads up to configured size limits. Authenticated guests and users are allowed; owner_id and owner_type are always derived from JWT.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'Client-generated idempotency key; must equal client_run_id.',
+    schema: { type: 'string', minLength: 8, maxLength: 64, example: 'run-2026-12-01-001' },
+  })
+  @ApiHeader({
+    name: 'Content-Encoding',
+    required: false,
+    description: 'Set to gzip when sending gzip-compressed JSON body.',
+    schema: { type: 'string', enum: ['gzip', 'identity'] },
+  })
+  @ApiHeader({
+    name: 'x-trace-id',
+    required: false,
+    description: 'Optional request trace ID propagated to logs and outbox events.',
+    schema: { type: 'string' },
+  })
+  @ApiBody({
+    type: SubmitActivityDto,
+    examples: {
+      run: {
+        summary: 'Outdoor Run (GPS track)',
+        value: {
+          client_run_id: 'run-2026-12-01-001',
+          activity_type: 'run',
+          started_at: '2026-12-02T05:00:00.000Z',
+          ended_at: '2026-12-02T05:25:00.000Z',
+          duration_s: 1500,
+          reported_distance_m: 5000,
+          room_id: 'room_weekly_5k',
+          device_model: 'Pixel 8',
+          app_version: '1.4.0',
+          track: [
+            { lat: 28.6139, lng: 77.209, t: 0, acc: 6, alt: 215 },
+            { lat: 28.6184, lng: 77.209, t: 150, acc: 8, alt: 217 },
+          ],
+        },
+      },
+      walk: {
+        summary: 'Outdoor Walk (GPS track + steps)',
+        value: {
+          client_run_id: 'walk-2026-12-01-001',
+          activity_type: 'walk',
+          started_at: '2026-12-02T06:00:00.000Z',
+          ended_at: '2026-12-02T06:30:00.000Z',
+          duration_s: 1800,
+          steps: 3400,
+          track: [
+            { lat: 28.6139, lng: 77.209, t: 0, acc: 5 },
+            { lat: 28.6155, lng: 77.209, t: 600, acc: 7 },
+          ],
+        },
+      },
+      treadmill: {
+        summary: 'Indoor Treadmill (no GPS track, room_id omitted)',
+        value: {
+          client_run_id: 'tm-2026-12-01-001',
+          activity_type: 'treadmill',
+          started_at: '2026-12-02T07:00:00.000Z',
+          ended_at: '2026-12-02T07:20:00.000Z',
+          duration_s: 1200,
+          distance_m: 3000,
+          source: 'manual',
+          device_model: 'iPhone 15',
+          app_version: '1.4.0',
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 202,
+    description: 'Activity accepted for verification',
+    type: SubmitActivityResponseDto,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Idempotent replay returning existing submission summary',
+    type: SubmitActivityResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'BAD_REQUEST: Invalid JSON or malformed gzip stream' })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED: Missing or invalid bearer token' })
+  @ApiResponse({ status: 409, description: 'IDEMPOTENCY_CONFLICT or CLIENT_RUN_ID_TAKEN' })
+  @ApiResponse({ status: 413, description: 'TRACK_TOO_LARGE: Body exceeds byte cap' })
+  @ApiResponse({
+    status: 415,
+    description: 'UNSUPPORTED_MEDIA: Invalid Content-Type or Content-Encoding',
+  })
+  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED: Payload or domain rule failure' })
+  @ApiResponse({ status: 429, description: 'RATE_LIMITED: Pending activity cap exceeded' })
+  @ApiResponse({
+    status: 503,
+    description: 'STORAGE_UNAVAILABLE: Object storage failed (sets Retry-After header)',
+    headers: {
+      'Retry-After': {
+        description: 'Suggested retry delay in seconds',
+        schema: { type: 'string', example: '30' },
+      },
+    },
+  })
+  async submitActivity(
+    @Req() req: UploadRequest,
+    @Res({ passthrough: true }) res: Response,
+    @CurrentSubject() subject: CurrentSubject,
+  ): Promise<SubmitActivityResponseDto> {
+    const result = await this.uploadService.submit({
+      rawBody: (req.body ?? {}) as Record<string, unknown>,
+      idempotencyKeyHeader: req.headers['idempotency-key'],
+      subject,
+      meta: req.uploadMeta ?? { compressedBytes: 0, uncompressedBytes: 0 },
+      traceIdHeader: req.headers['x-trace-id'],
+    });
+    res.status(result.httpStatus);
+    return result.data;
+  }
+}

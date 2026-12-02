@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import Ajv, { ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
@@ -14,6 +14,7 @@ import { computeSplits } from '../../domain/metrics/splits';
 import { douglasPeucker } from '../../domain/polyline/douglas-peucker';
 import { encodePolyline } from '../../domain/polyline/encoder';
 import { ActivityType, TrackPoint } from '../../domain/types';
+import { ActivityValidationError } from '../../domain/validation/activity-validator';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import {
   ACTIVITY_REPOSITORY,
@@ -22,9 +23,11 @@ import {
 } from '../../repositories/activity.repository.interface';
 import { encodeTrack } from '../tracks/track-codec';
 import { buildTrackKey, TRACK_STORAGE, TrackStorage } from '../tracks/track-storage.interface';
+import { COIN_ESTIMATOR, CoinEstimator, StubCoinEstimator } from './coin-estimator';
 
 export interface SaveNewActivityInput {
   owner_id: string;
+  owner_type?: 'guest' | 'user';
   client_run_id: string;
   activity_type: ActivityType;
   started_at: Date;
@@ -67,14 +70,17 @@ function loadSubmittedSchemaValidator(): ValidateFunction {
 export class ActivityPersistenceService {
   private readonly logger = new Logger(ActivityPersistenceService.name);
   private readonly validateSubmittedEvent: ValidateFunction;
+  private readonly coinEstimator: CoinEstimator;
 
   constructor(
     @Inject(ACTIVITY_REPOSITORY) private readonly activityRepo: ActivityRepository,
     @Inject(TRACK_STORAGE) private readonly trackStorage: TrackStorage,
     private readonly txHelper: TransactionHelper,
     private readonly config: AppConfig,
+    @Optional() @Inject(COIN_ESTIMATOR) coinEstimator?: CoinEstimator,
   ) {
     this.validateSubmittedEvent = loadSubmittedSchemaValidator();
+    this.coinEstimator = coinEstimator ?? new StubCoinEstimator(config);
   }
 
   /**
@@ -120,10 +126,21 @@ export class ActivityPersistenceService {
 
     if (isTreadmill) {
       distanceM = input.distance_m ?? input.reported_distance_m ?? null;
+      estimatedCoins = this.coinEstimator.estimate({
+        activity_type: input.activity_type,
+        distance_m: distanceM,
+      });
     } else {
       const points = input.track ?? [];
       const distResult = computeTrackDistance(points);
       distanceM = distResult.computed_distance_m;
+      if (distanceM > this.config.maxDistanceM) {
+        throw new ActivityValidationError(
+          'INVALID_DISTANCE',
+          `Computed track distance (${Math.round(distanceM)} m) exceeds maximum of ${this.config.maxDistanceM} m.`,
+          'track',
+        );
+      }
       droppedPoints = distResult.dropped_points;
       elevationGainM = computeElevationGain(points);
       avgPace = computeAvgPace(input.duration_s, distanceM);
@@ -131,7 +148,10 @@ export class ActivityPersistenceService {
 
       const simplified = douglasPeucker(distResult.kept_points);
       routePolyline = simplified.length >= 2 ? encodePolyline(simplified) : null;
-      estimatedCoins = Math.round((distanceM / 1000) * this.config.estimatedCoinsPerKm);
+      estimatedCoins = this.coinEstimator.estimate({
+        activity_type: input.activity_type,
+        distance_m: distanceM,
+      });
 
       // 2. Encode & upload track before opening the DB transaction
       const { buffer } = await encodeTrack(points);
@@ -175,6 +195,7 @@ export class ActivityPersistenceService {
           {
             id: activityId,
             owner_id: input.owner_id,
+            owner_type: input.owner_type ?? 'user',
             client_run_id: input.client_run_id,
             payload_hash: payloadHash,
             activity_type: input.activity_type,

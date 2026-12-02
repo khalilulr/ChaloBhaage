@@ -6,7 +6,7 @@ export class AppConfig {
   constructor(private readonly config: ConfigService) {}
 
   get port(): number {
-    return this.config.get<number>('PORT', 3002);
+    return this.num('PORT', 3002);
   }
 
   get nodeEnv(): string {
@@ -22,7 +22,7 @@ export class AppConfig {
   }
 
   get dbPoolMax(): number {
-    return this.config.get<number>('DB_POOL_MAX', 20);
+    return this.num('DB_POOL_MAX', 20);
   }
 
   get rabbitmqUrl(): string {
@@ -53,48 +53,67 @@ export class AppConfig {
     return this.required('IDENTITY_JWKS_URL');
   }
 
+  get jwksCooldownMs(): number {
+    return this.num('JWKS_COOLDOWN_MS', 30_000);
+  }
+
   get internalApiToken(): string {
     return this.required('INTERNAL_API_TOKEN');
   }
 
   get maxBodyBytes(): number {
-    return this.config.get<number>('MAX_BODY_BYTES', 5_242_880);
+    return this.num('MAX_BODY_BYTES', 5_242_880);
   }
 
   get maxTrackPoints(): number {
-    return this.config.get<number>('MAX_TRACK_POINTS', 100_000);
+    return this.num('MAX_TRACK_POINTS', 100_000);
   }
 
   get maxUncompressedBytes(): number {
-    return this.config.get<number>('MAX_UNCOMPRESSED_BYTES', 20_971_520);
+    return this.num('MAX_UNCOMPRESSED_BYTES', 20_971_520);
   }
 
   get maxActivityAgeDays(): number {
-    return this.config.get<number>('MAX_ACTIVITY_AGE_DAYS', 14);
+    return this.num('MAX_ACTIVITY_AGE_DAYS', 14);
   }
 
   get futureSkewS(): number {
-    return this.config.get<number>('FUTURE_SKEW_S', 300);
+    return this.num('FUTURE_SKEW_S', 300);
   }
 
   get maxDistanceM(): number {
-    return this.config.get<number>('MAX_DISTANCE_M', 250_000);
+    return this.num('MAX_DISTANCE_M', 250_000);
   }
 
   get maxDurationS(): number {
-    return this.config.get<number>('MAX_DURATION_S', 86_400);
+    return this.num('MAX_DURATION_S', 86_400);
   }
 
   get trackRetentionDays(): number {
-    return this.config.get<number>('TRACK_RETENTION_DAYS', 90);
+    return this.num('TRACK_RETENTION_DAYS', 90);
   }
 
   get signedUrlTtlS(): number {
-    return this.config.get<number>('SIGNED_URL_TTL_S', 300);
+    return this.num('SIGNED_URL_TTL_S', 300);
   }
 
   get estimatedCoinsPerKm(): number {
-    return this.config.get<number>('ESTIMATED_COINS_PER_KM', 8);
+    return this.num('ESTIMATED_COINS_PER_KM', 8);
+  }
+
+  get estimatedTreadmillFactor(): number {
+    return this.num('ESTIMATED_TREADMILL_FACTOR', 0.5);
+  }
+
+  get maxPendingPerOwner(): number {
+    return this.num('MAX_PENDING_PER_OWNER', 20);
+  }
+
+  private num(key: string, fallback: number): number {
+    const raw = this.config.get<string | number>(key);
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : fallback;
   }
 
   private required(key: string): string {

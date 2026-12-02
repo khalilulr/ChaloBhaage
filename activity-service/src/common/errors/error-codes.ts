@@ -2,12 +2,12 @@
 // Keep in sync with the API contract (docs/runbook.md).
 export const ErrorCode = {
   // ── 400 ──────────────────────────────────────────────────────────────────
-  VALIDATION_FAILED: 'VALIDATION_FAILED',
+  BAD_REQUEST: 'BAD_REQUEST', // malformed JSON or unreadable request body
   // ── 401 ──────────────────────────────────────────────────────────────────
   UNAUTHORIZED: 'UNAUTHORIZED',
   // ── 403 ──────────────────────────────────────────────────────────────────
   FORBIDDEN: 'FORBIDDEN',
-  ACCOUNT_REQUIRED: 'ACCOUNT_REQUIRED', // guest tried to submit (guests must upgrade)
+  ACCOUNT_REQUIRED: 'ACCOUNT_REQUIRED',
   // ── 404 ──────────────────────────────────────────────────────────────────
   NOT_FOUND: 'NOT_FOUND',
   // ── 409 ──────────────────────────────────────────────────────────────────
@@ -17,6 +17,8 @@ export const ErrorCode = {
   TRACK_TOO_LARGE: 'TRACK_TOO_LARGE',
   // ── 415 ──────────────────────────────────────────────────────────────────
   UNSUPPORTED_MEDIA: 'UNSUPPORTED_MEDIA',
+  // ── 422 ──────────────────────────────────────────────────────────────────
+  VALIDATION_FAILED: 'VALIDATION_FAILED',
   // ── 429 ──────────────────────────────────────────────────────────────────
   RATE_LIMITED: 'RATE_LIMITED',
   // ── 500 ──────────────────────────────────────────────────────────────────

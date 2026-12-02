@@ -1,7 +1,8 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Request } from 'express';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { AppConfig } from '../config/app.config';
+import { AppException } from '../errors/app.exception';
 
 interface JwtPayload {
   sub: string;
@@ -21,7 +22,7 @@ export class JwtAuthGuard implements CanActivate {
     if (!this.jwks) {
       this.jwks = createRemoteJWKSet(new URL(this.config.identityJwksUrl), {
         cacheMaxAge: 15 * 60 * 1000, // 15 minutes
-        cooldownDuration: 30_000, // retry cooldown 30 s
+        cooldownDuration: this.config.jwksCooldownMs,
       });
     }
     return this.jwks;
@@ -32,20 +33,33 @@ export class JwtAuthGuard implements CanActivate {
     const authHeader = request.headers['authorization'];
 
     if (!authHeader?.startsWith('Bearer ')) {
-      throw new UnauthorizedException('Missing or invalid Authorization header.');
+      throw AppException.unauthorized('Missing or invalid Authorization header.');
     }
 
-    const token = authHeader.slice(7);
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      throw AppException.unauthorized('Missing bearer token.');
+    }
 
     try {
       const { payload } = await jwtVerify<JwtPayload>(token, this.getJwks(), {
         algorithms: ['RS256'],
       });
+      if (
+        typeof payload.sub !== 'string' ||
+        payload.sub.length === 0 ||
+        (payload.sub_type !== 'guest' && payload.sub_type !== 'user')
+      ) {
+        throw AppException.unauthorized('Invalid token claims.');
+      }
       request.user = payload;
       return true;
-    } catch {
+    } catch (err) {
+      if (err instanceof AppException) {
+        throw err;
+      }
       // On unknown kid, jose automatically retries the JWKS endpoint once
-      throw new UnauthorizedException('Invalid or expired access token.');
+      throw AppException.unauthorized('Invalid or expired access token.');
     }
   }
 }

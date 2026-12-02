@@ -8,6 +8,7 @@ export class ActivityValidationError extends Error {
   constructor(
     public readonly code: string,
     message: string,
+    public readonly field: string,
   ) {
     super(message);
     this.name = 'ActivityValidationError';
@@ -51,7 +52,11 @@ export interface ValidatedActivity {
 function parseDate(value: Date | string, field: string): Date {
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
   if (Number.isNaN(date.getTime())) {
-    throw new ActivityValidationError('INVALID_DATE', `${field} must be a valid ISO timestamp.`);
+    throw new ActivityValidationError(
+      'INVALID_DATE',
+      `${field} must be a valid ISO timestamp.`,
+      field,
+    );
   }
   return date;
 }
@@ -73,6 +78,7 @@ export function validateActivity(
     throw new ActivityValidationError(
       'INVALID_ACTIVITY_TYPE',
       `activity_type must be one of: ${ALLOWED_ACTIVITY_TYPES.join(', ')}.`,
+      'activity_type',
     );
   }
   const activityType = input.activity_type as ActivityType;
@@ -81,6 +87,7 @@ export function validateActivity(
     throw new ActivityValidationError(
       'INVALID_CLIENT_RUN_ID',
       'client_run_id must be 8 to 64 characters using letters, digits, and hyphens only.',
+      'client_run_id',
     );
   }
 
@@ -91,6 +98,7 @@ export function validateActivity(
     throw new ActivityValidationError(
       'INVALID_TIME_RANGE',
       'started_at must be strictly before ended_at.',
+      'started_at',
     );
   }
 
@@ -99,6 +107,7 @@ export function validateActivity(
     throw new ActivityValidationError(
       'FUTURE_TIMESTAMP',
       `Activity timestamps cannot exceed current time by more than ${futureSkewS} seconds.`,
+      endedAt.getTime() > maxFutureMs ? 'ended_at' : 'started_at',
     );
   }
 
@@ -107,6 +116,7 @@ export function validateActivity(
     throw new ActivityValidationError(
       'ACTIVITY_TOO_OLD',
       `started_at cannot be older than ${maxActivityAgeDays} days.`,
+      'started_at',
     );
   }
 
@@ -126,6 +136,7 @@ export function validateActivity(
     throw new ActivityValidationError(
       'INVALID_DURATION',
       `duration_s must be between 1 and ${maxDurationS} seconds.`,
+      'duration_s',
     );
   }
 
@@ -133,19 +144,22 @@ export function validateActivity(
     throw new ActivityValidationError(
       'VALIDATION_FAILED',
       'duration_s must not exceed (ended_at - started_at) by more than 5 seconds.',
+      'duration_s',
     );
   }
 
-  if (input.reported_distance_m !== undefined && input.reported_distance_m !== null) {
+  const clientDistance = input.distance_m ?? input.reported_distance_m;
+  if (clientDistance !== undefined && clientDistance !== null) {
     if (
-      typeof input.reported_distance_m !== 'number' ||
-      !Number.isFinite(input.reported_distance_m) ||
-      input.reported_distance_m < 0 ||
-      input.reported_distance_m > maxDistanceM
+      typeof clientDistance !== 'number' ||
+      !Number.isFinite(clientDistance) ||
+      clientDistance < 0 ||
+      clientDistance > maxDistanceM
     ) {
       throw new ActivityValidationError(
         'INVALID_DISTANCE',
         `Distance must be between 0 and ${maxDistanceM} metres.`,
+        'distance_m',
       );
     }
   }
@@ -159,6 +173,7 @@ export function validateActivity(
       throw new ActivityValidationError(
         'INVALID_DISTANCE',
         `Computed distance must be between 0 and ${maxDistanceM} metres.`,
+        'track',
       );
     }
   }
@@ -174,6 +189,7 @@ export function validateActivity(
       throw new ActivityValidationError(
         'STEPS_REQUIRED',
         'Walk activities require a non-negative integer steps count.',
+        'steps',
       );
     }
   }
@@ -183,6 +199,7 @@ export function validateActivity(
       throw new ActivityValidationError(
         'ROOM_NOT_ALLOWED',
         'Treadmill activities cannot belong to a room (room_id must be omitted).',
+        'room_id',
       );
     }
 
@@ -190,6 +207,7 @@ export function validateActivity(
       throw new ActivityValidationError(
         'SOURCE_REQUIRED',
         'Treadmill activities require a non-empty source.',
+        'source',
       );
     }
 
@@ -205,6 +223,7 @@ export function validateActivity(
       throw new ActivityValidationError(
         'DISTANCE_REQUIRED',
         `Treadmill activities require distance between 0 and ${maxDistanceM} metres.`,
+        'distance_m',
       );
     }
 
@@ -219,6 +238,7 @@ export function validateActivity(
       throw new ActivityValidationError(
         'DURATION_REQUIRED',
         `Treadmill activities require duration_s between 1 and ${maxDurationS} seconds.`,
+        'duration_s',
       );
     }
 
