@@ -19,6 +19,7 @@ async function bootstrap() {
   app.useLogger(logger);
 
   const configService = app.get(ConfigService);
+  const port = configService.get<number>('app.port', 3001);
 
   // ── Security headers ──────────────────────────────────────────────────────
   app.use(helmet());
@@ -53,7 +54,7 @@ async function bootstrap() {
     )
     .setVersion('1.0')
     .addBearerAuth()
-    .addServer(`http://localhost:${configService.get('PORT', 3001)}`)
+    .addServer(`http://localhost:${port}`)
     .build();
 
   const document = SwaggerModule.createDocument(app, swaggerConfig);
@@ -64,7 +65,6 @@ async function bootstrap() {
   await fs.writeFile('openapi.json', JSON.stringify(document, null, 2));
 
   // ── Start listening ───────────────────────────────────────────────────────
-  const port = configService.get<number>('PORT', 3001);
   await app.listen(port, '0.0.0.0');
 
   logger.log(`Identity service listening on port ${port}`, 'Bootstrap');

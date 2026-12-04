@@ -22,7 +22,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:generate": "prisma generate",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "keys:generate": "ts-node scripts/generate-keys.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.0",

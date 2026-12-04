@@ -1,25 +1,28 @@
 import { registerAs } from '@nestjs/config';
+import { normalizePemKey } from '../../domain/token/pem-key';
 
-export default registerAs('app', () => ({
-  port: parseInt(process.env.PORT ?? '3001', 10),
-  nodeEnv: process.env.NODE_ENV ?? 'development',
-  logLevel: process.env.LOG_LEVEL ?? 'info',
+export default registerAs('app', () => {
+  const parsedPort = parseInt(process.env.PORT ?? '3001', 10);
+  return {
+    port: Number.isFinite(parsedPort) ? parsedPort : 3001,
+    nodeEnv: process.env.NODE_ENV ?? 'development',
+    logLevel: process.env.LOG_LEVEL ?? 'info',
 
-  database: {
-    url: process.env.DATABASE_URL,
-  },
+    database: {
+      url: process.env.DATABASE_URL,
+    },
 
-  rabbitmq: {
-    url: process.env.RABBITMQ_URL,
-  },
+    rabbitmq: {
+      url: process.env.RABBITMQ_URL,
+    },
 
-  jwt: {
-    privateKey: (process.env.JWT_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
-    publicKey: (process.env.JWT_PUBLIC_KEY ?? '').replace(/\\n/g, '\n'),
-    kid: process.env.JWT_KID ?? 'kid-1',
-    accessTokenTtlS: parseInt(process.env.ACCESS_TOKEN_TTL_S ?? '900', 10),
-    refreshTokenTtlDays: parseInt(process.env.REFRESH_TOKEN_TTL_DAYS ?? '30', 10),
-  },
+    jwt: {
+      privateKey: normalizePemKey(process.env.JWT_PRIVATE_KEY ?? ''),
+      publicKey: normalizePemKey(process.env.JWT_PUBLIC_KEY ?? ''),
+      kid: process.env.JWT_KID ?? 'kid-1',
+      accessTokenTtlS: parseInt(process.env.ACCESS_TOKEN_TTL_S ?? '900', 10),
+      refreshTokenTtlDays: parseInt(process.env.REFRESH_TOKEN_TTL_DAYS ?? '30', 10),
+    },
 
   guest: {
     expiryDays: parseInt(process.env.GUEST_EXPIRY_DAYS ?? '30', 10),
@@ -47,4 +50,5 @@ export default registerAs('app', () => ({
     serviceName: process.env.OTEL_SERVICE_NAME ?? 'identity-service',
     exporterEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? '',
   },
-}));
+};
+});

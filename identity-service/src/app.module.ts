@@ -4,34 +4,54 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { TerminusModule } from '@nestjs/terminus';
 import { PrismaModule } from './prisma/prisma.module';
 import { HealthModule } from './health/health.module';
+import { TokenModule } from './domain/token/token.module';
+import { PasswordModule } from './domain/password/password.module';
+import { ProvidersModule } from './domain/providers/providers.module';
+import { RepositoriesModule } from './repositories/repositories.module';
+import { OutboxModule } from './outbox/outbox.module';
+import { GuestsModule } from './modules/guests/guests.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { MeModule } from './modules/me/me.module';
+import { JwksModule } from './modules/jwks/jwks.module';
+import { EventsModule } from './events/events.module';
+import { JobsModule } from './jobs/jobs.module';
 import appConfig from './common/config/app.config';
 
 @Module({
   imports: [
-    // ── Configuration ───────────────────────────────────────────────────────
+    // ── Global Configuration ──────────────────────────────────────────────────
     ConfigModule.forRoot({
       isGlobal: true,
       load: [appConfig],
       envFilePath: ['.env'],
     }),
 
-    // ── Scheduling ──────────────────────────────────────────────────────────
+    // ── Scheduling ────────────────────────────────────────────────────────────
     ScheduleModule.forRoot(),
 
-    // ── Terminus (health checks) ─────────────────────────────────────────────
+    // ── Health Probes ─────────────────────────────────────────────────────────
     TerminusModule,
-
-    // ── Database ─────────────────────────────────────────────────────────────
-    PrismaModule,
-
-    // ── Feature modules (to be added in later steps) ─────────────────────────
     HealthModule,
-    // AuthModule        – Step 4
-    // GuestsModule      – Step 4
-    // MeModule          – Step 4
-    // JwksModule        – Step 4
-    // OutboxModule      – Step 3
-    // EventConsumerModule – Step 5
+
+    // ── Persistence & Message Broker ──────────────────────────────────────────
+    PrismaModule,
+    RepositoriesModule,
+    OutboxModule,
+
+    // ── Domain & Providers ────────────────────────────────────────────────────
+    TokenModule,
+    PasswordModule,
+    ProvidersModule,
+
+    // ── Feature API Modules ───────────────────────────────────────────────────
+    GuestsModule,
+    AuthModule,
+    MeModule,
+    JwksModule,
+
+    // ── Events & Jobs ─────────────────────────────────────────────────────────
+    EventsModule,
+    JobsModule,
   ],
 })
 export class AppModule {}

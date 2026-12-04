@@ -26,15 +26,25 @@ RabbitMQ management: **http://localhost:15672** (guest/guest)
 ## Generating a keypair for local development
 
 ```bash
-openssl genrsa -out private.pem 2048
-openssl rsa -in private.pem -pubout -out public.pem
-
-# Paste the base64-encoded values into .env:
-JWT_PRIVATE_KEY=$(cat private.pem | base64 -w 0)
-JWT_PUBLIC_KEY=$(cat public.pem | base64 -w 0)
+npx ts-node scripts/generate-keys.ts
 ```
 
-Or supply the raw PEM with literal `\n` for newlines.
+Copy the printed `JWT_PRIVATE_KEY` and `JWT_PUBLIC_KEY` values into `.env` (or supply multi-line PEMs or single-line PEMs with literal `\n`).
+
+---
+
+## Running together with other services
+
+Other ChaloBhaage services verify JWTs issued by `identity-service` via its JWKS endpoint:
+
+- **HTTP port:** `3001` (configured by the `PORT` environment variable, default `3001`)
+- **JWKS URL:**
+  - From processes on the same host (outside Docker): `http://localhost:3001/.well-known/jwks.json`
+  - From another Docker Compose stack on the host (using `extra_hosts: ["host.docker.internal:host-gateway"]`): `http://host.docker.internal:3001/.well-known/jwks.json`
+  - From another container on the same Docker network: `http://identity:3001/.well-known/jwks.json` (or `http://identity-service:3001/.well-known/jwks.json`)
+- **Health endpoints:**
+  - Liveness: `GET http://localhost:3001/health/live`
+  - Readiness (Postgres + RabbitMQ): `GET http://localhost:3001/health/ready`
 
 ---
 

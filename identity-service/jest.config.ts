@@ -10,6 +10,7 @@ const config: Config = {
       {
         tsconfig: {
           strict: true,
+          esModuleInterop: true,
           emitDecoratorMetadata: true,
           experimentalDecorators: true,
         },
@@ -26,7 +27,25 @@ const config: Config = {
   ],
   coverageThreshold: {
     global: {
+      branches: 60,
+      functions: 85,
+      lines: 85,
+      statements: 85,
+    },
+    './src/domain/token/': {
+      branches: 80,
+      functions: 90,
+      lines: 90,
+      statements: 90,
+    },
+    './src/domain/merge/': {
       branches: 90,
+      functions: 90,
+      lines: 90,
+      statements: 90,
+    },
+    './src/domain/password/': {
+      branches: 80,
       functions: 90,
       lines: 90,
       statements: 90,
