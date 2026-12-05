@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/level.cleared.v1.json",
+  "title": "level.cleared v1",
+  "description": "Consumed from progression-service when an activity clears a level.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "level.cleared" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "minLength": 1 },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["user_id", "level", "activity_id"],
+      "additionalProperties": true,
+      "properties": {
+        "user_id": { "type": "string", "minLength": 1 },
+        "level": { "type": "integer", "minimum": 1 },
+        "activity_id": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

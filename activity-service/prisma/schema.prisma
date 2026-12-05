@@ -1,0 +1,141 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// ChaloBhaage – activity-service Prisma schema
+// DB: PostgreSQL 16   ORM: Prisma 5   migrations: Prisma Migrate
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider      = "prisma-client-js"
+  // linux-musl-openssl-3.0.x is required for node:20-alpine Docker images
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums ─────────────────────────────────────────────────────────────────────
+
+enum ActivityType {
+  run
+  walk
+  treadmill
+}
+
+enum ActivityStatus {
+  pending       // just submitted; waiting for verification-service
+  verified      // verification-service approved
+  needs_review  // flagged; waiting for human or re-verification
+  rejected      // permanently rejected (terminal)
+}
+
+enum OwnerType {
+  guest
+  user
+}
+
+// ── Core tables ──────────────────────────────────────────────────────────────
+
+/// One activity (run / walk / treadmill session) submitted by a user.
+model Activity {
+  id                  String         @id                      // a_<ULID>
+  owner_id            String                                   // user or guest ULID from identity-service
+  owner_type          OwnerType      @default(user)           // sub_type from JWT ('guest' | 'user')
+  client_run_id       String         @unique                  // == Idempotency-Key; client-generated
+  payload_hash        String         @db.VarChar(64)          // SHA-256 of canonical request for idempotency
+  activity_type       ActivityType
+  status              ActivityStatus @default(pending)
+  last_event_at       DateTime?                                // occurred_at of latest verification event applied
+  started_at          DateTime                                 // client clock, validated server-side
+  ended_at            DateTime
+  duration_s          Int                                      // server-validated active duration in seconds
+  distance_m          Float?                                   // server-computed haversine (or treadmill distance)
+  reported_distance_m Float?                                   // client value – stored for cross-check only
+  elevation_gain_m    Float?
+  avg_pace_s_per_km   Float?                                   // null if distance_m == 0 or treadmill
+  route_polyline      String?                                  // Douglas-Peucker encoded polyline (run/walk)
+  track_ref           String?                                  // S3 key: tracks/{yyyy}/{mm}/{id}.json.gz
+  point_count         Int            @default(0)              // ADDITION: total submitted GPS points
+  dropped_points      Int            @default(0)              // ADDITION: GPS points dropped due to acc > 50 m
+  steps               Int?                                     // walk step count
+  source              String?        @db.VarChar(64)          // treadmill source
+  room_id             String?                                  // optional room (run/walk only)
+  estimated_coins     Int            @default(0)              // stub: round(km * ESTIMATED_COINS_PER_KM)
+  device_model        String?        @db.VarChar(120)
+  app_version         String?        @db.VarChar(40)
+  created_at          DateTime       @default(now())
+  updated_at          DateTime       @updatedAt
+  deleted_at          DateTime?                               // soft-delete
+
+  splits   Split[]
+  outcome  ActivityOutcome?
+
+  @@index([owner_id, started_at(sort: Desc), id(sort: Desc)]) // base index; partial WHERE deleted_at IS NULL + activities_pending + activities_track_retention live in raw migrations
+  @@map("activities")
+}
+
+/// Per-kilometre split times (runs only; walks and treadmill have no splits).
+model Split {
+  id          Int      @id @default(autoincrement())
+  activity_id String
+  km_index    Int                                              // 1-based kilometre number
+  split_s     Int                                             // seconds for this kilometre
+  activity    Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
+
+  @@unique([activity_id, km_index])
+  @@map("splits")
+}
+
+/// Outcome populated asynchronously as coins.credited / level.cleared events arrive.
+model ActivityOutcome {
+  activity_id   String   @id
+  coins_awarded Int?
+  level_cleared Boolean?
+  new_level     Int?
+  updated_at    DateTime @updatedAt
+  activity      Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
+
+  @@map("activity_outcomes")
+}
+
+// ── Transactional outbox ─────────────────────────────────────────────────────
+
+/// Events written in the same transaction as the data change; published to RabbitMQ by the relay.
+model Outbox {
+  id           String    @id                // ev_<ULID>
+  event_type   String    @db.VarChar(100)  // e.g. activity.submitted
+  routing_key  String    @db.VarChar(200)
+  payload      Json
+  created_at   DateTime  @default(now())
+  published_at DateTime?
+  error        String?   @db.Text          // last relay error (if any)
+  attempts     Int       @default(0)
+
+  // partial index "WHERE published_at IS NULL" added in raw migration
+  @@index([created_at])
+  @@map("outbox")
+}
+
+// ── Event deduplication ──────────────────────────────────────────────────────
+
+/// Records event_id of every consumed event so consumers can skip replays.
+model ProcessedEvent {
+  event_id     String   @id               // the event_id from the envelope
+  processed_at DateTime @default(now())
+
+  @@map("processed_events")
+}
+
+// ── Failed object storage cleanup queue ──────────────────────────────────────
+
+/// Tracks object keys whose deletion failed during DELETE or subject.deleted.
+model ObjectCleanup {
+  id         String   @id
+  key        String   @db.Text
+  attempts   Int      @default(0)
+  created_at DateTime @default(now())
+  last_error String?  @db.Text
+
+  @@index([created_at])
+  @@map("object_cleanup")
+}

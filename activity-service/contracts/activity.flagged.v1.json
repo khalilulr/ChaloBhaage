@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/activity.flagged.v1.json",
+  "title": "activity.flagged v1",
+  "description": "Consumed from verification-service when an activity requires human review.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "activity.flagged" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "minLength": 1 },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["activity_id"],
+      "additionalProperties": true,
+      "properties": {
+        "activity_id": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
