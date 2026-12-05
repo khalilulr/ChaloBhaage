@@ -63,6 +63,7 @@ model Activity {
   estimated_coins     Int            @default(0)              // stub: round(km * ESTIMATED_COINS_PER_KM)
   device_model        String?        @db.VarChar(120)
   app_version         String?        @db.VarChar(40)
+  mock_location       Boolean        @default(false)
   created_at          DateTime       @default(now())
   updated_at          DateTime       @updatedAt
   deleted_at          DateTime?                               // soft-delete

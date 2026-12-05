@@ -93,6 +93,13 @@ export class SubmitActivityDto {
   app_version?: string | null;
 
   @ApiPropertyOptional({
+    example: false,
+    nullable: true,
+    description: 'Client mock-location telemetry flag (defaults to false)',
+  })
+  mock_location?: boolean | null;
+
+  @ApiPropertyOptional({
     type: [TrackPointDto],
     description: 'GPS track points (required for run and walk; 2 to 20,000 points)',
   })

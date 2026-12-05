@@ -612,6 +612,14 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
       await handler.handleEnvelope('account.merged', mergeEvent);
       // Replay with same and different event_id changes nothing and keeps 1 ack
       await handler.handleEnvelope('account.merged', mergeEvent);
+      await handler.handleEnvelope(
+        'account.merged',
+        makeEvent(
+          'account.merged',
+          { merge_id: 'mr_crash_01', guest_id: 'g_merge_src', user_id: 'u_merge_dst' },
+          'ev_merge_02',
+        ),
+      );
 
       expect(await prisma.activity.count({ where: { owner_id: 'g_merge_src' } })).toBe(0);
       expect(

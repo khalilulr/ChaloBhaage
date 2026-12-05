@@ -470,6 +470,13 @@ describe('Step 5 Read, Delete & Internal API (Supertest + Testcontainers)', () =
         reported_distance_m: 2500,
         track: pts,
       });
+      const walkId = await uploadSample(userToken, {
+        client_run_id: 'internal-walk-0001',
+        activity_type: 'walk',
+        steps: 3450,
+        mock_location: true,
+        track: freshTrack(1_500),
+      });
       const tmId = await uploadSample(userToken, {
         client_run_id: 'internal-tm-0001',
         activity_type: 'treadmill',
@@ -478,16 +485,25 @@ describe('Step 5 Read, Delete & Internal API (Supertest + Testcontainers)', () =
         track: undefined,
       });
 
-      // Missing token -> 401
+      // Missing token -> 401 (both metadata and track)
       await request(app.getHttpServer()).get(`/internal/activities/${runId}`).expect(401);
+      await request(app.getHttpServer()).get(`/internal/activities/${runId}/track`).expect(401);
       // Wrong token -> 401
       await request(app.getHttpServer())
         .get(`/internal/activities/${runId}`)
         .set('X-Internal-Token', 'wrong-token')
         .expect(401);
+      await request(app.getHttpServer())
+        .get(`/internal/activities/${runId}/track`)
+        .set('X-Internal-Token', 'wrong-token')
+        .expect(401);
       // User JWT alone -> 401
       await request(app.getHttpServer())
         .get(`/internal/activities/${runId}`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .expect(401);
+      await request(app.getHttpServer())
+        .get(`/internal/activities/${runId}/track`)
         .set('Authorization', `Bearer ${userToken}`)
         .expect(401);
 
@@ -502,16 +518,38 @@ describe('Step 5 Read, Delete & Internal API (Supertest + Testcontainers)', () =
         status: 'pending',
         point_count: pts.length,
         dropped_points: 1,
+        steps: null,
         reported_distance_m: 2500,
         payload_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
-        device: { model: 'Pixel 8', app_version: '1.4.0' },
+        device: { model: 'Pixel 8', app_version: '1.4.0', mock_location: false },
       });
       expect(metaRes.body.data.computed_distance_m).toEqual(expect.any(Number));
       expect(metaRes.body.data.splits).toHaveLength(2);
 
+      const walkMetaRes = await request(app.getHttpServer())
+        .get(`/internal/activities/${walkId}`)
+        .set('X-Internal-Token', internalToken)
+        .expect(200);
+      expect(walkMetaRes.body.data.steps).toBe(3450);
+      expect(walkMetaRes.body.data.device.mock_location).toBe(true);
+
       // Treadmill has no track -> 404
       await request(app.getHttpServer())
         .get(`/internal/activities/${tmId}/track`)
+        .set('X-Internal-Token', internalToken)
+        .expect(404);
+
+      // Soft-deleted activity returns 404 on internal metadata and track
+      await request(app.getHttpServer())
+        .delete(`/v1/activities/${walkId}`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .expect(204);
+      await request(app.getHttpServer())
+        .get(`/internal/activities/${walkId}`)
+        .set('X-Internal-Token', internalToken)
+        .expect(404);
+      await request(app.getHttpServer())
+        .get(`/internal/activities/${walkId}/track`)
         .set('X-Internal-Token', internalToken)
         .expect(404);
 

@@ -55,6 +55,7 @@ export class PrismaActivityRepository implements ActivityRepository {
           estimated_coins: input.estimated_coins,
           device_model: input.device_model,
           app_version: input.app_version,
+          mock_location: input.mock_location ?? false,
           splits:
             input.splits.length > 0
               ? {

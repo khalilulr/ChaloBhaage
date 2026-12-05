@@ -15,18 +15,67 @@
     "trace_id":    { "type": "string" },
     "payload": {
       "type": "object",
-      "required": ["activity_id", "owner_id", "activity_type", "started_at", "ended_at", "duration_s"],
+      "required": [
+        "activity_id",
+        "owner_id",
+        "owner_type",
+        "activity_type",
+        "started_at",
+        "ended_at",
+        "duration_s",
+        "computed_distance_m",
+        "reported_distance_m",
+        "steps",
+        "source",
+        "room_id",
+        "point_count",
+        "dropped_points",
+        "splits",
+        "device",
+        "track_available"
+      ],
       "additionalProperties": false,
       "properties": {
-        "activity_id":    { "type": "string", "pattern": "^a_" },
-        "owner_id":       { "type": "string" },
-        "activity_type":  { "type": "string", "enum": ["run", "walk", "treadmill"] },
-        "started_at":     { "type": "string", "format": "date-time" },
-        "ended_at":       { "type": "string", "format": "date-time" },
-        "duration_s":     { "type": "integer", "minimum": 0 },
-        "distance_m":     { "type": ["number", "null"] },
-        "track_ref":      { "type": ["string", "null"] },
-        "polyline":       { "type": ["string", "null"] }
+        "activity_id":         { "type": "string", "pattern": "^a_" },
+        "owner_id":            { "type": "string" },
+        "owner_type":          { "type": "string", "enum": ["guest", "user"] },
+        "activity_type":       { "type": "string", "enum": ["run", "walk", "treadmill"] },
+        "started_at":          { "type": "string", "format": "date-time" },
+        "ended_at":            { "type": "string", "format": "date-time" },
+        "duration_s":          { "type": "integer", "minimum": 0 },
+        "distance_m":          { "type": ["number", "null"] },
+        "computed_distance_m": { "type": ["number", "null"] },
+        "reported_distance_m": { "type": ["number", "null"] },
+        "steps":               { "type": ["integer", "null"], "minimum": 0 },
+        "source":              { "type": ["string", "null"] },
+        "room_id":             { "type": ["string", "null"] },
+        "point_count":         { "type": "integer", "minimum": 0 },
+        "dropped_points":      { "type": "integer", "minimum": 0 },
+        "splits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["km", "seconds"],
+            "additionalProperties": false,
+            "properties": {
+              "km":      { "type": "integer", "minimum": 1 },
+              "seconds": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "device": {
+          "type": "object",
+          "required": ["model", "app_version", "mock_location"],
+          "additionalProperties": false,
+          "properties": {
+            "model":         { "type": ["string", "null"] },
+            "app_version":   { "type": ["string", "null"] },
+            "mock_location": { "type": "boolean" }
+          }
+        },
+        "track_available":     { "type": "boolean" },
+        "track_ref":           { "type": ["string", "null"] },
+        "polyline":            { "type": ["string", "null"] }
       }
     }
   }

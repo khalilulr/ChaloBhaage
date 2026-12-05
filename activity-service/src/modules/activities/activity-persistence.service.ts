@@ -40,6 +40,7 @@ export interface SaveNewActivityInput {
   room_id?: string | null;
   device_model?: string | null;
   app_version?: string | null;
+  mock_location?: boolean;
   track?: TrackPoint[];
   trace_id?: string;
 }
@@ -103,6 +104,7 @@ export class ActivityPersistenceService {
       steps: input.steps ?? null,
       source: input.source ?? null,
       room_id: input.room_id ?? null,
+      mock_location: Boolean(input.mock_location),
       track: input.track ?? null,
     });
 
@@ -162,6 +164,7 @@ export class ActivityPersistenceService {
     }
 
     const eventId = generateEventId();
+    const mockLocation = Boolean(input.mock_location);
     const outboxEnvelope = {
       event_id: eventId,
       type: 'activity.submitted',
@@ -172,11 +175,26 @@ export class ActivityPersistenceService {
       payload: {
         activity_id: activityId,
         owner_id: input.owner_id,
+        owner_type: input.owner_type ?? 'user',
         activity_type: input.activity_type,
         started_at: input.started_at.toISOString(),
         ended_at: input.ended_at.toISOString(),
         duration_s: input.duration_s,
         distance_m: distanceM,
+        computed_distance_m: distanceM,
+        reported_distance_m: input.reported_distance_m ?? null,
+        steps: input.steps ?? null,
+        source: input.source ?? null,
+        room_id: input.room_id ?? null,
+        point_count: pointCount,
+        dropped_points: droppedPoints,
+        splits: splits.map((s) => ({ km: s.km_index, seconds: s.split_s })),
+        device: {
+          model: input.device_model ?? null,
+          app_version: input.app_version ?? null,
+          mock_location: mockLocation,
+        },
+        track_available: trackRef !== null,
         track_ref: trackRef,
         polyline: routePolyline,
       },
@@ -218,6 +236,7 @@ export class ActivityPersistenceService {
             estimated_coins: estimatedCoins,
             device_model: input.device_model ?? null,
             app_version: input.app_version ?? null,
+            mock_location: mockLocation,
             splits,
             outbox: {
               id: eventId,

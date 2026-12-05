@@ -145,6 +145,9 @@ export class InternalDeviceDto {
 
   @ApiProperty({ nullable: true, example: '1.4.0' })
   app_version!: string | null;
+
+  @ApiProperty({ example: false })
+  mock_location!: boolean;
 }
 
 export class InternalActivityDetailDto {
@@ -183,6 +186,9 @@ export class InternalActivityDetailDto {
 
   @ApiProperty({ example: 2 })
   dropped_points!: number;
+
+  @ApiProperty({ example: 3400, nullable: true })
+  steps!: number | null;
 
   @ApiProperty({ example: 25.4, nullable: true })
   elevation_gain_m!: number | null;
