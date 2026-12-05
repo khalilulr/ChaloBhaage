@@ -131,19 +131,19 @@ async function main(): Promise<void> {
     }),
   });
   const signupJson = (await signupRes.json()) as Envelope<{
-    user: { id: string };
+    user_id: string;
     access_token: string;
-    merge_id?: string;
+    merge?: string;
   }>;
   if (signupRes.status !== 201 || !signupJson.data?.access_token) {
     throw new Error(`Signup+merge failed (${signupRes.status}): ${JSON.stringify(signupJson)}`);
   }
   const {
-    user: { id: userId },
+    user_id: userId,
     access_token: userToken,
-    merge_id: mergeId,
+    merge,
   } = signupJson.data;
-  console.log('4. Signed up & initiated merge on identity-service:', { userId, mergeId });
+  console.log('4. Signed up & initiated merge on identity-service:', { userId, merge });
 
   // 4. Wait for account.merged -> activity-service repoints ownership & GET /v1/activities lists it under new user
   const listedRun = await waitForCondition(async () => {

@@ -81,6 +81,8 @@ npm run e2e:identity-activity   # E2E flow against root docker-compose.dev.yml
 | ADDITION | `avg_pace_s_per_km` & `estimated_coins` (`ESTIMATED_TREADMILL_FACTOR=0.5`) | Stub coin estimator; TODO wallet-service owns authoritative formula |
 | ADDITION | `current_streak_days` → `null` | Stubbed with TODO: owned by progression-service |
 | ADDITION | `openapi.internal.json` | Separate internal OpenAPI spec for `/internal/activities/*` (`X-Internal-Token`) |
+| ADDITION | `activities.mock_location` + `/internal/activities/{id}` `steps`, `device.mock_location` | Migration `0007_add_mock_location`; defaults to `false` if omitted on upload |
+| ADDITION | `activity.submitted` enriched payload | Keeps `distance_m`, `track_ref`, `polyline` alongside `owner_type`, `computed_distance_m`, `reported_distance_m`, `steps`, `splits`, `point_count`, `dropped_points`, `source`, `room_id`, `device { model, app_version, mock_location }`, `track_available` |
 | ASSUMPTION | `appeal.resolved` transitions | `overturned` sets `verified`; `upheld` sets `rejected` |
 | ASSUMPTION | `route_url` & `splits` visibility | Returned only for `run`; `walk` & `treadmill` omit signed URLs and splits |
 | CHANGE | `MAX_TRACK_POINTS=20000` + pre-decimation (`5000` pts) | Caps polyline latency (< 100 ms); full track still used for distance, splits, elevation |

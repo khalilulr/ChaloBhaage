@@ -52,7 +52,7 @@ USER appuser
 EXPOSE 3002
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
-  CMD wget -qO- http://localhost:3002/health/live || exit 1
+  CMD wget -qO- http://127.0.0.1:3002/health/live || exit 1
 
 # Migrations are run as a separate step (see docker-compose.yml)
 CMD ["node", "dist/main"]
@@ -75,6 +75,6 @@ RUN npm run build
 EXPOSE 3002
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
-  CMD wget -qO- http://localhost:3002/health/live || exit 1
+  CMD wget -qO- http://127.0.0.1:3002/health/live || exit 1
 
 CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
