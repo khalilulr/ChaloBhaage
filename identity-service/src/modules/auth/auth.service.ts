@@ -108,7 +108,10 @@ export class AuthService {
       passwordHash = await this.passwordService.hash(dto.password);
     } else if (dto.provider === 'google') {
       if (!dto.id_token) {
-        throw new AppException(ErrorCode.VALIDATION_FAILED, 'id_token is required for Google signup');
+        throw new AppException(
+          ErrorCode.VALIDATION_FAILED,
+          'id_token is required for Google signup',
+        );
       }
       const verified = await this.googleVerifier.verify(dto.id_token);
       providerSub = verified.providerSub;
@@ -117,7 +120,10 @@ export class AuthService {
       displayName = dto.display_name || verified.displayName || 'Google User';
     } else if (dto.provider === 'apple') {
       if (!dto.id_token) {
-        throw new AppException(ErrorCode.VALIDATION_FAILED, 'id_token is required for Apple signup');
+        throw new AppException(
+          ErrorCode.VALIDATION_FAILED,
+          'id_token is required for Apple signup',
+        );
       }
       const verified = await this.appleVerifier.verify(dto.id_token);
       providerSub = verified.providerSub;
@@ -145,91 +151,105 @@ export class AuthService {
 
     let mergeQueued = false;
 
-    await this.prisma.$transaction(async (tx) => {
-      // Check email uniqueness if email is present
-      if (email) {
-        const existingEmail = await this.userRepo.findByEmail(email, tx);
-        if (existingEmail) {
-          throw new AppException(ErrorCode.EMAIL_TAKEN, 'An account with this email already exists');
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        // Check email uniqueness if email is present
+        if (email) {
+          const existingEmail = await this.userRepo.findByEmail(email, tx);
+          if (existingEmail) {
+            throw new AppException(
+              ErrorCode.EMAIL_TAKEN,
+              'An account with this email already exists',
+            );
+          }
         }
-      }
 
-      // Check provider_sub uniqueness if OAuth
-      if (providerSub) {
-        const existingProvider = await this.userRepo.findByProviderSub(dto.provider, providerSub, tx);
-        if (existingProvider) {
-          throw new AppException(
-            ErrorCode.EMAIL_TAKEN,
-            `An account is already linked to this ${dto.provider} account`,
+        // Check provider_sub uniqueness if OAuth
+        if (providerSub) {
+          const existingProvider = await this.userRepo.findByProviderSub(
+            dto.provider,
+            providerSub,
+            tx,
           );
+          if (existingProvider) {
+            throw new AppException(
+              ErrorCode.EMAIL_TAKEN,
+              `An account is already linked to this ${dto.provider} account`,
+            );
+          }
         }
-      }
 
-      // Create user
-      await this.userRepo.create(
-        {
-          id: userId,
-          email,
-          emailVerified,
-          displayName,
-          authProvider: dto.provider,
-          providerSub,
-          passwordHash,
-          premium: false,
-        },
-        tx,
-      );
-
-      // Write account.created outbox event
-      await this.outboxService.writeEvent(tx, {
-        topic: 'account.created',
-        payload: {
-          user_id: userId,
-          provider: dto.provider,
-        },
-        traceId,
-      });
-
-      // Handle guest merge inside the same transaction
-      if (dto.merge_guest_id) {
-        const mergeId = generateId.merge();
-        await this.guestRepo.markMerged(dto.merge_guest_id, userId, tx);
-        await this.mergeRequestRepo.create(
+        // Create user
+        await this.userRepo.create(
           {
-            id: mergeId,
-            guestId: dto.merge_guest_id,
-            userId,
+            id: userId,
+            email,
+            emailVerified,
+            displayName,
+            authProvider: dto.provider,
+            providerSub,
+            passwordHash,
+            premium: false,
           },
           tx,
         );
 
-        // Write account.merged outbox event
+        // Write account.created outbox event
         await this.outboxService.writeEvent(tx, {
-          topic: 'account.merged',
+          topic: 'account.created',
           payload: {
-            merge_id: mergeId,
-            guest_id: dto.merge_guest_id,
             user_id: userId,
+            provider: dto.provider,
           },
           traceId,
         });
 
-        mergeQueued = true;
-      }
+        // Handle guest merge inside the same transaction
+        if (dto.merge_guest_id) {
+          const mergeId = generateId.merge();
+          await this.guestRepo.markMerged(dto.merge_guest_id, userId, tx);
+          await this.mergeRequestRepo.create(
+            {
+              id: mergeId,
+              guestId: dto.merge_guest_id,
+              userId,
+            },
+            tx,
+          );
 
-      // Create initial session
-      await this.sessionRepo.create(
-        {
-          id: familyId,
-          familyId,
-          subjectId: userId,
-          subjectType: 'user',
-          refreshHash,
-          expiresAt: sessionExpiresAt,
-        },
-        tx,
-      );
-    });
+          // Write account.merged outbox event
+          await this.outboxService.writeEvent(tx, {
+            topic: 'account.merged',
+            payload: {
+              merge_id: mergeId,
+              guest_id: dto.merge_guest_id,
+              user_id: userId,
+            },
+            traceId,
+          });
+
+          mergeQueued = true;
+        }
+
+        // Create initial session
+        await this.sessionRepo.create(
+          {
+            id: familyId,
+            familyId,
+            subjectId: userId,
+            subjectType: 'user',
+            refreshHash,
+            expiresAt: sessionExpiresAt,
+          },
+          tx,
+        );
+      });
+    } catch (err: unknown) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new AppException(ErrorCode.EMAIL_TAKEN, 'An account with this email already exists');
+      }
+      throw err;
+    }
 
     const accessToken = await this.tokenService.generateAccessToken({
       id: userId,
@@ -267,7 +287,11 @@ export class AuthService {
   /**
    * User login with Email, Google, or Apple, with optional guest merge.
    */
-  async login(dto: LoginDto, subject: RequestSubject | null, traceId?: string): Promise<AuthResult> {
+  async login(
+    dto: LoginDto,
+    subject: RequestSubject | null,
+    traceId?: string,
+  ): Promise<AuthResult> {
     let user;
 
     if (dto.provider === 'email') {
@@ -296,7 +320,10 @@ export class AuthService {
       this.clearLoginFailures(emailNormalized);
     } else if (dto.provider === 'google') {
       if (!dto.id_token) {
-        throw new AppException(ErrorCode.VALIDATION_FAILED, 'id_token is required for Google login');
+        throw new AppException(
+          ErrorCode.VALIDATION_FAILED,
+          'id_token is required for Google login',
+        );
       }
       const verified = await this.googleVerifier.verify(dto.id_token);
       user = await this.userRepo.findByProviderSub('google', verified.providerSub);

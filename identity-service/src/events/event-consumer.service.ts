@@ -136,18 +136,19 @@ export class EventConsumerService implements OnModuleInit {
       await tx.processedEvent.create({
         data: { eventId: event.event_id },
       });
-    });
 
-    // Remove the acknowledged service from merge request
-    const updated = await this.mergeRequestRepo.removeService(
-      event.payload.merge_id,
-      event.payload.service,
-    );
-
-    if (updated) {
-      this.logger.log(
-        `Removed service ${event.payload.service} from merge ${event.payload.merge_id}. State: ${updated.state}, Remaining: [${updated.pendingServices.join(', ')}]`,
+      // Remove the acknowledged service inside the same transaction
+      const updated = await this.mergeRequestRepo.removeService(
+        event.payload.merge_id,
+        event.payload.service,
+        tx,
       );
-    }
+
+      if (updated) {
+        this.logger.log(
+          `Removed service ${event.payload.service} from merge ${event.payload.merge_id}. State: ${updated.state}, Remaining: [${updated.pendingServices.join(', ')}]`,
+        );
+      }
+    });
   }
 }

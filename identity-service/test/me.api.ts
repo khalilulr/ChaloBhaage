@@ -31,7 +31,7 @@ describe('Me API (/v1/me, Profile, Patch, Delete, Export)', () => {
       .expect(201);
 
     guestToken = guestRes.body.data.access_token;
-  });
+  }, 120_000);
 
   afterAll(async () => {
     await ctx.cleanup();
@@ -65,9 +65,7 @@ describe('Me API (/v1/me, Profile, Patch, Delete, Export)', () => {
     });
 
     it('should reject unauthenticated request with 401 UNAUTHENTICATED', async () => {
-      const res = await request(ctx.app.getHttpServer())
-        .get('/v1/me')
-        .expect(401);
+      const res = await request(ctx.app.getHttpServer()).get('/v1/me').expect(401);
 
       expect(res.body.error.code).toBe('UNAUTHENTICATED');
     });

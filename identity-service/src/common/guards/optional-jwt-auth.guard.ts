@@ -8,7 +8,9 @@ export class OptionalJwtAuthGuard implements CanActivate {
   constructor(private readonly tokenService: TokenService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest<Request & { subject?: RequestSubject | null }>();
+    const request = context
+      .switchToHttp()
+      .getRequest<Request & { subject?: RequestSubject | null }>();
     const authHeader = request.headers['authorization'];
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {

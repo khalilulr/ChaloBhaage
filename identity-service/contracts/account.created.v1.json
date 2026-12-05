@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/account.created.v1.json",
+  "title": "account.created v1",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "pattern": "^ev_" },
+    "type": { "type": "string", "const": "account.created" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "identity-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["user_id", "provider"],
+      "additionalProperties": false,
+      "properties": {
+        "user_id": { "type": "string", "pattern": "^u_" },
+        "provider": { "type": "string", "enum": ["google", "apple", "email"] }
+      }
+    }
+  }
+}

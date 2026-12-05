@@ -7,6 +7,8 @@ import helmet from 'helmet';
 import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { AppLoggerService } from './common/logger/logger.service';
+import { AppException } from './common/errors/app.exception';
+import { ErrorCode } from './common/errors/error-codes';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 
 async function bootstrap() {
@@ -35,6 +37,13 @@ async function bootstrap() {
       forbidNonWhitelisted: false,
       transform: true,
       transformOptions: { enableImplicitConversion: true },
+      exceptionFactory: (errors) =>
+        new AppException(ErrorCode.VALIDATION_FAILED, 'Validation failed', {
+          fields: errors.map((e) => ({
+            field: e.property,
+            constraints: e.constraints ?? {},
+          })),
+        }),
     }),
   );
 
@@ -49,9 +58,7 @@ async function bootstrap() {
   // ── Swagger / OpenAPI ─────────────────────────────────────────────────────
   const swaggerConfig = new DocumentBuilder()
     .setTitle('ChaloBhaage – Identity Service')
-    .setDescription(
-      'Manages guests, user accounts, authentication tokens and events.',
-    )
+    .setDescription('Manages guests, user accounts, authentication tokens and events.')
     .setVersion('1.0')
     .addBearerAuth()
     .addServer(`http://localhost:${port}`)

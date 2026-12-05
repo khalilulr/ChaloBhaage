@@ -25,11 +25,13 @@ export function normalizePemKey(raw: string): string {
     }
   }
 
-  value = value.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n?/g, '\n').trim();
+  value = value
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n?/g, '\n')
+    .trim();
 
-  const pemMatch = /^(-----BEGIN [A-Z0-9 ]+-----)([\s\S]+?)(-----END [A-Z0-9 ]+-----)$/.exec(
-    value,
-  );
+  const pemMatch = /^(-----BEGIN [A-Z0-9 ]+-----)([\s\S]+?)(-----END [A-Z0-9 ]+-----)$/.exec(value);
   if (!pemMatch) {
     return value;
   }

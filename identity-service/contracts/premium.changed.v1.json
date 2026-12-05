@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/premium.changed.v1.json",
+  "title": "premium.changed v1",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "premium.changed" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "minLength": 1 },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["user_id", "premium"],
+      "additionalProperties": true,
+      "properties": {
+        "user_id": { "type": "string", "minLength": 1 },
+        "premium": { "type": "boolean" }
+      }
+    }
+  }
+}

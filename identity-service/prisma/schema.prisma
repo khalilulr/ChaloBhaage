@@ -19,34 +19,34 @@ datasource db {
 
 model User {
   id            String    @id
-  email         String?   @unique // citext in DB – see migration
+  email         String?   @unique @db.Citext // citext in DB – created in 0001_init
   emailVerified Boolean   @default(false) @map("email_verified")
   displayName   String    @map("display_name")
   authProvider  String    @map("auth_provider")
   providerSub   String?   @map("provider_sub")
   passwordHash  String?   @map("password_hash")
   premium       Boolean   @default(false)
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
-  deletedAt     DateTime? @map("deleted_at")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   guestsMergedInto Guest[]
 
-  @@unique([authProvider, providerSub], name: "uq_auth_provider_sub")
+  @@unique([authProvider, providerSub], map: "uq_auth_provider_sub")
   @@map("users")
 }
 
 model Guest {
   id         String    @id
   deviceId   String    @map("device_id")
-  createdAt  DateTime  @default(now()) @map("created_at")
-  expiresAt  DateTime  @map("expires_at")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
   mergedInto String?   @map("merged_into")
   status     String    @default("active")
 
-  user User? @relation(fields: [mergedInto], references: [id])
+  user User? @relation(fields: [mergedInto], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([deviceId])
+  @@index([deviceId], map: "idx_guests_device_id")
   @@map("guests")
 }
 
@@ -57,13 +57,13 @@ model Session {
   subjectType String    @map("subject_type")
   refreshHash String    @map("refresh_hash")
   deviceId    String?   @map("device_id")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  expiresAt   DateTime  @map("expires_at")
-  usedAt      DateTime? @map("used_at")
-  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt      DateTime? @map("used_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
 
-  @@index([subjectId])
-  @@index([familyId])
+  @@index([subjectId], map: "idx_sessions_subject_id")
+  @@index([familyId], map: "idx_sessions_family_id")
   @@map("sessions")
 }
 
@@ -71,20 +71,20 @@ model MergeRequest {
   id              String   @id
   guestId         String   @map("guest_id")
   userId          String   @map("user_id")
-  pendingServices String[] @map("pending_services")
+  pendingServices String[] @default(["activity", "wallet", "progression", "verification"]) @map("pending_services")
   state           String   @default("pending")
-  createdAt       DateTime @default(now()) @map("created_at")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@map("merge_requests")
 }
 
 model IdempotencyKey {
-  key        String
-  scope      String
-  requestHash String  @map("request_hash")
-  response   Json
-  statusCode Int      @map("status_code")
-  createdAt  DateTime @default(now()) @map("created_at")
+  key         String
+  scope       String
+  requestHash String   @map("request_hash")
+  response    Json
+  statusCode  Int      @map("status_code")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@id([key, scope])
   @@map("idempotency_keys")
@@ -94,15 +94,15 @@ model Outbox {
   id          String    @id
   topic       String
   payload     Json
-  createdAt   DateTime  @default(now()) @map("created_at")
-  publishedAt DateTime? @map("published_at")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
 
   @@map("outbox")
 }
 
 model ProcessedEvent {
   eventId     String   @id @map("event_id")
-  processedAt DateTime @default(now()) @map("processed_at")
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
 
   @@map("processed_events")
 }
