@@ -1,7 +1,12 @@
+import { execSync } from 'child_process';
+import * as path from 'path';
 import { ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { PostgreSqlContainer, StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { AppModule } from '../../src/app.module';
+import { AppException } from '../../src/common/errors/app.exception';
+import { ErrorCode } from '../../src/common/errors/error-codes';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import {
   APPLE_VERIFIER,
@@ -50,7 +55,30 @@ export const mockRabbitMQService = {
   close: jest.fn().mockResolvedValue(undefined),
 };
 
-export async function createTestApp(): Promise<TestContext> {
+export async function createTestApp(
+  options: { managePostgres?: boolean } = {},
+): Promise<TestContext> {
+  const managePostgres = options.managePostgres ?? true;
+  let pgContainer: StartedPostgreSqlContainer | null = null;
+  const prevDatabaseUrl = process.env.DATABASE_URL;
+
+  if (managePostgres) {
+    pgContainer = await new PostgreSqlContainer('postgres:16-alpine')
+      .withDatabase('identity_db')
+      .withUsername('identity')
+      .withPassword('identity_pass')
+      .start();
+
+    const dbUrl = pgContainer.getConnectionUri();
+    process.env.DATABASE_URL = dbUrl;
+
+    execSync('npx prisma migrate deploy', {
+      cwd: path.resolve(__dirname, '../..'),
+      env: { ...process.env, DATABASE_URL: dbUrl },
+      stdio: 'pipe',
+    });
+  }
+
   const moduleRef: TestingModule = await Test.createTestingModule({
     imports: [AppModule],
   })
@@ -70,6 +98,13 @@ export async function createTestApp(): Promise<TestContext> {
       forbidNonWhitelisted: false,
       transform: true,
       transformOptions: { enableImplicitConversion: true },
+      exceptionFactory: (errors) =>
+        new AppException(ErrorCode.VALIDATION_FAILED, 'Validation failed', {
+          fields: errors.map((e) => ({
+            field: e.property,
+            constraints: e.constraints ?? {},
+          })),
+        }),
     }),
   );
 
@@ -85,6 +120,14 @@ export async function createTestApp(): Promise<TestContext> {
     app,
     cleanup: async () => {
       await app.close();
+      if (pgContainer) {
+        await pgContainer.stop();
+        if (prevDatabaseUrl === undefined) {
+          delete process.env.DATABASE_URL;
+        } else {
+          process.env.DATABASE_URL = prevDatabaseUrl;
+        }
+      }
     },
   };
 }

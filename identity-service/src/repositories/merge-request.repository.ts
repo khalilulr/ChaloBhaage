@@ -30,17 +30,21 @@ export class MergeRequestRepository {
   /**
    * Removes a service from pending_services array and marks complete if all services have acked.
    */
-  async removeService(mergeId: string, service: string): Promise<MergeRequest | null> {
-    return this.prisma.$transaction(async (tx) => {
+  async removeService(
+    mergeId: string,
+    service: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<MergeRequest | null> {
+    const run = async (client: Prisma.TransactionClient): Promise<MergeRequest | null> => {
       // Use raw SQL array_remove to atomically modify PostgreSQL text[]
-      await tx.$executeRaw`
+      await client.$executeRaw`
         UPDATE merge_requests
         SET pending_services = array_remove(pending_services, ${service})
         WHERE id = ${mergeId}
       `;
 
       // Check current state of pending_services
-      const updated = await tx.mergeRequest.findUnique({
+      const updated = await client.mergeRequest.findUnique({
         where: { id: mergeId },
       });
 
@@ -50,13 +54,15 @@ export class MergeRequestRepository {
 
       // If pending_services array is empty, mark state complete
       if (updated.pendingServices.length === 0 && updated.state !== 'complete') {
-        return tx.mergeRequest.update({
+        return client.mergeRequest.update({
           where: { id: mergeId },
           data: { state: 'complete' },
         });
       }
 
       return updated;
-    });
+    };
+
+    return tx ? run(tx) : this.prisma.$transaction(run);
   }
 }

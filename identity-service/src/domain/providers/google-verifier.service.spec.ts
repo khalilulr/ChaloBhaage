@@ -48,7 +48,9 @@ describe('GoogleVerifierService', () => {
   });
 
   it('should throw INVALID_ID_TOKEN when Google verification fails', async () => {
-    jest.spyOn((service as any).client, 'verifyIdToken').mockRejectedValue(new Error('Token signature invalid'));
+    jest
+      .spyOn((service as any).client, 'verifyIdToken')
+      .mockRejectedValue(new Error('Token signature invalid'));
 
     await expect(service.verify('bad.jwt')).rejects.toThrow(AppException);
     try {
@@ -56,5 +58,55 @@ describe('GoogleVerifierService', () => {
     } catch (err: unknown) {
       expect((err as AppException).code).toBe(ErrorCode.INVALID_ID_TOKEN);
     }
+  });
+
+  it('should throw INVALID_ID_TOKEN when payload or sub is missing, and handle non-Error rejections', async () => {
+    jest.spyOn((service as any).client, 'verifyIdToken').mockResolvedValueOnce({
+      getPayload: () => undefined,
+    } as any);
+    await expect(service.verify('empty-payload.jwt')).rejects.toThrow(
+      /Invalid Google token payload/i,
+    );
+
+    jest
+      .spyOn((service as any).client, 'verifyIdToken')
+      .mockRejectedValueOnce('network-string-err');
+    await expect(service.verify('network.jwt')).rejects.toThrow(
+      /Google token verification failed/i,
+    );
+  });
+
+  it('should normalize missing email, unverified email, given_name fallback, and empty clientIds', async () => {
+    const emptyAudienceConfig = {
+      get: (key: string, defaultValue?: unknown) => {
+        if (key === 'app.google.clientIds') return [];
+        return defaultValue;
+      },
+    } as unknown as ConfigService;
+    const permissiveService = new GoogleVerifierService(emptyAudienceConfig);
+
+    const spy = jest
+      .spyOn((permissiveService as any).client, 'verifyIdToken')
+      .mockResolvedValueOnce({
+        getPayload: () => ({
+          sub: 'google-sub-noemail',
+          given_name: 'Aarav',
+        }),
+      } as any);
+
+    const first = await permissiveService.verify('valid.noemail.jwt');
+    expect(spy).toHaveBeenCalledWith({ idToken: 'valid.noemail.jwt', audience: undefined });
+    expect(first).toEqual({
+      providerSub: 'google-sub-noemail',
+      email: null,
+      emailVerified: false,
+      displayName: 'Aarav',
+    });
+
+    spy.mockResolvedValueOnce({
+      getPayload: () => ({ sub: 'google-sub-noname' }),
+    } as any);
+    const second = await permissiveService.verify('valid.noname.jwt');
+    expect(second.displayName).toBe('Google User');
   });
 });

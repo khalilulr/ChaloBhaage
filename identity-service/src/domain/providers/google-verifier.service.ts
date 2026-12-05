@@ -42,7 +42,9 @@ export class GoogleVerifierService implements ProviderVerifier {
       if (err instanceof AppException) {
         throw err;
       }
-      this.logger.warn(`Google token verification failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `Google token verification failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       throw new AppException(ErrorCode.INVALID_ID_TOKEN, 'Google token verification failed');
     }
   }

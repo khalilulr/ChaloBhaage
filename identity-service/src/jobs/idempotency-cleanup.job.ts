@@ -24,9 +24,7 @@ export class IdempotencyCleanupJob {
       }
     } catch (err: unknown) {
       this.logger.error(
-        `Failed to clean up idempotency keys: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        `Failed to clean up idempotency keys: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

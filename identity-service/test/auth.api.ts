@@ -6,7 +6,7 @@ describe('Auth API (Signup, Login, Refresh, Logout, Merge)', () => {
 
   beforeAll(async () => {
     ctx = await createTestApp();
-  });
+  }, 120_000);
 
   afterAll(async () => {
     await ctx.cleanup();

@@ -39,8 +39,14 @@ export class TokenService {
 
     const normalizedPrivate = normalizePemKey(rawPrivateKey);
     const normalizedPublic = normalizePemKey(rawPublicKey);
+    const nodeEnv = this.config.get<string>('app.nodeEnv', process.env.NODE_ENV ?? 'development');
 
     if (!normalizedPrivate && !normalizedPublic) {
+      if (nodeEnv === 'production') {
+        throw new Error(
+          'Invalid JWT key configuration at startup: JWT_PRIVATE_KEY and JWT_PUBLIC_KEY are required when NODE_ENV=production.',
+        );
+      }
       // Dev/test fallback when no keys are configured at all
       const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
         modulusLength: 2048,

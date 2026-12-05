@@ -34,7 +34,7 @@ describe('JWKS Endpoint', () => {
       stdio: 'pipe',
     });
 
-    ctx = await createTestApp();
+    ctx = await createTestApp({ managePostgres: false });
   }, 120_000);
 
   afterAll(async () => {

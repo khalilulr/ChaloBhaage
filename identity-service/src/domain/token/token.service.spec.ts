@@ -280,7 +280,9 @@ describe('TokenService', () => {
           return defaultValue;
         },
       } as unknown as ConfigService;
-      expect(() => new TokenService(badPrivateConfig)).toThrow(/Invalid JWT_PRIVATE_KEY at startup/);
+      expect(() => new TokenService(badPrivateConfig)).toThrow(
+        /Invalid JWT_PRIVATE_KEY at startup/,
+      );
 
       const partialConfig = {
         get: (key: string, defaultValue?: unknown) => {
@@ -333,11 +335,29 @@ describe('TokenService', () => {
       const emptyBodyPemConfig = {
         get: (key: string, defaultValue?: unknown) => {
           if (key === 'app.jwt.privateKey') return privateKeyPem;
-          if (key === 'app.jwt.publicKey') return '-----BEGIN PUBLIC KEY-----\n   \n-----END PUBLIC KEY-----';
+          if (key === 'app.jwt.publicKey')
+            return '-----BEGIN PUBLIC KEY-----\n   \n-----END PUBLIC KEY-----';
           return defaultValue;
         },
       } as unknown as ConfigService;
-      expect(() => new TokenService(emptyBodyPemConfig)).toThrow(/Invalid JWT_PUBLIC_KEY at startup/);
+      expect(() => new TokenService(emptyBodyPemConfig)).toThrow(
+        /Invalid JWT_PUBLIC_KEY at startup/,
+      );
+    });
+
+    it('should refuse to start when NODE_ENV=production and JWT keys are missing', () => {
+      const prodMissingKeysConfig = {
+        get: (key: string, defaultValue?: unknown) => {
+          if (key === 'app.nodeEnv') return 'production';
+          if (key === 'app.jwt.privateKey') return '';
+          if (key === 'app.jwt.publicKey') return '';
+          return defaultValue;
+        },
+      } as unknown as ConfigService;
+
+      expect(() => new TokenService(prodMissingKeysConfig)).toThrow(
+        /required when NODE_ENV=production/i,
+      );
     });
   });
 });

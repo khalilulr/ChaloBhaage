@@ -1,12 +1,4 @@
-import {
-  Body,
-  Controller,
-  Headers,
-  Post,
-  Req,
-  Res,
-  UseInterceptors,
-} from '@nestjs/common';
+import { Body, Controller, Headers, Post, Req, Res, UseInterceptors } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { GuestsService } from './guests.service';
@@ -35,7 +27,11 @@ export class GuestsController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const requestHash = idempotencyKey ? hashRequest(dto) : undefined;
-    const result = await this.guestsService.createOrReuse(dto.device_id, idempotencyKey, requestHash);
+    const result = await this.guestsService.createOrReuse(
+      dto.device_id,
+      idempotencyKey,
+      requestHash,
+    );
     res.status(result.statusCode);
     return result.data;
   }

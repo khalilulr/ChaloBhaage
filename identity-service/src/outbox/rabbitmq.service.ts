@@ -1,13 +1,14 @@
-import {
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-} from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as amqp from 'amqplib';
 
 export const CHALOBHAAGE_EXCHANGE = 'chalobhaage.events';
+
+interface SubscriptionEntry {
+  routingKey: string;
+  queueName: string;
+  handler: (content: string, ack: () => void, nack: (requeue?: boolean) => void) => Promise<void>;
+}
 
 @Injectable()
 export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
@@ -15,13 +16,17 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   private connection: amqp.ChannelModel | null = null;
   private channel: amqp.Channel | null = null;
   private isConnecting = false;
+  private destroyed = false;
+  private reconnectTimer: NodeJS.Timeout | null = null;
   private readonly url: string;
+  private readonly subscriptions: SubscriptionEntry[] = [];
 
   constructor(private readonly config: ConfigService) {
     this.url = this.config.get<string>('app.rabbitmq.url', 'amqp://localhost:5672');
   }
 
   async onModuleInit() {
+    this.destroyed = false;
     await this.connect();
   }
 
@@ -30,7 +35,7 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async connect(): Promise<void> {
-    if (this.connection || this.isConnecting) return;
+    if (this.destroyed || this.connection || this.isConnecting) return;
     this.isConnecting = true;
 
     try {
@@ -43,23 +48,33 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
       });
 
       conn.on('error', (err) => {
-        this.logger.error(`RabbitMQ connection error: ${err.message}`);
-        this.reconnect();
+        if (!this.destroyed) {
+          this.logger.error(`RabbitMQ connection error: ${err.message}`);
+          this.reconnect();
+        }
       });
 
       conn.on('close', () => {
-        this.logger.warn('RabbitMQ connection closed. Reconnecting...');
-        this.reconnect();
+        if (!this.destroyed) {
+          this.logger.warn('RabbitMQ connection closed. Reconnecting...');
+          this.reconnect();
+        }
       });
 
       this.connection = conn;
       this.channel = ch;
       this.logger.log('Connected to RabbitMQ and asserted exchange chalobhaage.events');
+
+      for (const sub of this.subscriptions) {
+        await this.bindAndConsume(sub);
+      }
     } catch (err: unknown) {
-      this.logger.error(
-        `Failed to connect to RabbitMQ at ${this.url}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      this.reconnect();
+      if (!this.destroyed) {
+        this.logger.error(
+          `Failed to connect to RabbitMQ at ${this.url}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        this.reconnect();
+      }
     } finally {
       this.isConnecting = false;
     }
@@ -68,9 +83,17 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   private reconnect(): void {
     this.connection = null;
     this.channel = null;
-    setTimeout(() => {
-      this.connect().catch((e) => this.logger.error(`RabbitMQ reconnect failed: ${e.message}`));
-    }, 5000);
+    if (this.destroyed || this.reconnectTimer) {
+      return;
+    }
+    const delayMs = this.config.get<number>('app.rabbitmq.reconnectDelayMs', 1000);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.destroyed) {
+        this.connect().catch((e) => this.logger.error(`RabbitMQ reconnect failed: ${e.message}`));
+      }
+    }, delayMs);
+    this.reconnectTimer.unref();
   }
 
   /**
@@ -93,6 +116,11 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     queueName: string,
     handler: (content: string, ack: () => void, nack: (requeue?: boolean) => void) => Promise<void>,
   ): Promise<void> {
+    const entry: SubscriptionEntry = { routingKey, queueName, handler };
+    if (!this.subscriptions.some((s) => s.queueName === queueName)) {
+      this.subscriptions.push(entry);
+    }
+
     if (!this.channel) {
       await this.connect();
     }
@@ -101,6 +129,13 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Cannot subscribe to ${routingKey}: channel not ready, will retry later`);
       return;
     }
+
+    await this.bindAndConsume(entry);
+  }
+
+  private async bindAndConsume(entry: SubscriptionEntry): Promise<void> {
+    if (!this.channel) return;
+    const { routingKey, queueName, handler } = entry;
 
     await this.channel.assertQueue(queueName, { durable: true });
     await this.channel.bindQueue(queueName, CHALOBHAAGE_EXCHANGE, routingKey);
@@ -136,6 +171,11 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   }
 
   async close(): Promise<void> {
+    this.destroyed = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     try {
       if (this.channel) {
         await this.channel.close();

@@ -4,12 +4,10 @@ import {
   Headers,
   HttpCode,
   Post,
-  Req,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { Request } from 'express';
 import { AuthService } from './auth.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
@@ -44,7 +42,6 @@ export class AuthController {
     @CurrentSubject() subject: RequestSubject | null,
     @Headers('x-trace-id') traceId: string | undefined,
     @Headers(IDEMPOTENCY_KEY_HEADER) idempotencyKey: string | undefined,
-    @Req() req: Request,
   ) {
     const requestHash = idempotencyKey ? hashRequest(dto) : undefined;
     return this.authService.signup(dto, subject, traceId, idempotencyKey, requestHash);
