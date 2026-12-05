@@ -84,6 +84,14 @@ export function validateRiskConfig(
       );
     }
   }
+  for (let i = 0; i < rawConfig.detector_params.cadence_bands_spm.length; i++) {
+    const band = rawConfig.detector_params.cadence_bands_spm[i];
+    if (band.min_spm >= band.max_spm) {
+      throw new Error(
+        `Invalid risk config: detector_params.cadence_bands_spm[${i}].min_spm (${band.min_spm}) must be < max_spm (${band.max_spm})`,
+      );
+    }
+  }
 
   return rawConfig;
 }

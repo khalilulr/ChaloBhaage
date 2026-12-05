@@ -17,6 +17,7 @@
     "test:cov": "jest --coverage",
     "openapi:generate": "ts-node scripts/generate-openapi.ts",
     "openapi:check": "ts-node scripts/generate-openapi.ts --check",
+    "evaluate:risk": "ts-node scripts/evaluate.ts",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:generate": "prisma generate",

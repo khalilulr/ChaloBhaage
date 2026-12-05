@@ -31,7 +31,8 @@
     "weekly_jump_factor",
     "suspicious_limit",
     "suspicious_block_days",
-    "auto_confirm_high_risk"
+    "auto_confirm_high_risk",
+    "detector_params"
   ],
   "properties": {
     "version": { "type": "integer", "minimum": 1 },
@@ -146,6 +147,73 @@
     "weekly_jump_factor": { "type": "number", "exclusiveMinimum": 1, "maximum": 50 },
     "suspicious_limit": { "type": "integer", "minimum": 0, "maximum": 50 },
     "suspicious_block_days": { "type": "integer", "minimum": 1, "maximum": 365 },
-    "auto_confirm_high_risk": { "type": "boolean" }
+    "auto_confirm_high_risk": { "type": "boolean" },
+    "detector_params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "speed_smooth_window_pts",
+        "speed_jump_window_s",
+        "speed_jump_max_gap_s",
+        "speed_max_acc_m",
+        "gps_filter_max_acc_m",
+        "vehicle_window_s",
+        "min_moving_speed_ms",
+        "min_moving_distance_m",
+        "min_steps_when_moving",
+        "smooth_min_distance_m",
+        "repeat_stationary_speed_ms",
+        "duplicate_window_s",
+        "duplicate_distance_pct",
+        "min_duration_s",
+        "min_duration_high_distance_m",
+        "duration_distance_tolerance_pct",
+        "weekly_jump_min_base_km",
+        "new_account_max_activities",
+        "baseline_ewma_alpha",
+        "fingerprint_grid_m",
+        "fingerprint_sample_points",
+        "fingerprint_dp_tolerance_m",
+        "cadence_bands_spm"
+      ],
+      "properties": {
+        "speed_smooth_window_pts": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "speed_jump_window_s": { "type": "number", "minimum": 1, "maximum": 60 },
+        "speed_jump_max_gap_s": { "type": "number", "minimum": 1, "maximum": 120 },
+        "speed_max_acc_m": { "type": "number", "minimum": 1, "maximum": 1000 },
+        "gps_filter_max_acc_m": { "type": "number", "minimum": 1, "maximum": 1000 },
+        "vehicle_window_s": { "type": "number", "minimum": 10, "maximum": 300 },
+        "min_moving_speed_ms": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+        "min_moving_distance_m": { "type": "number", "minimum": 1, "maximum": 5000 },
+        "min_steps_when_moving": { "type": "integer", "minimum": 0, "maximum": 5000 },
+        "smooth_min_distance_m": { "type": "number", "minimum": 100, "maximum": 50000 },
+        "repeat_stationary_speed_ms": { "type": "number", "minimum": 0, "maximum": 5 },
+        "duplicate_window_s": { "type": "number", "minimum": 1, "maximum": 3600 },
+        "duplicate_distance_pct": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "min_duration_s": { "type": "number", "minimum": 1, "maximum": 600 },
+        "min_duration_high_distance_m": { "type": "number", "minimum": 1, "maximum": 10000 },
+        "duration_distance_tolerance_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "weekly_jump_min_base_km": { "type": "number", "minimum": 0, "maximum": 500 },
+        "new_account_max_activities": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "baseline_ewma_alpha": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "fingerprint_grid_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "fingerprint_sample_points": { "type": "integer", "minimum": 5, "maximum": 500 },
+        "fingerprint_dp_tolerance_m": { "type": "number", "minimum": 0, "maximum": 200 },
+        "cadence_bands_spm": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["up_to_pace_s_per_km", "min_spm", "max_spm"],
+            "properties": {
+              "up_to_pace_s_per_km": { "type": "number", "exclusiveMinimum": 0 },
+              "min_spm": { "type": "number", "minimum": 0, "maximum": 400 },
+              "max_spm": { "type": "number", "exclusiveMinimum": 0, "maximum": 400 }
+            }
+          }
+        }
+      }
+    }
   }
 }

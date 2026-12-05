@@ -15,13 +15,28 @@
     "trace_id": { "type": "string" },
     "payload": {
       "type": "object",
-      "required": ["activity_id", "owner_id", "owner_type", "type", "risk_level", "config_version"],
+      "required": [
+        "activity_id",
+        "owner_id",
+        "owner_type",
+        "type",
+        "started_at",
+        "distance_m",
+        "duration_s",
+        "avg_pace_s_per_km",
+        "risk_level",
+        "config_version"
+      ],
       "additionalProperties": false,
       "properties": {
         "activity_id": { "type": "string", "minLength": 1 },
         "owner_id": { "type": "string", "minLength": 1 },
         "owner_type": { "type": "string", "enum": ["guest", "user"] },
         "type": { "type": "string", "enum": ["run", "walk", "treadmill"] },
+        "started_at": { "type": "string", "format": "date-time" },
+        "distance_m": { "type": "integer", "minimum": 0 },
+        "duration_s": { "type": "integer", "minimum": 1 },
+        "avg_pace_s_per_km": { "type": ["integer", "null"], "minimum": 0 },
         "risk_level": { "type": "string", "enum": ["medium", "high"] },
         "config_version": { "type": "integer", "minimum": 1 }
       }

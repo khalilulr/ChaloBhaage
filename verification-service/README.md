@@ -59,4 +59,11 @@ npm test
 2. **`levels_block_events` table:** Added per Section 5 schema note as an immutable audit trail for level block changes.
 3. **Daily block expiry counter reset:** When a `blocked_until` expires, the block clears and `confirmed_count` resets to `0`.
 4. **Account merge baseline conflict:** When merging a guest with an existing user baseline of the same `type`, the user's baseline is retained and weekly values rebuilt.
-5. **`activity.submitted` contract vs. Section 7 metadata:** `activity-service/contracts/activity.submitted.v1.json` sends `track_ref` (nullable) and `owner_id`, without `owner_type` or explicit `track_available`. `verification-service` derives `track_available = Boolean(payload.track_ref)` and obtains `owner_type` and supplementary summary fields (`reported_distance_m`, `point_count`, `splits`, `device`) from `GET /internal/activities/{id}`.
+5. **`activity.submitted` contract reconciliation:** `contracts/activity.submitted.v1.json` matches `activity-service`'s enriched additive schema (`owner_type`, `computed_distance_m`, `reported_distance_m`, `steps`, `splits`, `point_count`, `dropped_points`, `source`, `room_id`, `device { model, app_version, mock_location }`, `track_available`, alongside `distance_m`, `track_ref`, `polyline`). Optional fields fallback safely if omitted.
+
+## Contract changes (ADDITION / CHANGE)
+
+- **`activity.flagged.v1.json` (ADDITION):** Added `started_at`, `distance_m`, `duration_s`, and `avg_pace_s_per_km` to payload so downstream consumers (`wallet-service`) can apply daily caps consistently.
+- **`activity.submitted.v1.json` (SYNCED):** Synced with `activity-service/contracts/activity.submitted.v1.json` enriched schema.
+- **`config/risk-config.json` & `config/risk-config.schema.json` (ADDITION):** Added `detector_params` block holding all detector-specific tuning bounds and cadence table so zero magic numbers exist in detector code.
+

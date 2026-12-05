@@ -36,6 +36,38 @@ export type SignalCode =
   | 'NEW_ACCOUNT_ELITE'
   | 'ANALYSIS_UNAVAILABLE';
 
+export interface CadenceBandConfig {
+  up_to_pace_s_per_km: number;
+  min_spm: number;
+  max_spm: number;
+}
+
+export interface DetectorParamsConfig {
+  speed_smooth_window_pts: number;
+  speed_jump_window_s: number;
+  speed_jump_max_gap_s: number;
+  speed_max_acc_m: number;
+  gps_filter_max_acc_m: number;
+  vehicle_window_s: number;
+  min_moving_speed_ms: number;
+  min_moving_distance_m: number;
+  min_steps_when_moving: number;
+  smooth_min_distance_m: number;
+  repeat_stationary_speed_ms: number;
+  duplicate_window_s: number;
+  duplicate_distance_pct: number;
+  min_duration_s: number;
+  min_duration_high_distance_m: number;
+  duration_distance_tolerance_pct: number;
+  weekly_jump_min_base_km: number;
+  new_account_max_activities: number;
+  baseline_ewma_alpha: number;
+  fingerprint_grid_m: number;
+  fingerprint_sample_points: number;
+  fingerprint_dp_tolerance_m: number;
+  cadence_bands_spm: CadenceBandConfig[];
+}
+
 export interface RiskConfig {
   version: number;
   levels: {
@@ -68,4 +100,5 @@ export interface RiskConfig {
   suspicious_limit: number;
   suspicious_block_days: number;
   auto_confirm_high_risk: boolean;
+  detector_params: DetectorParamsConfig;
 }

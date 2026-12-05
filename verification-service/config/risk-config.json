@@ -65,5 +65,35 @@
   "weekly_jump_factor": 3,
   "suspicious_limit": 2,
   "suspicious_block_days": 30,
-  "auto_confirm_high_risk": false
+  "auto_confirm_high_risk": false,
+  "detector_params": {
+    "speed_smooth_window_pts": 3,
+    "speed_jump_window_s": 5,
+    "speed_jump_max_gap_s": 10,
+    "speed_max_acc_m": 25,
+    "gps_filter_max_acc_m": 50,
+    "vehicle_window_s": 60,
+    "min_moving_speed_ms": 1.5,
+    "min_moving_distance_m": 300,
+    "min_steps_when_moving": 20,
+    "smooth_min_distance_m": 1000,
+    "repeat_stationary_speed_ms": 0.5,
+    "duplicate_window_s": 60,
+    "duplicate_distance_pct": 2,
+    "min_duration_s": 30,
+    "min_duration_high_distance_m": 300,
+    "duration_distance_tolerance_pct": 15,
+    "weekly_jump_min_base_km": 10,
+    "new_account_max_activities": 3,
+    "baseline_ewma_alpha": 0.2,
+    "fingerprint_grid_m": 5,
+    "fingerprint_sample_points": 40,
+    "fingerprint_dp_tolerance_m": 15,
+    "cadence_bands_spm": [
+      { "up_to_pace_s_per_km": 240, "min_spm": 155, "max_spm": 225 },
+      { "up_to_pace_s_per_km": 360, "min_spm": 140, "max_spm": 210 },
+      { "up_to_pace_s_per_km": 600, "min_spm": 90, "max_spm": 190 },
+      { "up_to_pace_s_per_km": 9999, "min_spm": 50, "max_spm": 170 }
+    ]
+  }
 }

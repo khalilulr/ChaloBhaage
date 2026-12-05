@@ -42,7 +42,8 @@ jobs:
           cache-dependency-path: verification-service/package-lock.json
       - run: npm ci
       - run: npx prisma generate
-      - run: npm run test:unit
+      - run: npm run test:unit -- --coverage
+      - run: npm run evaluate:risk
 
   build-image:
     name: Docker build
