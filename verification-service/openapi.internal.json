@@ -1,0 +1,22 @@
+{
+  "openapi": "3.0.0",
+  "paths": {},
+  "info": {
+    "title": "ChaloBhaage – Verification Service (Internal & Admin API)",
+    "description": "Service-to-service endpoints (/internal, X-Internal-Token) and admin review/appeal endpoints (/admin, X-Internal-Token + X-Admin-Id + X-Admin-Role).",
+    "version": "1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {}
+  }
+}

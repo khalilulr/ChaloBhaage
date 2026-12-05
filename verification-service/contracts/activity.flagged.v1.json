@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/activity.flagged.v1.json",
+  "title": "activity.flagged v1",
+  "description": "Published by verification-service when an activity is flagged medium or high risk.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "pattern": "^ev_" },
+    "type": { "type": "string", "const": "activity.flagged" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "verification-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["activity_id", "owner_id", "owner_type", "type", "risk_level", "config_version"],
+      "additionalProperties": false,
+      "properties": {
+        "activity_id": { "type": "string", "minLength": 1 },
+        "owner_id": { "type": "string", "minLength": 1 },
+        "owner_type": { "type": "string", "enum": ["guest", "user"] },
+        "type": { "type": "string", "enum": ["run", "walk", "treadmill"] },
+        "risk_level": { "type": "string", "enum": ["medium", "high"] },
+        "config_version": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
