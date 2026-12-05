@@ -9,6 +9,12 @@ import * as amqp from 'amqplib';
 
 export const CHALOBHAAGE_EXCHANGE = 'chalobhaage.events';
 
+interface SubscriptionEntry {
+  routingKey: string;
+  queueName: string;
+  handler: (content: string, ack: () => void, nack: (requeue?: boolean) => void) => Promise<void>;
+}
+
 @Injectable()
 export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RabbitMQService.name);
@@ -16,6 +22,7 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   private channel: amqp.Channel | null = null;
   private isConnecting = false;
   private readonly url: string;
+  private readonly subscriptions: SubscriptionEntry[] = [];
 
   constructor(private readonly config: ConfigService) {
     this.url = this.config.get<string>('app.rabbitmq.url', 'amqp://localhost:5672');
@@ -55,6 +62,10 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
       this.connection = conn;
       this.channel = ch;
       this.logger.log('Connected to RabbitMQ and asserted exchange chalobhaage.events');
+
+      for (const sub of this.subscriptions) {
+        await this.bindAndConsume(sub);
+      }
     } catch (err: unknown) {
       this.logger.error(
         `Failed to connect to RabbitMQ at ${this.url}: ${err instanceof Error ? err.message : String(err)}`,
@@ -93,6 +104,11 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     queueName: string,
     handler: (content: string, ack: () => void, nack: (requeue?: boolean) => void) => Promise<void>,
   ): Promise<void> {
+    const entry: SubscriptionEntry = { routingKey, queueName, handler };
+    if (!this.subscriptions.some((s) => s.queueName === queueName)) {
+      this.subscriptions.push(entry);
+    }
+
     if (!this.channel) {
       await this.connect();
     }
@@ -101,6 +117,13 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Cannot subscribe to ${routingKey}: channel not ready, will retry later`);
       return;
     }
+
+    await this.bindAndConsume(entry);
+  }
+
+  private async bindAndConsume(entry: SubscriptionEntry): Promise<void> {
+    if (!this.channel) return;
+    const { routingKey, queueName, handler } = entry;
 
     await this.channel.assertQueue(queueName, { durable: true });
     await this.channel.bindQueue(queueName, CHALOBHAAGE_EXCHANGE, routingKey);
