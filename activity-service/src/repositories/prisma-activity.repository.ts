@@ -47,6 +47,7 @@ export class PrismaActivityRepository implements ActivityRepository {
           avg_pace_s_per_km: input.avg_pace_s_per_km,
           route_polyline: input.route_polyline,
           track_ref: input.track_ref,
+          point_count: input.point_count ?? 0,
           dropped_points: input.dropped_points,
           steps: input.steps,
           source: input.source,
@@ -351,7 +352,10 @@ export class PrismaActivityRepository implements ActivityRepository {
     const db = this.client(tx);
     const updated = await db.$executeRaw`
       UPDATE "activities"
-      SET "owner_id" = ${userId}, "updated_at" = NOW()
+      SET
+        "owner_id" = ${userId},
+        "owner_type" = 'user'::"OwnerType",
+        "updated_at" = NOW()
       WHERE "id" IN (
         SELECT "id"
         FROM "activities"

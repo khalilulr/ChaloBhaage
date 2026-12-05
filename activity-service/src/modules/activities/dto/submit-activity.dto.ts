@@ -94,7 +94,7 @@ export class SubmitActivityDto {
 
   @ApiPropertyOptional({
     type: [TrackPointDto],
-    description: 'GPS track points (required for run and walk; 2 to 100,000 points)',
+    description: 'GPS track points (required for run and walk; 2 to 20,000 points)',
   })
   track?: TrackPointDto[];
 }

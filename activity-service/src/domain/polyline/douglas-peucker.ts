@@ -5,6 +5,28 @@ const DEG_TO_RAD = Math.PI / 180;
 
 export const DEFAULT_DP_TOLERANCE_M = 5;
 export const DEFAULT_DP_MAX_POINTS = 500;
+export const DEFAULT_PRE_DECIMATE_MAX_POINTS = 5_000;
+
+/**
+ * Uniformly samples at most `maxPoints` from a large track while preserving first and last points.
+ */
+export function preDecimateTrack(
+  points: readonly TrackPoint[],
+  maxPoints = DEFAULT_PRE_DECIMATE_MAX_POINTS,
+): TrackPoint[] {
+  const targetMax = Math.max(2, maxPoints);
+  if (points.length <= targetMax) {
+    return [...points];
+  }
+  const sampled: TrackPoint[] = new Array(targetMax);
+  sampled[0] = points[0];
+  const step = (points.length - 1) / (targetMax - 1);
+  for (let i = 1; i < targetMax - 1; i++) {
+    sampled[i] = points[Math.round(i * step)];
+  }
+  sampled[targetMax - 1] = points[points.length - 1];
+  return sampled;
+}
 
 /**
  * Perpendicular distance in metres from point `p` to line segment `ab`
@@ -90,14 +112,20 @@ export function douglasPeucker(
   points: readonly TrackPoint[],
   toleranceM = DEFAULT_DP_TOLERANCE_M,
   maxPoints = DEFAULT_DP_MAX_POINTS,
+  preDecimateMaxPoints = DEFAULT_PRE_DECIMATE_MAX_POINTS,
 ): TrackPoint[] {
   if (points.length <= 2) {
     return [...points];
   }
 
+  const working =
+    preDecimateMaxPoints > 0 && points.length > preDecimateMaxPoints
+      ? preDecimateTrack(points, preDecimateMaxPoints)
+      : points;
+
   const targetMax = Math.max(2, maxPoints);
   let tol = Math.max(0, toleranceM);
-  let simplified = runDouglasPeucker(points, tol);
+  let simplified = runDouglasPeucker(working, tol);
 
   let iterations = 0;
   while (simplified.length > targetMax && iterations < 25) {

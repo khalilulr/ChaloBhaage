@@ -94,6 +94,7 @@ describe('POST /v1/activities API (Supertest + Testcontainers Postgres & MinIO)'
     await s3Client.send(new CreateBucketCommand({ Bucket: bucket }));
 
     process.env['NODE_ENV'] = 'test';
+    process.env['DISABLE_RABBITMQ'] = 'true';
     process.env['LOG_LEVEL'] = 'info';
     process.env['DATABASE_URL'] = databaseUrl;
     process.env['RABBITMQ_URL'] = 'amqp://guest:guest@localhost:5672';

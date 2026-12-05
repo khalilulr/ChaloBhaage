@@ -1,5 +1,5 @@
 import * as fc from 'fast-check';
-import { douglasPeucker, pointToSegmentDistanceM } from './douglas-peucker';
+import { douglasPeucker, pointToSegmentDistanceM, preDecimateTrack } from './douglas-peucker';
 import { encodePolyline, decodePolyline } from './encoder';
 import { generatePerfectlyStraightLine } from '../fixtures/synthetic-tracks';
 import { TrackPoint } from '../types';
@@ -81,6 +81,47 @@ describe('Polyline Domain (Douglas-Peucker & Google Encoded Polyline)', () => {
       const decoded = decodePolyline(encodePolyline(southWest));
       expect(decoded[0].lat).toBeCloseTo(-33.8688, 5);
       expect(decoded[0].lng).toBeCloseTo(151.2093, 5);
+    });
+
+    it('pre-decimates 20000-point track to <= 5000 points keeping endpoints and polyline within a few metres', () => {
+      const baseLat = 12.9762;
+      const baseLng = 77.5929;
+      const track20k: TrackPoint[] = Array.from({ length: 20_000 }, (_, i) => ({
+        lat: baseLat + (i * 1.2) / 111_320,
+        lng: baseLng + Math.sin(i / 400) * 0.0005,
+        t: i,
+      }));
+
+      const decimated = preDecimateTrack(track20k, 5_000);
+      expect(decimated).toHaveLength(5_000);
+      expect(decimated[0]).toEqual(track20k[0]);
+      expect(decimated[decimated.length - 1]).toEqual(track20k[track20k.length - 1]);
+
+      const decimatedPoly = decodePolyline(encodePolyline(douglasPeucker(track20k)));
+      const fullPoly = decodePolyline(encodePolyline(douglasPeucker(track20k, 5, 500, 0)));
+
+      expect(decimatedPoly[0].lat).toBeCloseTo(fullPoly[0].lat, 5);
+      expect(decimatedPoly[decimatedPoly.length - 1].lat).toBeCloseTo(
+        fullPoly[fullPoly.length - 1].lat,
+        5,
+      );
+
+      // Every vertex of the pre-decimated polyline stays within a few metres of the full-track polyline
+      const maxDeviationM = decimatedPoly.reduce((worst, pt) => {
+        const p: TrackPoint = { ...pt, t: 0 };
+        let bestSegDist = Infinity;
+        for (let i = 0; i < fullPoly.length - 1; i++) {
+          const d = pointToSegmentDistanceM(
+            p,
+            { ...fullPoly[i], t: 0 },
+            { ...fullPoly[i + 1], t: 0 },
+          );
+          if (d < bestSegDist) bestSegDist = d;
+        }
+        return Math.max(worst, bestSegDist);
+      }, 0);
+
+      expect(maxDeviationM).toBeLessThan(8);
     });
   });
 

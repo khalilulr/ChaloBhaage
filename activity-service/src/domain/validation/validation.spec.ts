@@ -40,8 +40,14 @@ describe('Validation Domain (TrackValidator & ActivityValidator)', () => {
       expect(() => validateTrack([validTrack[0]])).toThrow(TrackValidationError);
     });
 
-    it('rejects tracks exceeding maxPoints (default 100000)', () => {
+    it('rejects tracks exceeding maxPoints (default 20000)', () => {
       expect(() => validateTrack(validTrack, { maxPoints: 1 })).toThrow(TrackValidationError);
+      const tooMany = Array.from({ length: 20_001 }, (_, i) => ({
+        lat: 12.9762,
+        lng: 77.5929,
+        t: i,
+      }));
+      expect(() => validateTrack(tooMany)).toThrow('maximum is 20000');
     });
 
     it('rejects non-object track elements', () => {

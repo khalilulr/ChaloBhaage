@@ -66,7 +66,7 @@ export class AppConfig {
   }
 
   get maxTrackPoints(): number {
-    return this.num('MAX_TRACK_POINTS', 100_000);
+    return this.num('MAX_TRACK_POINTS', 20_000);
   }
 
   get maxUncompressedBytes(): number {
@@ -107,6 +107,34 @@ export class AppConfig {
 
   get maxPendingPerOwner(): number {
     return this.num('MAX_PENDING_PER_OWNER', 20);
+  }
+
+  get consumerPrefetch(): number {
+    return this.num('CONSUMER_PREFETCH', 10);
+  }
+
+  get outboxPollIntervalMs(): number {
+    return this.num('OUTBOX_POLL_INTERVAL_MS', 1000);
+  }
+
+  get outboxBatchSize(): number {
+    return this.num('OUTBOX_BATCH_SIZE', 50);
+  }
+
+  get mergeBatchSize(): number {
+    return this.num('MERGE_BATCH_SIZE', 100);
+  }
+
+  get retryDelaysMs(): number[] {
+    const raw = this.config.get<string>('RETRY_DELAYS_MS');
+    if (!raw || raw.trim().length === 0) {
+      return [1_000, 5_000, 15_000, 60_000];
+    }
+    const parsed = raw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return parsed.length === 4 ? parsed : [1_000, 5_000, 15_000, 60_000];
   }
 
   private num(key: string, fallback: number): number {

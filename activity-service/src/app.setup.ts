@@ -25,7 +25,7 @@ export function configureApp(app: INestApplication): void {
   });
 
   app.setGlobalPrefix('v1', {
-    exclude: ['health/live', 'health/ready', 'metrics'],
+    exclude: ['health/live', 'health/ready', 'metrics', 'internal/(.*)'],
   });
 
   app.useGlobalPipes(
@@ -46,5 +46,35 @@ export function createSwaggerDocument(app: INestApplication): OpenAPIObject {
     .setVersion('1.0')
     .addBearerAuth()
     .build();
-  return SwaggerModule.createDocument(app, swaggerConfig);
+  const full = SwaggerModule.createDocument(app, swaggerConfig);
+  const publicPaths: typeof full.paths = {};
+  for (const [routePath, pathItem] of Object.entries(full.paths)) {
+    if (!routePath.startsWith('/internal')) {
+      publicPaths[routePath] = pathItem;
+    }
+  }
+  return {
+    ...full,
+    paths: publicPaths,
+  };
+}
+
+export function createInternalSwaggerDocument(app: INestApplication): OpenAPIObject {
+  const internalConfig = new DocumentBuilder()
+    .setTitle('ChaloBhaage – Activity Service (Internal API)')
+    .setDescription('Service-to-service endpoints authenticated via X-Internal-Token.')
+    .setVersion('1.0')
+    .addApiKey({ type: 'apiKey', in: 'header', name: 'X-Internal-Token' }, 'internal-token')
+    .build();
+  const full = SwaggerModule.createDocument(app, internalConfig);
+  const internalPaths: typeof full.paths = {};
+  for (const [routePath, pathItem] of Object.entries(full.paths)) {
+    if (routePath.startsWith('/internal')) {
+      internalPaths[routePath] = pathItem;
+    }
+  }
+  return {
+    ...full,
+    paths: internalPaths,
+  };
 }

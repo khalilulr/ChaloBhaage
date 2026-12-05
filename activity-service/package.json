@@ -21,6 +21,7 @@
     "openapi:check": "ts-node scripts/generate-openapi.ts --check",
     "bench:processing": "ts-node scripts/bench-processing.ts",
     "smoke:upload": "ts-node scripts/smoke-upload.ts",
+    "e2e:identity-activity": "ts-node scripts/e2e-identity-activity.ts",
     "seed:activities": "ts-node scripts/seed-activities.ts",
     "typecheck": "tsc --noEmit",
     "db:migrate": "prisma migrate deploy",

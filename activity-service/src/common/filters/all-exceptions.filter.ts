@@ -45,9 +45,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       code =
         status === HttpStatus.UNAUTHORIZED
           ? ErrorCode.UNAUTHORIZED
-          : status === HttpStatus.BAD_REQUEST
-            ? ErrorCode.BAD_REQUEST
-            : ErrorCode.INTERNAL_ERROR;
+          : status === HttpStatus.FORBIDDEN
+            ? ErrorCode.FORBIDDEN
+            : status === HttpStatus.NOT_FOUND
+              ? ErrorCode.NOT_FOUND
+              : status === HttpStatus.BAD_REQUEST
+                ? ErrorCode.BAD_REQUEST
+                : ErrorCode.INTERNAL_ERROR;
     } else {
       this.logger.error(
         { err: exception, trace_id: traceId, path: request.url },

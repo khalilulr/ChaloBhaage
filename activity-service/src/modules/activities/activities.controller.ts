@@ -1,24 +1,52 @@
-import { Controller, Post, Req, Res, UseGuards, UseInterceptors } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiExtraModels,
   ApiHeader,
   ApiOperation,
+  ApiParam,
+  ApiQuery,
   ApiResponse,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { Response } from 'express';
 import { CurrentSubject } from '../../common/decorators/current-subject.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ActivityQueryService } from './activity-query.service';
 import { ActivityUploadService } from './activity-upload.service';
+import {
+  ActivityDetailDto,
+  ActivityListResponseDto,
+  ActivityNeedsReviewDto,
+  ActivitySummaryDto,
+} from './dto/activity-read.dto';
 import { SubmitActivityDto, SubmitActivityResponseDto } from './dto/submit-activity.dto';
 import { UploadBodyInterceptor, UploadRequest } from './upload-body.interceptor';
 
 @ApiTags('activities')
 @ApiBearerAuth()
+@ApiExtraModels(ActivityDetailDto, ActivityNeedsReviewDto)
 @Controller('activities')
 export class ActivitiesController {
-  constructor(private readonly uploadService: ActivityUploadService) {}
+  constructor(
+    private readonly uploadService: ActivityUploadService,
+    private readonly queryService: ActivityQueryService,
+  ) {}
 
   @Post()
   @UseGuards(JwtAuthGuard)
@@ -142,5 +170,98 @@ export class ActivitiesController {
     });
     res.status(result.httpStatus);
     return result.data;
+  }
+
+  // Must remain registered before @Get(':id') so "summary" is never captured as an activity id
+  @Get('summary')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Get verified activity summary for the authenticated user (users only)',
+  })
+  @ApiQuery({ name: 'from', required: false, schema: { type: 'string', format: 'date-time' } })
+  @ApiQuery({ name: 'to', required: false, schema: { type: 'string', format: 'date-time' } })
+  @ApiResponse({ status: 200, type: ActivitySummaryDto })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED' })
+  @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED: Guest callers forbidden' })
+  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED: Invalid date filter' })
+  async getSummary(
+    @CurrentSubject() subject: CurrentSubject,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ): Promise<ActivitySummaryDto> {
+    return this.queryService.getSummary(subject, from, to);
+  }
+
+  @Get()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'List activities for the authenticated user with keyset pagination (users only)',
+  })
+  @ApiQuery({ name: 'type', required: false, enum: ['run', 'walk', 'treadmill'] })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: ['pending', 'verified', 'needs_review', 'rejected'],
+  })
+  @ApiQuery({ name: 'from', required: false, schema: { type: 'string', format: 'date-time' } })
+  @ApiQuery({ name: 'to', required: false, schema: { type: 'string', format: 'date-time' } })
+  @ApiQuery({ name: 'limit', required: false, type: Number, example: 20 })
+  @ApiQuery({ name: 'cursor', required: false, type: String })
+  @ApiResponse({ status: 200, type: ActivityListResponseDto })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED' })
+  @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED: Guest callers forbidden' })
+  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED: Invalid filter or tampered cursor' })
+  async listActivities(
+    @CurrentSubject() subject: CurrentSubject,
+    @Query('type') type?: string,
+    @Query('status') status?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ): Promise<ActivityListResponseDto> {
+    return this.queryService.listByOwner(subject, { type, status, from, to, limit, cursor });
+  }
+
+  @Get(':id')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Get a single activity belonging to the authenticated caller (guest or user)',
+  })
+  @ApiParam({ name: 'id', example: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @ApiResponse({
+    status: 200,
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(ActivityDetailDto) },
+        { $ref: getSchemaPath(ActivityNeedsReviewDto) },
+      ],
+    },
+  })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED' })
+  @ApiResponse({ status: 404, description: 'NOT_FOUND' })
+  async getActivity(
+    @Param('id') id: string,
+    @CurrentSubject() subject: CurrentSubject,
+  ): Promise<ActivityDetailDto | ActivityNeedsReviewDto> {
+    return this.queryService.getById(id, subject);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Soft-delete an activity and remove its stored track object (users only, idempotent)',
+  })
+  @ApiParam({ name: 'id', example: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @ApiResponse({ status: 204, description: 'Deleted (or already deleted)' })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED' })
+  @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED: Guest callers forbidden' })
+  @ApiResponse({ status: 404, description: 'NOT_FOUND' })
+  async deleteActivity(
+    @Param('id') id: string,
+    @CurrentSubject() subject: CurrentSubject,
+  ): Promise<void> {
+    await this.queryService.softDelete(id, subject);
   }
 }

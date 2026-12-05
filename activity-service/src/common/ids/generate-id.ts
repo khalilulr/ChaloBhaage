@@ -10,3 +10,6 @@ export const generateActivityId = (): string => generateId('a_');
 
 /** Outbox / event IDs: ev_<ULID> */
 export const generateEventId = (): string => generateId('ev_');
+
+/** Object cleanup IDs: oc_<ULID> */
+export const generateCleanupId = (): string => generateId('oc_');

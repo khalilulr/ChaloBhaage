@@ -31,6 +31,7 @@ export interface CreateActivityInput {
   avg_pace_s_per_km: number | null;
   route_polyline: string | null;
   track_ref: string | null;
+  point_count?: number;
   dropped_points: number;
   steps: number | null;
   source: string | null;

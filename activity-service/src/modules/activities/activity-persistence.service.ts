@@ -120,6 +120,7 @@ export class ActivityPersistenceService {
     let avgPace: number | null = null;
     let routePolyline: string | null = null;
     let trackRef: string | null = null;
+    let pointCount = 0;
     let droppedPoints = 0;
     let splits: Array<{ km_index: number; split_s: number }> = [];
     let estimatedCoins = 0;
@@ -132,6 +133,7 @@ export class ActivityPersistenceService {
       });
     } else {
       const points = input.track ?? [];
+      pointCount = points.length;
       const distResult = computeTrackDistance(points);
       distanceM = distResult.computed_distance_m;
       if (distanceM > this.config.maxDistanceM) {
@@ -208,6 +210,7 @@ export class ActivityPersistenceService {
             avg_pace_s_per_km: avgPace,
             route_polyline: routePolyline,
             track_ref: trackRef,
+            point_count: pointCount,
             dropped_points: droppedPoints,
             steps: input.steps ?? null,
             source: input.source ?? null,

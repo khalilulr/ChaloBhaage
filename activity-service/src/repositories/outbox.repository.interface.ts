@@ -15,4 +15,6 @@ export interface OutboxRepository {
   fetchUnpublished(limit: number, tx?: Prisma.TransactionClient): Promise<Outbox[]>;
 
   markPublished(id: string, tx?: Prisma.TransactionClient): Promise<void>;
+
+  incrementAttempt(id: string, error: string, tx?: Prisma.TransactionClient): Promise<void>;
 }

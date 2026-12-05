@@ -28,7 +28,7 @@ export class PrismaOutboxRepository implements OutboxRepository {
       SELECT *
       FROM "outbox"
       WHERE "published_at" IS NULL
-      ORDER BY "created_at" ASC
+      ORDER BY "created_at" ASC, "id" ASC
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
     `;
@@ -38,7 +38,18 @@ export class PrismaOutboxRepository implements OutboxRepository {
     const db = this.client(tx);
     await db.outbox.update({
       where: { id },
-      data: { published_at: new Date() },
+      data: { published_at: new Date(), error: null },
+    });
+  }
+
+  async incrementAttempt(id: string, error: string, tx?: Prisma.TransactionClient): Promise<void> {
+    const db = this.client(tx);
+    await db.outbox.update({
+      where: { id },
+      data: {
+        attempts: { increment: 1 },
+        error,
+      },
     });
   }
 }

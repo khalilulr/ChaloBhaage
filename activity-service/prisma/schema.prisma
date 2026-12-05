@@ -55,6 +55,7 @@ model Activity {
   avg_pace_s_per_km   Float?                                   // null if distance_m == 0 or treadmill
   route_polyline      String?                                  // Douglas-Peucker encoded polyline (run/walk)
   track_ref           String?                                  // S3 key: tracks/{yyyy}/{mm}/{id}.json.gz
+  point_count         Int            @default(0)              // ADDITION: total submitted GPS points
   dropped_points      Int            @default(0)              // ADDITION: GPS points dropped due to acc > 50 m
   steps               Int?                                     // walk step count
   source              String?        @db.VarChar(64)          // treadmill source
@@ -123,4 +124,18 @@ model ProcessedEvent {
   processed_at DateTime @default(now())
 
   @@map("processed_events")
+}
+
+// ── Failed object storage cleanup queue ──────────────────────────────────────
+
+/// Tracks object keys whose deletion failed during DELETE or subject.deleted.
+model ObjectCleanup {
+  id         String   @id
+  key        String   @db.Text
+  attempts   Int      @default(0)
+  created_at DateTime @default(now())
+  last_error String?  @db.Text
+
+  @@index([created_at])
+  @@map("object_cleanup")
 }

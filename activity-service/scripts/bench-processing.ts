@@ -103,9 +103,9 @@ async function benchSize(pointCount: number): Promise<void> {
   console.log(
     `  ${'Raw / gzip bytes'.padEnd(28)}: ${rawBytes.toLocaleString()} / ${encoded.bytes.toLocaleString()}`,
   );
-  if (syncCpuMs > 50 || loopLagMs > 50) {
+  if (syncCpuMs > 100 || loopLagMs > 100) {
     console.log(
-      '  Recommendation: Event loop block exceeds 50 ms — offload 100k-point processing to worker_threads.',
+      '  Recommendation: Event loop block exceeds 100 ms — pre-decimate before Douglas-Peucker.',
     );
   }
 }
@@ -114,7 +114,7 @@ async function main(): Promise<void> {
   // Warm up V8 JIT cleanly before timing
   await benchSize(1_800);
   await benchSize(1_800);
-  await benchSize(100_000);
+  await benchSize(20_000);
 }
 
 main().catch((err) => {
