@@ -1,0 +1,90 @@
+# ---- dependencies and build output ----
+node_modules/
+dist/
+build/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+.cache/
+.eslintcache
+tmp/
+.tmp/
+
+# ---- environment files and secrets (keep .env.example files tracked) ----
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*service-account*.json
+*credentials*.json
+secrets/
+
+# ---- logs ----
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+logs/
+
+# ---- local data and uploads ----
+.data/
+data/
+pgdata/
+minio-data/
+rabbitmq-data/
+redis-data/
+*.sqlite
+*.db
+
+# ---- Docker (compose override files are personal) ----
+docker-compose.override.yml
+docker-compose.local.yml
+
+# ---- test output ----
+junit.xml
+test-results/
+reports/
+playwright-report/
+.jest-cache/
+
+# ---- load test and benchmark output ----
+load/results/
+bench-results/
+*.k6.json
+
+# ---- real GPS tracks may contain personal locations ----
+# Uncomment if you do not want real tracks in git:
+# test/fixtures/real/*.gpx
+# **/test/fixtures/real/*.gpx
+
+# ---- AI agent files that are local only ----
+AGENT-RULES.md
+.agent/
+.gemini/
+.cursor/
+.claude/
+
+# ---- IDE and editor ----
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ---- Prisma ----
+# keep prisma/migrations and schema.prisma tracked; ignore generated engines and local DBs
+prisma/*.db
+prisma/*.db-journal
