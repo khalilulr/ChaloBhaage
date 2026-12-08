@@ -58,7 +58,7 @@ npm run test:unit
 | ADDITION | `ledger.meta`, `treadmill_verified`, `merge_transfer` | Stores coin calculation factors/admin note; dedicated reason values for treadmill and merge transfers |
 | ADDITION | `purchases.item_type`, `purchases.idempotency_key` | Partial unique index `purchases_owned_once` allows repeat `streak_freeze` purchases while blocking duplicate cosmetics |
 | ADDITION | `pace_baselines`, `owner_tiers`, `wallet_aliases`, `reconciliation_runs` | Local caches for speed factor, rank multiplier, guest-to-user alias routing, and nightly audit logs |
-| ADDITION | `activity.flagged` optional fields | Consumes `distance_m`, `duration_s`, `avg_pace_s_per_km`, `started_at` when present; logs warning and records hold of `0` if omitted |
+| ADDITION | `activity.flagged` validation | Requires `distance_m`, `duration_s`, `avg_pace_s_per_km`, `started_at`, `config_version` per root contract; invalid events dead-letter |
 | ADDITION | `level.cleared.coin_reward` | Awaited from `progression-service` (Step 4+) |
 | ADDITION | `shop.purchased` & `POST /internal/estimate` | Published for progression streak freezes; dry-run internal coin estimation for `activity-service` |
 | ADDITION | `openapi.internal.json` | Separate Swagger spec for `/internal/*` and `/admin/*` |

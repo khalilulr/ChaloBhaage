@@ -5,9 +5,9 @@
   "description": "Published by wallet-service when a shop item is purchased.",
   "type": "object",
   "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
-  "additionalProperties": false,
+  "additionalProperties": true,
   "properties": {
-    "event_id": { "type": "string", "pattern": "^ev_" },
+    "event_id": { "type": "string", "minLength": 1 },
     "type": { "type": "string", "const": "shop.purchased" },
     "version": { "type": "integer", "const": 1 },
     "occurred_at": { "type": "string", "format": "date-time" },
@@ -16,10 +16,10 @@
     "payload": {
       "type": "object",
       "required": ["user_id", "purchase_id", "item_id", "item_type"],
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "user_id": { "type": "string", "minLength": 1 },
-        "purchase_id": { "type": "string", "pattern": "^pu_" },
+        "purchase_id": { "type": "string", "minLength": 1 },
         "item_id": { "type": "string", "minLength": 1 },
         "item_type": { "type": "string", "minLength": 1 }
       }
