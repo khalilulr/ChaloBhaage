@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "min_distance_m": 100,
+  "base_coins_per_km": {
+    "run": 8,
+    "walk": 5,
+    "treadmill": 4
+  },
+  "speed": {
+    "mature_runs": 3,
+    "gain": 1.0,
+    "min_factor": 0.8,
+    "max_factor": 1.5,
+    "baseline_alpha": 0.2
+  },
+  "tier_multiplier": {
+    "newbie": 1.0,
+    "pupil": 1.05,
+    "specialist": 1.1,
+    "expert": 1.2,
+    "master": 1.35,
+    "grandmaster": 1.5
+  },
+  "max_coins_per_activity": 1500
+}
