@@ -7,8 +7,7 @@ export interface MergeGuestTarget {
 }
 
 export type MergeEligibilityResult =
-  | { eligible: true }
-  | { eligible: false; code: ErrorCode; message: string };
+  { eligible: true } | { eligible: false; code: ErrorCode; message: string };
 
 /**
  * Pure domain logic checking if a guest can be merged into a user account.

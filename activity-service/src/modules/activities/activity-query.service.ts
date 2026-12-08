@@ -205,6 +205,7 @@ export class ActivityQueryService {
       reported_distance_m: activity.reported_distance_m,
       point_count: activity.point_count,
       dropped_points: activity.dropped_points,
+      steps: activity.steps,
       elevation_gain_m: activity.elevation_gain_m,
       avg_pace_s_per_km: activity.avg_pace_s_per_km,
       payload_hash: activity.payload_hash,
@@ -212,6 +213,7 @@ export class ActivityQueryService {
       device: {
         model: activity.device_model,
         app_version: activity.app_version,
+        mock_location: activity.mock_location,
       },
       track_ref: activity.track_ref,
       room_id: activity.room_id,

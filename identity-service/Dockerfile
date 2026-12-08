@@ -33,6 +33,9 @@ COPY --from=builder /app/prisma ./prisma/
 
 EXPOSE 3001
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3001/health/live || exit 1
+
 CMD ["node", "dist/main"]
 
 # ── Stage 3: development (used by docker-compose) ─────────────────────────────
@@ -57,3 +60,8 @@ COPY src ./src/
 RUN npm run build
 
 EXPOSE 3001
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=5 \
+  CMD wget -qO- http://127.0.0.1:3001/health/live || exit 1
+
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main"]

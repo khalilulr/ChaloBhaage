@@ -6,7 +6,7 @@ describe('Guests API (Android first open flow)', () => {
 
   beforeAll(async () => {
     ctx = await createTestApp();
-  });
+  }, 120_000);
 
   afterAll(async () => {
     await ctx.cleanup();
@@ -24,10 +24,7 @@ describe('Guests API (Android first open flow)', () => {
   });
 
   it('POST /v1/guests should reject missing device_id with 422 VALIDATION_FAILED', async () => {
-    const res = await request(ctx.app.getHttpServer())
-      .post('/v1/guests')
-      .send({})
-      .expect(422);
+    const res = await request(ctx.app.getHttpServer()).post('/v1/guests').send({}).expect(422);
 
     expect(res.body.data).toBeNull();
     expect(res.body.error.code).toBe('VALIDATION_FAILED');

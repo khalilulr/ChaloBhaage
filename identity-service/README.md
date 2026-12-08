@@ -55,8 +55,28 @@ Other ChaloBhaage services verify JWTs issued by `identity-service` via its JWKS
 
 npm install
 npm run db:generate          # generate Prisma client
-npm run db:migrate:dev       # apply migrations
+npm run db:migrate           # apply pending migrations (prisma migrate deploy)
 npm run start:dev            # hot-reload
+```
+
+---
+
+## Database migrations
+
+All schema changes go through **Prisma Migrate** (`prisma/migrations/`). Never use `prisma db push` and never edit an already-applied migration.
+
+```bash
+# Create a new migration locally during development
+npm run db:migrate:dev -- --name <describe_change>
+
+# For raw SQL features (e.g. citext, CHECK constraints, partial indexes):
+npx prisma migrate dev --create-only --name <describe_change>
+# edit the generated migration.sql, then apply:
+npm run db:migrate
+
+# Verify migration history and zero schema drift against Postgres
+npx prisma migrate status
+npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
 ```
 
 ---
@@ -215,3 +235,21 @@ These fields and events are **additions** to the shared service contract that ot
 3. For Apple sign-in with private relay: when the user revokes the app's permissions in iOS, Apple sends a server-to-server notification. Should identity-service consume it and delete/revoke, or is that handled upstream?
 4. Is there a desired maximum body size other than 1 MB?
 5. The spec says "5 failures in 15 minutes → 429 RATE_LIMITED". Should this counter be per email (even if the email doesn't exist), per IP, or per device?
+
+
+---
+
+## Load testing (k6)
+
+Scripts live in [`load/`](./load): `guest-create.js`, `login.js`, `refresh.js`, and `me.js`.
+
+Measured against the local Docker Compose stack (`identity-service` + PostgreSQL 16 + RabbitMQ 3, `15s` per script):
+
+| Script | VUs | Requests | Throughput | Median | p95 | Failed | Threshold |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `load/guest-create.js` | 10 | 1,623 | 107.72 req/s | 87.63 ms | 137.55 ms | 0.00% | Pass (`p95 < 250 ms`) |
+| `load/login.js` | 10 | 191 | 12.36 req/s | 726.78 ms | 1.27 s | 0.00% | Pass (`p95 < 1500 ms`) |
+| `load/refresh.js` | 10 | 1,456 (`728` pairs) | 96.24 req/s (`48.12` iter/s) | 98.29 ms | 157.79 ms | 0.00% | Pass (`p95 < 250 ms`) |
+| `load/me.js` | 20 | 3,185 | 208.97 req/s | 85.20 ms | 142.98 ms | 0.00% | Missed (`p95 < 100 ms`) |
+
+**First bottleneck:** Argon2id password verification in `POST /v1/auth/login` (`12.36 req/s`, `726.78 ms` median, `1.27 s` p95 at 10 VUs) saturates CPU/libuv threads before Postgres or RabbitMQ. Secondarily, `GET /v1/me` hits `p95 = 142.98 ms` at 20 VUs because every request performs both EdDSA verification and a live Postgres read without read-through caching.

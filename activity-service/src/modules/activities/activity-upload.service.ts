@@ -82,6 +82,7 @@ export class ActivityUploadService {
       const roomId = optionalStringOrNull(raw.room_id, 'room_id');
       const deviceModel = optionalStringOrNull(raw.device_model, 'device_model');
       const appVersion = optionalStringOrNull(raw.app_version, 'app_version');
+      const mockLocation = optionalBooleanDefaultFalse(raw.mock_location, 'mock_location');
 
       if (raw.source !== undefined && raw.source !== null && typeof raw.source !== 'string') {
         throw validationDetail('source', 'INVALID_SOURCE', 'source must be a string.');
@@ -131,6 +132,7 @@ export class ActivityUploadService {
           room_id: roomId,
           device_model: deviceModel,
           app_version: appVersion,
+          mock_location: mockLocation,
           track: validated.track,
           trace_id: traceId,
         });
@@ -259,6 +261,16 @@ function optionalStringOrNull(value: unknown, field: string): string | null {
   }
   if (typeof value !== 'string') {
     throw validationDetail(field, 'INVALID_TYPE', `${field} must be a string.`);
+  }
+  return value;
+}
+
+function optionalBooleanDefaultFalse(value: unknown, field: string): boolean {
+  if (value === undefined || value === null) {
+    return false;
+  }
+  if (typeof value !== 'boolean') {
+    throw validationDetail(field, 'INVALID_TYPE', `${field} must be a boolean.`);
   }
   return value;
 }

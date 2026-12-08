@@ -14,7 +14,10 @@ export class JwtAuthGuard implements CanActivate {
     const authHeader = request.headers['authorization'];
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      throw new AppException(ErrorCode.UNAUTHENTICATED, 'Missing or malformed Authorization header');
+      throw new AppException(
+        ErrorCode.UNAUTHENTICATED,
+        'Missing or malformed Authorization header',
+      );
     }
 
     const token = authHeader.substring(7).trim();

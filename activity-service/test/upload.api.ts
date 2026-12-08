@@ -242,10 +242,31 @@ describe('POST /v1/activities API (Supertest + Testcontainers Postgres & MinIO)'
       const decoded = await decodeTrack(Buffer.concat(chunks), 20_971_520);
       expect((decoded[0] as unknown as Record<string, unknown>).extra_point_field).toBeUndefined();
 
-      // Outbox event includes trace_id
+      // Outbox event includes trace_id and enriched activity.submitted contract fields
       const outbox = await prisma.outbox.findFirst();
       expect(outbox).not.toBeNull();
-      expect((outbox!.payload as Record<string, unknown>).trace_id).toBe('trace-api-gzip-01');
+      const outboxPayload = outbox!.payload as {
+        trace_id: string;
+        payload: Record<string, unknown>;
+      };
+      expect(outboxPayload.trace_id).toBe('trace-api-gzip-01');
+      expect(outboxPayload.payload).toMatchObject({
+        owner_id: 'u_real_user_01',
+        owner_type: 'user',
+        activity_type: 'run',
+        room_id: 'room_weekly_5k',
+        track_available: true,
+        dropped_points: 0,
+        steps: null,
+        device: {
+          model: 'Pixel 8',
+          app_version: '1.4.0',
+          mock_location: false,
+        },
+      });
+      expect(outboxPayload.payload.computed_distance_m).toEqual(expect.any(Number));
+      expect(outboxPayload.payload.splits).toHaveLength(5);
+      expect(outboxPayload.payload.point_count).toBeGreaterThan(100);
     });
 
     it('accepts uncompressed run from guest token and sets owner_type = guest', async () => {

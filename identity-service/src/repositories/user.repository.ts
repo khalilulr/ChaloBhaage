@@ -69,7 +69,11 @@ export class UserRepository {
     });
   }
 
-  async updatePremium(userId: string, premium: boolean, tx?: Prisma.TransactionClient): Promise<void> {
+  async updatePremium(
+    userId: string,
+    premium: boolean,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
     const client = tx ?? this.prisma;
     await client.user.update({
       where: { id: userId },

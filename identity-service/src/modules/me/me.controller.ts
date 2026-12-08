@@ -43,10 +43,7 @@ export class MeController {
   })
   @ApiResponse({ status: 200, description: 'Profile updated' })
   @ApiResponse({ status: 403, description: 'Forbidden for guests' })
-  async updateMe(
-    @CurrentSubject() subject: RequestSubject,
-    @Body() dto: UpdateProfileDto,
-  ) {
+  async updateMe(@CurrentSubject() subject: RequestSubject, @Body() dto: UpdateProfileDto) {
     return this.meService.updateProfile(subject, dto);
   }
 

@@ -50,7 +50,9 @@ export class AppleVerifierService implements ProviderVerifier {
       if (err instanceof AppException) {
         throw err;
       }
-      this.logger.warn(`Apple token verification failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `Apple token verification failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       throw new AppException(ErrorCode.INVALID_ID_TOKEN, 'Apple token verification failed');
     }
   }

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "theme_dusk",
+      "type": "card_theme",
+      "name": "Dusk",
+      "price": 150
+    },
+    {
+      "id": "route_amber",
+      "type": "route_color",
+      "name": "Amber",
+      "price": 60
+    },
+    {
+      "id": "streak_freeze",
+      "type": "streak_freeze",
+      "name": "Streak freeze",
+      "price": 100
+    }
+  ]
+}

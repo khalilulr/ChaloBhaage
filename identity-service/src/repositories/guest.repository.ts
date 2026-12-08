@@ -21,7 +21,10 @@ export class GuestRepository {
     });
   }
 
-  async findActiveByDeviceId(deviceId: string, tx?: Prisma.TransactionClient): Promise<Guest | null> {
+  async findActiveByDeviceId(
+    deviceId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<Guest | null> {
     const client = tx ?? this.prisma;
     return client.guest.findFirst({
       where: {

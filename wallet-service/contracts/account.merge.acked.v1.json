@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/account.merge.acked.v1.json",
+  "title": "account.merge.acked v1",
+  "description": "Published by wallet-service once account merge work finishes.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "pattern": "^ev_" },
+    "type": { "type": "string", "const": "account.merge.acked" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "wallet-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["merge_id", "service"],
+      "additionalProperties": false,
+      "properties": {
+        "merge_id": { "type": "string", "minLength": 1 },
+        "service": { "type": "string", "const": "wallet" }
+      }
+    }
+  }
+}

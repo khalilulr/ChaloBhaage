@@ -39,6 +39,7 @@ export interface CreateActivityInput {
   estimated_coins: number;
   device_model: string | null;
   app_version: string | null;
+  mock_location?: boolean;
   splits: Array<{ km_index: number; split_s: number }>;
   outbox: {
     id: string;
