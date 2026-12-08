@@ -1,0 +1,123 @@
+// ChaloBhaage – wallet-service Prisma schema (wallet_db)
+// DB: PostgreSQL 16  |  ORM: Prisma 5  |  Migrations: Prisma Migrate + raw SQL constraints/triggers
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Ledger {
+  id              String   @id
+  owner_id        String
+  owner_type      String
+  delta           Int
+  reason          String
+  ref_id          String?
+  idempotency_key String   @unique
+  meta            Json     @default("{}")
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  purchases Purchase[]
+
+  @@index([owner_id, created_at(sort: Desc), id(sort: Desc)], map: "ledger_owner_created")
+  @@map("ledger")
+}
+
+model Balance {
+  owner_id   String   @id
+  balance    Int      @default(0)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("balances")
+}
+
+model Hold {
+  id          String    @id
+  owner_id    String
+  activity_id String    @unique
+  amount      Int
+  state       String    @default("held")
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  resolved_at DateTime? @db.Timestamptz(6)
+  resolution  String?
+
+  @@map("holds")
+}
+
+model Purchase {
+  id              String   @id
+  owner_id        String
+  item_id         String
+  item_type       String
+  price           Int
+  ledger_id       String
+  idempotency_key String   @unique
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  ledger Ledger @relation(fields: [ledger_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("purchases")
+}
+
+model PaceBaseline {
+  owner_id        String
+  type            String
+  runs_count      Int      @default(0)
+  avg_pace_s_per_km Decimal? @db.Decimal(8, 2)
+  updated_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([owner_id, type])
+  @@map("pace_baselines")
+}
+
+model OwnerTier {
+  owner_id   String
+  type       String
+  tier       String
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([owner_id, type])
+  @@map("owner_tiers")
+}
+
+model WalletAlias {
+  guest_id   String   @id
+  user_id    String
+  merge_id   String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("wallet_aliases")
+}
+
+model ReconciliationRun {
+  id             String    @id
+  started_at     DateTime  @db.Timestamptz(6)
+  finished_at    DateTime? @db.Timestamptz(6)
+  owners_checked Int       @default(0)
+  mismatches     Int       @default(0)
+  detail         Json      @default("[]")
+
+  @@map("reconciliation_runs")
+}
+
+model Outbox {
+  id           String    @id
+  topic        String
+  payload      Json
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  published_at DateTime? @db.Timestamptz(6)
+
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  event_id     String   @id
+  processed_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("processed_events")
+}
