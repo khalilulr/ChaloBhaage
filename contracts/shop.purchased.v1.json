@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/shop.purchased.v1.json",
+  "title": "shop.purchased v1",
+  "description": "Published by wallet-service when a shop item is purchased.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "shop.purchased" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "wallet-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["user_id", "purchase_id", "item_id", "item_type"],
+      "additionalProperties": true,
+      "properties": {
+        "user_id": { "type": "string", "minLength": 1 },
+        "purchase_id": { "type": "string", "minLength": 1 },
+        "item_id": { "type": "string", "minLength": 1 },
+        "item_type": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
