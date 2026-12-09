@@ -1,0 +1,129 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProgressionConfig",
+  "type": "object",
+  "required": [
+    "version",
+    "coin_skip_ceiling",
+    "max_levels_per_skip",
+    "levels",
+    "rating",
+    "tiers",
+    "walk_tier_cap",
+    "badges"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "coin_skip_ceiling": { "type": "integer", "minimum": 0 },
+    "max_levels_per_skip": { "type": "integer", "minimum": 1 },
+    "streak_freeze_window_days": { "type": "integer", "minimum": 1 },
+    "walk_tier_cap": { "type": "string", "minLength": 1 },
+    "levels": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["level", "target", "coin_reward", "skip_cost", "premium_only", "skippable"],
+        "additionalProperties": true,
+        "properties": {
+          "level": { "type": "integer", "minimum": 1 },
+          "target": {
+            "type": "object",
+            "required": ["distance_m", "max_time_s"],
+            "additionalProperties": true,
+            "properties": {
+              "distance_m": { "type": "number", "minimum": 1 },
+              "max_time_s": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "coin_reward": { "type": "integer", "minimum": 0 },
+          "skip_cost": { "type": "integer", "minimum": 0 },
+          "premium_only": { "type": "boolean" },
+          "skippable": { "type": "boolean" }
+        }
+      }
+    },
+    "rating": {
+      "type": "object",
+      "required": ["start_rating", "k", "reference_pace", "alpha", "max_drop", "max_gain", "race_k"],
+      "additionalProperties": true,
+      "properties": {
+        "start_rating": { "type": "number", "minimum": 400, "maximum": 2600 },
+        "k": { "type": "number", "exclusiveMinimum": 0 },
+        "reference_pace": {
+          "oneOf": [
+            { "type": "number", "exclusiveMinimum": 0 },
+            {
+              "type": "object",
+              "required": ["run", "walk"],
+              "additionalProperties": true,
+              "properties": {
+                "run": { "type": "number", "exclusiveMinimum": 0 },
+                "walk": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          ]
+        },
+        "alpha": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "max_drop": { "type": "number", "minimum": 0 },
+        "max_gain": { "type": "number", "minimum": 0 },
+        "race_k": { "type": "number", "exclusiveMinimum": 0 },
+        "min_rating": { "type": "number", "minimum": 0 },
+        "max_rating": { "type": "number", "minimum": 1 }
+      }
+    },
+    "tiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "min_rating", "min_levels_cleared"],
+        "additionalProperties": true,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "min_rating": { "type": "number", "minimum": 0 },
+          "min_levels_cleared": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "badges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "rule"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "rule": {
+            "type": "object",
+            "required": ["metric", "op", "value"],
+            "additionalProperties": true,
+            "properties": {
+              "metric": {
+                "type": "string",
+                "enum": [
+                  "runs",
+                  "walks",
+                  "total_km",
+                  "longest_run_m",
+                  "best_km_s",
+                  "races_finished",
+                  "race_wins",
+                  "levels_cleared",
+                  "current_level",
+                  "streak_days",
+                  "longest_streak_days"
+                ]
+              },
+              "op": { "type": "string", "enum": ["gte", "lte"] },
+              "value": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

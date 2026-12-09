@@ -1,0 +1,174 @@
+// ChaloBhaage – progression-service Prisma schema (progression_db)
+// DB: PostgreSQL 16  |  ORM: Prisma 5  |  Migrations: Prisma Migrate
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model UserLevel {
+  user_id       String   @id
+  current_level Int      @default(1)
+  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("user_levels")
+}
+
+model LevelRecord {
+  user_id        String
+  level_number   Int
+  state          String
+  activity_id    String?
+  skip_id        String?
+  config_version Int
+  at             DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([user_id, level_number])
+  @@index([user_id, state])
+  @@map("level_records")
+}
+
+model Skip {
+  id               String   @id
+  user_id          String
+  from_level       Int
+  to_level         Int
+  cost             Int
+  state            String
+  idempotency_key  String   @unique
+  config_version   Int
+  wallet_ledger_id String?
+  error_code       String?
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([state, updated_at])
+  @@index([user_id, created_at(sort: Desc)])
+  @@map("skips")
+}
+
+model Rating {
+  user_id        String
+  type           String
+  rating         Int
+  tier           String
+  config_version Int      @default(1)
+  updated_at     DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([user_id, type])
+  @@index([type, rating(sort: Desc), user_id(sort: Asc)], map: "ratings_leaderboard")
+  @@map("ratings")
+}
+
+model RatingEvent {
+  id             String   @id
+  user_id        String
+  type           String
+  source         String
+  ref_id         String
+  delta          Int
+  rating_before  Int
+  rating_after   Int
+  config_version Int
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([user_id, type, source, ref_id])
+  @@map("rating_events")
+}
+
+model UserBadge {
+  user_id        String
+  badge_id       String
+  earned_at      DateTime @default(now()) @db.Timestamptz(6)
+  featured       Boolean  @default(false)
+  config_version Int      @default(1)
+
+  @@id([user_id, badge_id])
+  @@index([user_id, featured])
+  @@map("user_badges")
+}
+
+model UserStats {
+  user_id       String   @id
+  total_km      Float    @default(0)
+  runs          Int      @default(0)
+  walks         Int      @default(0)
+  longest_run_m Float    @default(0)
+  best_km_s     Int?
+  races_finished Int     @default(0)
+  race_wins     Int      @default(0)
+  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("user_stats")
+}
+
+model Streak {
+  user_id           String   @id
+  current_days      Int      @default(0)
+  longest_days      Int      @default(0)
+  last_active_date  String?
+  freezes_available Int      @default(0)
+  updated_at        DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("streaks")
+}
+
+model StreakFreezeDay {
+  user_id    String
+  day        String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([user_id, day])
+  @@map("streak_freeze_days")
+}
+
+model PremiumCache {
+  user_id       String    @id
+  premium       Boolean   @default(false)
+  premium_until DateTime? @db.Timestamptz(6)
+  occurred_at   DateTime  @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@map("premium_cache")
+}
+
+model LevelsBlockCache {
+  user_id       String    @id
+  blocked       Boolean   @default(false)
+  blocked_until DateTime? @db.Timestamptz(6)
+  occurred_at   DateTime  @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@map("levels_block_cache")
+}
+
+model ConfigSnapshot {
+  version      Int       @id
+  snapshot     Json
+  effective_at DateTime? @db.Timestamptz(6)
+  fetched_at   DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@map("config_snapshots")
+}
+
+model Outbox {
+  id           String    @id
+  topic        String
+  payload      Json
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  published_at DateTime? @db.Timestamptz(6)
+
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  event_id     String   @id
+  processed_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("processed_events")
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/level.skipped.v1.json",
+  "title": "level.skipped v1",
+  "description": "Published by progression-service when a user skips one or more levels.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "level.skipped" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "progression-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["user_id", "skip_id", "from_level", "to_level", "levels"],
+      "additionalProperties": true,
+      "properties": {
+        "user_id": { "type": "string", "minLength": 1 },
+        "skip_id": { "type": "string", "minLength": 1 },
+        "from_level": { "type": "integer", "minimum": 1 },
+        "to_level": { "type": "integer", "minimum": 1 },
+        "levels": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}

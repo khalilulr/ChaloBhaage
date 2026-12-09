@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "coin_skip_ceiling": 5,
+  "max_levels_per_skip": 3,
+  "streak_freeze_window_days": 7,
+  "levels": [
+    {
+      "level": 1,
+      "target": { "distance_m": 1000, "max_time_s": 600 },
+      "coin_reward": 20,
+      "skip_cost": 40,
+      "premium_only": false,
+      "skippable": true
+    },
+    {
+      "level": 2,
+      "target": { "distance_m": 2000, "max_time_s": 1140 },
+      "coin_reward": 35,
+      "skip_cost": 70,
+      "premium_only": false,
+      "skippable": true
+    },
+    {
+      "level": 3,
+      "target": { "distance_m": 3000, "max_time_s": 1620 },
+      "coin_reward": 50,
+      "skip_cost": 100,
+      "premium_only": false,
+      "skippable": true
+    },
+    {
+      "level": 4,
+      "target": { "distance_m": 5000, "max_time_s": 2400 },
+      "coin_reward": 80,
+      "skip_cost": 160,
+      "premium_only": true,
+      "skippable": true
+    },
+    {
+      "level": 5,
+      "target": { "distance_m": 7000, "max_time_s": 3300 },
+      "coin_reward": 120,
+      "skip_cost": 240,
+      "premium_only": false,
+      "skippable": true
+    },
+    {
+      "level": 6,
+      "target": { "distance_m": 10000, "max_time_s": 4200 },
+      "coin_reward": 200,
+      "skip_cost": 400,
+      "premium_only": false,
+      "skippable": false
+    }
+  ],
+  "rating": {
+    "start_rating": 1200,
+    "k": 250,
+    "reference_pace": { "run": 360, "walk": 720 },
+    "alpha": 0.25,
+    "max_drop": 50,
+    "max_gain": 75,
+    "race_k": 32,
+    "min_rating": 400,
+    "max_rating": 2600
+  },
+  "tiers": [
+    { "name": "newbie", "min_rating": 0, "min_levels_cleared": 0 },
+    { "name": "pupil", "min_rating": 1100, "min_levels_cleared": 2 },
+    { "name": "specialist", "min_rating": 1300, "min_levels_cleared": 4 },
+    { "name": "expert", "min_rating": 1500, "min_levels_cleared": 8 },
+    { "name": "master", "min_rating": 1750, "min_levels_cleared": 12 },
+    { "name": "grandmaster", "min_rating": 2000, "min_levels_cleared": 18 }
+  ],
+  "walk_tier_cap": "specialist",
+  "badges": [
+    {
+      "id": "first_run",
+      "name": "First Run",
+      "description": "Complete 1 verified run",
+      "rule": { "metric": "runs", "op": "gte", "value": 1 }
+    },
+    {
+      "id": "ten_km_club",
+      "name": "10K Club",
+      "description": "Cover 10 total km",
+      "rule": { "metric": "total_km", "op": "gte", "value": 10 }
+    },
+    {
+      "id": "streak_7",
+      "name": "7-Day Streak",
+      "description": "Maintain a 7-day active streak",
+      "rule": { "metric": "streak_days", "op": "gte", "value": 7 }
+    },
+    {
+      "id": "first_race_win",
+      "name": "Race Winner",
+      "description": "Win a multiplayer race",
+      "rule": { "metric": "race_wins", "op": "gte", "value": 1 }
+    }
+  ]
+}
