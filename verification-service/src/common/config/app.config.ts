@@ -53,6 +53,16 @@ export function validateEnv(env: Record<string, unknown>): Record<string, unknow
     throw new Error(`Environment validation failed:\n - ${errors.join('\n - ')}`);
   }
 
+  const rawRetry = env['RETRY_DELAYS_MS'];
+  if (typeof rawRetry === 'string' && rawRetry.trim().length > 0) {
+    const parts = rawRetry.split(',').map((s) => Number(s.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) {
+      throw new Error(
+        `Invalid RETRY_DELAYS_MS="${rawRetry}" (expected comma-separated non-negative numbers)`,
+      );
+    }
+  }
+
   return env;
 }
 
@@ -134,6 +144,19 @@ export class AppConfig {
 
   get outboxBatchSize(): number {
     return this.num('OUTBOX_BATCH_SIZE', 50);
+  }
+
+  get retryDelaysMs(): number[] {
+    const raw = this.config.get<string>('RETRY_DELAYS_MS');
+    const defaults = [1000, 2000, 5000, 15000, 30000];
+    if (!raw || raw.trim().length === 0) {
+      return defaults;
+    }
+    const parsed = raw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    return parsed.length > 0 ? parsed : defaults;
   }
 
   private num(key: string, fallback: number): number {

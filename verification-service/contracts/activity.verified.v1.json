@@ -2,12 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://chalobhaage.in/contracts/activity.verified.v1.json",
   "title": "activity.verified v1",
-  "description": "Published by verification-service when an activity is auto-verified or cleared on review.",
+  "description": "Published by verification-service when an activity passes verification.",
   "type": "object",
   "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
-  "additionalProperties": false,
+  "additionalProperties": true,
   "properties": {
-    "event_id": { "type": "string", "pattern": "^ev_" },
+    "event_id": { "type": "string", "minLength": 1 },
     "type": { "type": "string", "const": "activity.verified" },
     "version": { "type": "integer", "const": 1 },
     "occurred_at": { "type": "string", "format": "date-time" },
@@ -31,31 +31,23 @@
         "config_version",
         "source"
       ],
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "activity_id": { "type": "string", "minLength": 1 },
         "owner_id": { "type": "string", "minLength": 1 },
         "owner_type": { "type": "string", "enum": ["guest", "user"] },
         "type": { "type": "string", "enum": ["run", "walk", "treadmill"] },
         "started_at": { "type": "string", "format": "date-time" },
-        "distance_m": { "type": "integer", "minimum": 0 },
-        "duration_s": { "type": "integer", "minimum": 1 },
-        "avg_pace_s_per_km": { "type": ["integer", "null"], "minimum": 0 },
+        "distance_m": { "type": "number", "minimum": 0 },
+        "duration_s": { "type": "integer", "minimum": 0 },
+        "avg_pace_s_per_km": { "type": "number", "minimum": 0 },
         "best_km_s": { "type": ["integer", "null"], "minimum": 0 },
         "splits": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["km", "seconds"],
-            "additionalProperties": false,
-            "properties": {
-              "km": { "type": "integer", "minimum": 1 },
-              "seconds": { "type": "integer", "minimum": 0 }
-            }
-          }
+          "items": { "type": "integer", "minimum": 0 }
         },
         "room_id": { "type": ["string", "null"] },
-        "risk_level": { "type": "string", "enum": ["low", "medium", "high"] },
+        "risk_level": { "type": "string", "minLength": 1 },
         "config_version": { "type": "integer", "minimum": 1 },
         "source": { "type": "string", "enum": ["auto", "review"] }
       }

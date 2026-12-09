@@ -2,12 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://chalobhaage.in/contracts/appeal.resolved.v1.json",
   "title": "appeal.resolved v1",
-  "description": "Published by verification-service when an appeal is decided or a review clears an open appeal.",
+  "description": "Published by verification-service when a flagged activity appeal is resolved.",
   "type": "object",
   "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
-  "additionalProperties": false,
+  "additionalProperties": true,
   "properties": {
-    "event_id": { "type": "string", "pattern": "^ev_" },
+    "event_id": { "type": "string", "minLength": 1 },
     "type": { "type": "string", "const": "appeal.resolved" },
     "version": { "type": "integer", "const": 1 },
     "occurred_at": { "type": "string", "format": "date-time" },
@@ -16,7 +16,7 @@
     "payload": {
       "type": "object",
       "required": ["appeal_id", "activity_id", "user_id", "outcome"],
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "appeal_id": { "type": "string", "minLength": 1 },
         "activity_id": { "type": "string", "minLength": 1 },

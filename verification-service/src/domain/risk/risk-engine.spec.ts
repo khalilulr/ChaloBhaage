@@ -299,6 +299,56 @@ describe('RiskEngine Core Scoring, Fingerprint, Baseline, and Property Tests', (
     expect(enriched.track_available).toBe(false);
     expect(enriched.steps).toBe(3900);
     expect(enriched.point_count).toBe(180);
+
+    const canonical = activitySummaryFromSubmittedPayload({
+      activity_id: 'a_canon',
+      owner_id: 'u_canon',
+      owner_type: 'user',
+      type: 'run',
+      source: 'gps',
+      started_at: '2026-12-01T06:00:00.000Z',
+      ended_at: '2026-12-01T06:25:00.000Z',
+      distance_m: 5000,
+      reported_distance_m: 5000,
+      computed_distance_m: 5000,
+      duration_s: 1500,
+      steps: 4100,
+      avg_pace_s_per_km: 300,
+      splits: [300, 300, 300, 300, 300],
+      point_count: 150,
+      dropped_points: 0,
+      device: { model: 'Pixel 8', app_version: '1.4.0', mock_location: false },
+      room_id: null,
+      track_available: true,
+    });
+    expect(canonical.activity_type).toBe('run');
+    expect(canonical.splits).toHaveLength(5);
+    expect(canonical.splits?.[0]).toEqual({ km: 1, seconds: 300 });
+  });
+
+  it('accepts optional top-level mock_location and steps on engine input', () => {
+    const res = engine.evaluate(
+      {
+        activity: {
+          activity_id: 'a_opt',
+          owner_id: 'u_opt',
+          owner_type: 'user',
+          activity_type: 'walk',
+          started_at: '2026-12-01T06:00:00.000Z',
+          ended_at: '2026-12-01T06:20:00.000Z',
+          duration_s: 1200,
+          distance_m: 2000,
+          track_available: false,
+          mock_location: false,
+        },
+        track: null,
+        mock_location: true,
+        steps: 2500,
+      },
+      baseConfig,
+    );
+    expect(res.signals.map((s) => s.code)).toContain('MOCK_LOCATION');
+    expect(res.verdict).toBe('flagged');
   });
 
   it('handles geometry and baseline edge cases cleanly cleanly', () => {

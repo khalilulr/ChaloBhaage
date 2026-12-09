@@ -19,9 +19,9 @@ export interface ActivitySplit {
 }
 
 export interface ActivityDeviceInfo {
-  model: string | null;
-  app_version: string | null;
-  mock_location: boolean;
+  model?: string | null;
+  app_version?: string | null;
+  mock_location?: boolean | null;
 }
 
 export interface ActivitySummaryInput {
@@ -35,9 +35,10 @@ export interface ActivitySummaryInput {
   distance_m: number; // computed (or treadmill distance)
   reported_distance_m?: number | null;
   steps?: number | null;
+  mock_location?: boolean | null;
   source?: string | null;
   room_id?: string | null;
-  device: ActivityDeviceInfo;
+  device?: ActivityDeviceInfo | null;
   track_available: boolean;
   avg_pace_s_per_km?: number | null;
   splits?: ActivitySplit[];
@@ -130,6 +131,8 @@ export interface RiskEvaluationInput {
   activity: ActivitySummaryInput;
   track: TrackPoint[] | null;
   trackFetchFailed?: boolean;
+  mock_location?: boolean | null;
+  steps?: number | null;
   baseline?: UserBaselineInput | null;
   recentAssessments?: RecentAssessmentSummary[];
   matchingTrackFingerprints?: FingerprintMatch[];

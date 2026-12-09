@@ -243,7 +243,10 @@ export class MockLocationDetector implements Detector {
   readonly category = 'human_possibility' as const;
 
   evaluate(context: DetectorContext, config: RiskConfig): RiskSignal[] {
-    if (context.activity.device?.mock_location === true) {
+    if (
+      context.activity.mock_location === true ||
+      context.activity.device?.mock_location === true
+    ) {
       return [makeSignal(this.code, config, true, false)];
     }
     return [];

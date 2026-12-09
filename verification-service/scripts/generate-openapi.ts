@@ -63,8 +63,8 @@ async function main(): Promise<void> {
         console.error(`${file.label} does not exist. Run: npm run openapi:generate`);
         process.exit(1);
       }
-      const existing = fs.readFileSync(file.path, 'utf-8');
-      if (existing !== file.content) {
+      const existing = fs.readFileSync(file.path, 'utf-8').replace(/\r\n/g, '\n');
+      if (existing !== file.content.replace(/\r\n/g, '\n')) {
         console.error(`${file.label} is out of date. Run: npm run openapi:generate`);
         process.exit(1);
       }

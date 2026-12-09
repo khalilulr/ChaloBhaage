@@ -34,13 +34,30 @@ export class RiskEngine {
   }
 
   evaluate(input: RiskEvaluationInput, config: RiskConfig): RiskAssessmentResult {
+    const effectiveMockLocation = Boolean(
+      input.mock_location ?? input.activity.mock_location ?? input.activity.device?.mock_location,
+    );
+    const effectiveSteps = input.steps !== undefined ? input.steps : input.activity.steps;
+    const normalizedActivity: ActivitySummaryInput = {
+      ...input.activity,
+      steps: effectiveSteps,
+      mock_location: effectiveMockLocation,
+      device: {
+        model: input.activity.device?.model ?? null,
+        app_version: input.activity.device?.app_version ?? null,
+        mock_location: effectiveMockLocation,
+      },
+    };
+
     const trackForAnalysis =
-      input.trackFetchFailed || input.activity.activity_type === 'treadmill' ? null : input.track;
+      input.trackFetchFailed || normalizedActivity.activity_type === 'treadmill'
+        ? null
+        : input.track;
 
     const analysis = analyzeTrack(
       trackForAnalysis,
-      input.activity.distance_m,
-      input.activity.duration_s,
+      normalizedActivity.distance_m,
+      normalizedActivity.duration_s,
       config,
     );
 
@@ -56,7 +73,7 @@ export class RiskEngine {
 
     const recent = input.recentAssessments ?? [];
     const context: DetectorContext = {
-      activity: input.activity,
+      activity: normalizedActivity,
       track: trackForAnalysis,
       trackFetchFailed: Boolean(input.trackFetchFailed),
       baseline: input.baseline ?? null,
@@ -149,7 +166,9 @@ export function scoreSignals(
  */
 export function activitySummaryFromSubmittedPayload(
   payload: Record<string, unknown>,
-): ActivitySummaryInput {
+): ActivitySummaryInput & {
+  device: { model: string | null; app_version: string | null; mock_location: boolean };
+} {
   const rawDevice = (payload.device ?? {}) as Record<string, unknown>;
   const computedDist =
     typeof payload.computed_distance_m === 'number'
@@ -158,12 +177,27 @@ export function activitySummaryFromSubmittedPayload(
         ? payload.distance_m
         : 0;
   const durationS = typeof payload.duration_s === 'number' ? payload.duration_s : 0;
+  const rawType = payload.type ?? payload.activity_type;
+  const mockLocation = Boolean(payload.mock_location ?? rawDevice.mock_location);
+
+  const normalizedSplits: ActivitySummaryInput['splits'] = Array.isArray(payload.splits)
+    ? payload.splits.map((item, idx) => {
+        if (typeof item === 'number') {
+          return { km: idx + 1, seconds: item };
+        }
+        const obj = item as Record<string, unknown>;
+        return {
+          km: typeof obj?.km === 'number' ? obj.km : idx + 1,
+          seconds: typeof obj?.seconds === 'number' ? obj.seconds : 0,
+        };
+      })
+    : [];
 
   return {
     activity_id: String(payload.activity_id ?? ''),
     owner_id: String(payload.owner_id ?? ''),
     owner_type: payload.owner_type === 'guest' ? 'guest' : 'user',
-    activity_type: (payload.activity_type as ActivitySummaryInput['activity_type']) ?? 'run',
+    activity_type: (rawType as ActivitySummaryInput['activity_type']) ?? 'run',
     started_at: String(payload.started_at ?? ''),
     ended_at: String(payload.ended_at ?? ''),
     duration_s: durationS,
@@ -171,12 +205,13 @@ export function activitySummaryFromSubmittedPayload(
     reported_distance_m:
       typeof payload.reported_distance_m === 'number' ? payload.reported_distance_m : null,
     steps: typeof payload.steps === 'number' ? payload.steps : null,
+    mock_location: mockLocation,
     source: typeof payload.source === 'string' ? payload.source : null,
     room_id: typeof payload.room_id === 'string' ? payload.room_id : null,
     device: {
       model: typeof rawDevice.model === 'string' ? rawDevice.model : null,
       app_version: typeof rawDevice.app_version === 'string' ? rawDevice.app_version : null,
-      mock_location: Boolean(rawDevice.mock_location),
+      mock_location: mockLocation,
     },
     track_available:
       typeof payload.track_available === 'boolean'
@@ -188,7 +223,7 @@ export function activitySummaryFromSubmittedPayload(
         : computedDist > 0 && durationS > 0
           ? Math.round(durationS / (computedDist / 1000))
           : null,
-    splits: Array.isArray(payload.splits) ? (payload.splits as ActivitySummaryInput['splits']) : [],
+    splits: normalizedSplits,
     point_count: typeof payload.point_count === 'number' ? payload.point_count : undefined,
     dropped_points: typeof payload.dropped_points === 'number' ? payload.dropped_points : undefined,
   };

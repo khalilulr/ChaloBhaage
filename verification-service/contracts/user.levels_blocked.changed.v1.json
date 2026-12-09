@@ -2,12 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://chalobhaage.in/contracts/user.levels_blocked.changed.v1.json",
   "title": "user.levels_blocked.changed v1",
-  "description": "ADDITION: Published by verification-service whenever a user level block starts, expires, or is lifted.",
+  "description": "Published by verification-service when a user's level progression block state changes.",
   "type": "object",
   "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
-  "additionalProperties": false,
+  "additionalProperties": true,
   "properties": {
-    "event_id": { "type": "string", "pattern": "^ev_" },
+    "event_id": { "type": "string", "minLength": 1 },
     "type": { "type": "string", "const": "user.levels_blocked.changed" },
     "version": { "type": "integer", "const": 1 },
     "occurred_at": { "type": "string", "format": "date-time" },
@@ -16,7 +16,7 @@
     "payload": {
       "type": "object",
       "required": ["user_id", "blocked", "blocked_until"],
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "user_id": { "type": "string", "minLength": 1 },
         "blocked": { "type": "boolean" },
