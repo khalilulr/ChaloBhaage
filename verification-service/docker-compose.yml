@@ -1,0 +1,106 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ChaloBhaage – verification-service local stack
+# One command: docker compose --env-file .env.example up --build
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── PostgreSQL 16 (host :5435 to avoid clashes) ───────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: verification-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: verification_db
+      POSTGRES_USER: verification
+      POSTGRES_PASSWORD: verification_pass
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5435:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U verification -d verification_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ── RabbitMQ 3.13 (host :5674 / :15674) ──────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: verification-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_ERLANG_COOKIE: verification-dev-cookie
+    volumes:
+      - rmqdata:/var/lib/rabbitmq
+    ports:
+      - "5674:5672"
+      - "15674:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 15s
+
+  # ── Mock activity-service (/internal/activities/*) ───────────────────────
+  mock-activity-service:
+    image: node:20-alpine
+    container_name: verification-mock-activity
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./mock/mock-activity-service.mjs:/app/mock-activity-service.mjs:ro
+    environment:
+      MOCK_ACTIVITY_PORT: "3002"
+      INTERNAL_API_TOKEN: ${ACTIVITY_SERVICE_TOKEN:-change-me-in-production}
+    command: ["node", "/app/mock-activity-service.mjs"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3002/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # ── verification-service (port 3003) ─────────────────────────────────────
+  verification:
+    build:
+      context: .
+      target: development
+    container_name: verification-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mock-activity-service:
+        condition: service_healthy
+    environment:
+      PORT: ${PORT:-3003}
+      NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://verification:verification_pass@postgres:5432/verification_db
+      DB_POOL_MAX: ${DB_POOL_MAX:-20}
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      IDENTITY_JWKS_URL: ${IDENTITY_JWKS_URL:-http://identity-service:3001/.well-known/jwks.json}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-change-me-in-production}
+      ACTIVITY_SERVICE_URL: http://mock-activity-service:3002
+      ACTIVITY_SERVICE_TOKEN: ${ACTIVITY_SERVICE_TOKEN:-change-me-in-production}
+      TRACK_FETCH_TIMEOUT_MS: ${TRACK_FETCH_TIMEOUT_MS:-5000}
+      TRACK_FETCH_MAX_ATTEMPTS: ${TRACK_FETCH_MAX_ATTEMPTS:-5}
+      MAX_TRACK_UNCOMPRESSED_BYTES: ${MAX_TRACK_UNCOMPRESSED_BYTES:-20971520}
+      RISK_CONFIG_PATH: ${RISK_CONFIG_PATH:-./config/risk-config.json}
+      CONSUMER_PREFETCH: ${CONSUMER_PREFETCH:-10}
+      APPEAL_WINDOW_DAYS: ${APPEAL_WINDOW_DAYS:-14}
+    ports:
+      - "3003:3003"
+    command: >
+      sh -c "npx prisma migrate deploy && node dist/main"
+
+volumes:
+  pgdata:
+  rmqdata:
