@@ -32,7 +32,7 @@ describe('Wallet Event Contract JSON Schemas', () => {
     }
   });
 
-  it('accepts activity.flagged both with and without distance/duration/pace measurements', () => {
+  it('rejects activity.flagged without required measurements and accepts full valid payloads', () => {
     const ajv = new Ajv({ allErrors: true, strict: false });
     addFormats(ajv);
     const schema = JSON.parse(
@@ -47,6 +47,7 @@ describe('Wallet Event Contract JSON Schemas', () => {
         version: 1,
         occurred_at: '2026-12-01T06:30:00Z',
         producer: 'verification-service',
+        trace_id: 'tr_1',
         payload: {
           activity_id: 'a_1',
           owner_id: 'u_1',
@@ -55,7 +56,7 @@ describe('Wallet Event Contract JSON Schemas', () => {
           risk_level: 'medium',
         },
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       validate({
@@ -64,6 +65,7 @@ describe('Wallet Event Contract JSON Schemas', () => {
         version: 1,
         occurred_at: '2026-12-01T06:30:00Z',
         producer: 'verification-service',
+        trace_id: 'tr_2',
         payload: {
           activity_id: 'a_2',
           owner_id: 'u_1',
@@ -74,6 +76,7 @@ describe('Wallet Event Contract JSON Schemas', () => {
           duration_s: 1500,
           avg_pace_s_per_km: 300,
           started_at: '2026-12-01T06:00:00Z',
+          config_version: 1,
         },
       }),
     ).toBe(true);

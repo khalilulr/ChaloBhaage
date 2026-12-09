@@ -5,9 +5,9 @@
   "description": "Published by wallet-service whenever coins are credited to a wallet.",
   "type": "object",
   "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
-  "additionalProperties": false,
+  "additionalProperties": true,
   "properties": {
-    "event_id": { "type": "string", "pattern": "^ev_" },
+    "event_id": { "type": "string", "minLength": 1 },
     "type": { "type": "string", "const": "coins.credited" },
     "version": { "type": "integer", "const": 1 },
     "occurred_at": { "type": "string", "format": "date-time" },
@@ -16,14 +16,14 @@
     "payload": {
       "type": "object",
       "required": ["user_id", "owner_type", "amount", "reason", "ref_id", "ledger_id", "balance"],
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "user_id": { "type": "string", "minLength": 1 },
         "owner_type": { "type": "string", "enum": ["guest", "user"] },
         "amount": { "type": "integer", "minimum": 1 },
         "reason": { "type": "string", "minLength": 1 },
         "ref_id": { "type": ["string", "null"] },
-        "ledger_id": { "type": "string", "pattern": "^l_" },
+        "ledger_id": { "type": "string", "minLength": 1 },
         "balance": { "type": "integer", "minimum": 0 }
       }
     }

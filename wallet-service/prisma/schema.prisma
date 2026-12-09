@@ -37,14 +37,17 @@ model Balance {
 }
 
 model Hold {
-  id          String    @id
-  owner_id    String
-  activity_id String    @unique
-  amount      Int
-  state       String    @default("held")
-  created_at  DateTime  @default(now()) @db.Timestamptz(6)
-  resolved_at DateTime? @db.Timestamptz(6)
-  resolution  String?
+  id                String    @id
+  owner_id          String
+  owner_type        String    @default("user")
+  activity_id       String    @unique
+  activity_type     String?
+  avg_pace_s_per_km Decimal?  @db.Decimal(8, 2)
+  amount            Int
+  state             String    @default("held")
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  resolved_at       DateTime? @db.Timestamptz(6)
+  resolution        String?
 
   @@map("holds")
 }
