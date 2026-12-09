@@ -7,10 +7,6 @@ export interface PaceBaselineState {
   avg_pace_s_per_km: number | null;
 }
 
-export interface DomainWarnLogger {
-  warn(message: string, context?: Record<string, unknown>): void;
-}
-
 export interface ComputeCoinsInput {
   type: ActivityType;
   distance_m: number;
@@ -19,7 +15,6 @@ export interface ComputeCoinsInput {
   baseline?: PaceBaselineState | null;
   tier?: TierName | string | null;
   config: CoinConfig;
-  logger?: DomainWarnLogger;
 }
 
 export type CoinComputationReason = 'computed' | 'invalid_input' | 'below_min_distance';
@@ -47,6 +42,7 @@ export interface CoinFactors {
 export interface ComputeCoinsResult {
   coins: number;
   factors: CoinFactors;
+  warnings: string[];
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -60,10 +56,10 @@ function isTierName(value: string, config: CoinConfig): value is TierName {
 /**
  * Pure coin calculation for verified/flagged activities and dry-run estimates.
  * Never throws or clamps on invalid inputs (duration_s <= 0 or distance_m <= 0):
- * returns 0 with factors.reason = 'invalid_input' and emits a warning log.
+ * returns 0 with factors.reason = 'invalid_input' and warnings = ['invalid_input'].
  */
 export function computeCoins(input: ComputeCoinsInput): ComputeCoinsResult {
-  const { type, distance_m, duration_s, avg_pace_s_per_km, baseline, tier, config, logger } = input;
+  const { type, distance_m, duration_s, avg_pace_s_per_km, baseline, tier, config } = input;
 
   const baseRate = config.base_coins_per_km[type];
   const resolvedTier: TierName | 'treadmill_default' =
@@ -84,15 +80,9 @@ export function computeCoins(input: ComputeCoinsInput): ComputeCoinsResult {
     distance_m <= 0 ||
     duration_s <= 0
   ) {
-    logger?.warn('Invalid activity measurements for coin computation; returning 0 coins', {
-      type,
-      distance_m,
-      duration_s,
-      reason: 'invalid_input',
-    });
-
     return {
       coins: 0,
+      warnings: ['invalid_input'],
       factors: {
         reason: 'invalid_input',
         config_version: config.version,
@@ -129,6 +119,7 @@ export function computeCoins(input: ComputeCoinsInput): ComputeCoinsResult {
   if (distance_m < config.min_distance_m) {
     return {
       coins: 0,
+      warnings: [],
       factors: {
         reason: 'below_min_distance',
         config_version: config.version,
@@ -175,6 +166,7 @@ export function computeCoins(input: ComputeCoinsInput): ComputeCoinsResult {
 
   return {
     coins,
+    warnings: [],
     factors: {
       reason: 'computed',
       config_version: config.version,

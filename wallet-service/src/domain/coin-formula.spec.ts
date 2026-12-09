@@ -90,17 +90,15 @@ describe('computeCoins', () => {
   });
 
   it('returns 0 with reason below_min_distance when distance_m < min_distance_m', () => {
-    const warn = jest.fn();
     const res = computeCoins({
       type: 'run',
       distance_m: 99,
       duration_s: 30,
       config: defaultConfig,
-      logger: { warn },
     });
     expect(res.coins).toBe(0);
     expect(res.factors.reason).toBe('below_min_distance');
-    expect(warn).not.toHaveBeenCalled();
+    expect(res.warnings).toEqual([]);
   });
 
   it('returns 0 when raw coins round down to 0 (e.g. 100m treadmill)', () => {
@@ -112,9 +110,10 @@ describe('computeCoins', () => {
     });
     expect(res.coins).toBe(0);
     expect(res.factors.reason).toBe('computed');
+    expect(res.warnings).toEqual([]);
   });
 
-  it('returns 0 with invalid_input and logs warning without throwing or clamping when duration_s <= 0 or distance_m <= 0', () => {
+  it('returns 0 with invalid_input and warnings without throwing or clamping when duration_s <= 0 or distance_m <= 0', () => {
     for (const bad of [
       { distance_m: 0, duration_s: 100 },
       { distance_m: -500, duration_s: 100 },
@@ -123,17 +122,15 @@ describe('computeCoins', () => {
       { distance_m: Number.NaN, duration_s: 100 },
       { distance_m: 1000, duration_s: Number.POSITIVE_INFINITY },
     ]) {
-      const warn = jest.fn();
       const res = computeCoins({
         type: 'run',
         distance_m: bad.distance_m,
         duration_s: bad.duration_s,
         config: defaultConfig,
-        logger: { warn },
       });
       expect(res.coins).toBe(0);
       expect(res.factors.reason).toBe('invalid_input');
-      expect(warn).toHaveBeenCalledTimes(1);
+      expect(res.warnings).toEqual(['invalid_input']);
     }
   });
 
@@ -181,7 +178,6 @@ describe('computeCoins', () => {
           ),
           tierArb,
           (type, distance_m, duration_s, avg_pace_s_per_km, baseline, tier) => {
-            const warn = jest.fn();
             const res = computeCoins({
               type,
               distance_m,
@@ -190,7 +186,6 @@ describe('computeCoins', () => {
               baseline,
               tier,
               config: defaultConfig,
-              logger: { warn },
             });
 
             expect(Number.isInteger(res.coins)).toBe(true);
@@ -205,7 +200,9 @@ describe('computeCoins', () => {
             ) {
               expect(res.coins).toBe(0);
               expect(res.factors.reason).toBe('invalid_input');
-              expect(warn).toHaveBeenCalledTimes(1);
+              expect(res.warnings).toEqual(['invalid_input']);
+            } else {
+              expect(res.warnings).toEqual([]);
             }
           },
         ),
