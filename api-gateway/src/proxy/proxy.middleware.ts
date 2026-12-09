@@ -5,6 +5,7 @@ import {
   JwksVerifierService,
   VerifiedUser,
 } from '../auth/jwks-verifier.service';
+import { CircuitBreakerService } from '../circuit-breaker/circuit-breaker.service';
 import { AppException } from '../common/errors/app.exception';
 import { sendHttpErrorEnvelope } from '../common/errors/envelope';
 import { ErrorCode } from '../common/errors/error-codes';
@@ -13,7 +14,8 @@ import {
   createPinoAccessLogger,
 } from '../common/logger/access-logger';
 import { matchRoute } from '../config/route-matcher';
-import { ProxyService } from './proxy.service';
+import { RateLimitService } from '../rate-limit/rate-limit.service';
+import { ProxyService, stripIncomingHeaders } from './proxy.service';
 
 export const ACCESS_LOG_SINK = 'ACCESS_LOG_SINK';
 
@@ -23,6 +25,8 @@ export class ProxyMiddleware implements NestMiddleware {
 
   constructor(
     private readonly jwksVerifier: JwksVerifierService,
+    private readonly rateLimitService: RateLimitService,
+    private readonly circuitBreaker: CircuitBreakerService,
     private readonly proxyService: ProxyService,
     @Optional() @Inject(ACCESS_LOG_SINK) accessLogSink?: AccessLogSink,
   ) {
@@ -73,17 +77,7 @@ export class ProxyMiddleware implements NestMiddleware {
       }
       routeTemplate = route.pattern;
 
-      // Always strip sensitive identity/internal/admin headers before auth or proxying
-      for (const key of Object.keys(req.headers)) {
-        const lower = key.toLowerCase();
-        if (
-          lower.startsWith('x-user-') ||
-          lower.startsWith('x-admin-') ||
-          lower === 'x-internal-token'
-        ) {
-          delete req.headers[key];
-        }
-      }
+      stripIncomingHeaders(req.headers);
 
       const authHeader =
         typeof req.headers['authorization'] === 'string'
@@ -113,7 +107,6 @@ export class ProxyMiddleware implements NestMiddleware {
           return;
         }
       } else if (authHeader) {
-        // Public route: validate if present, ignore if invalid/malformed
         try {
           verifiedUser = await this.jwksVerifier.verifyBearerHeader(authHeader);
         } catch {
@@ -121,10 +114,84 @@ export class ProxyMiddleware implements NestMiddleware {
         }
       }
 
+      const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+      const rlIdentifier =
+        route.rateLimit.keyBy === 'user' && verifiedUser
+          ? verifiedUser.sub
+          : clientIp;
+
+      const rl = await this.rateLimitService.consume(
+        route.rateLimit.bucket,
+        rlIdentifier,
+        route.rateLimit.limit,
+        route.rateLimit.windowMs,
+      );
+
+      res.setHeader('X-RateLimit-Limit', String(rl.limit));
+      res.setHeader('X-RateLimit-Remaining', String(rl.remaining));
+      res.setHeader(
+        'X-RateLimit-Reset',
+        String(Math.ceil(rl.resetAtMs / 1000)),
+      );
+
+      if (!rl.allowed) {
+        sendHttpErrorEnvelope(
+          res,
+          429,
+          ErrorCode.RATE_LIMITED,
+          'Rate limit exceeded. Please retry later.',
+          traceId,
+          { retry_after_s: rl.retryAfterSeconds },
+          { 'Retry-After': String(rl.retryAfterSeconds) },
+        );
+        return;
+      }
+
+      if (!this.circuitBreaker.canExecute(route.upstream)) {
+        sendHttpErrorEnvelope(
+          res,
+          502,
+          ErrorCode.UPSTREAM_UNAVAILABLE,
+          'Upstream service unavailable (circuit open).',
+          traceId,
+        );
+        return;
+      }
+
+      const contentLengthHeader = req.headers['content-length'];
+      if (contentLengthHeader !== undefined) {
+        const declaredLength = Number(contentLengthHeader);
+        if (
+          Number.isFinite(declaredLength) &&
+          declaredLength > route.maxBodyBytes
+        ) {
+          res.setHeader('Connection', 'close');
+          sendHttpErrorEnvelope(
+            res,
+            413,
+            ErrorCode.PAYLOAD_TOO_LARGE,
+            `Request body exceeds maximum allowed size of ${route.maxBodyBytes} bytes.`,
+            traceId,
+            { max_bytes: route.maxBodyBytes },
+          );
+          return;
+        }
+      }
+
       this.proxyService.forwardHttp(req, res, {
         route,
         traceId,
         user: verifiedUser,
+        onResponseStatus: (statusCode) => {
+          if (statusCode >= 500) {
+            this.circuitBreaker.recordFailure(route.upstream);
+          } else {
+            this.circuitBreaker.recordSuccess(route.upstream);
+          }
+        },
+        onError: () => {
+          this.circuitBreaker.recordFailure(route.upstream);
+        },
       });
     } catch (err) {
       if (err instanceof AppException) {

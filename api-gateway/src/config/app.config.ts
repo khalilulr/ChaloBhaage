@@ -68,6 +68,15 @@ export class AppConfig {
     return this.num('CB_RESET_TIMEOUT_MS', 10_000);
   }
 
+  get upstreamTimeoutOverrideMs(): number | undefined {
+    const raw = this.config.get<string | number>(
+      'UPSTREAM_TIMEOUT_OVERRIDE_MS',
+    );
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+
   getUpstreamUrl(service: UpstreamService): string {
     const envKey = `${service.toUpperCase()}_URL`;
     const configured = this.config.get<string>(envKey);

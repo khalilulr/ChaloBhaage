@@ -46,6 +46,7 @@ function startStubServer(
 }
 
 function closeServer(server: Server): Promise<void> {
+  server.closeAllConnections?.();
   return new Promise((resolve) => server.close(() => resolve()));
 }
 

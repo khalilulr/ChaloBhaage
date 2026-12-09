@@ -6,9 +6,11 @@ import {
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
+import { CircuitBreakerModule } from './circuit-breaker/circuit-breaker.module';
 import { AppConfig } from './config/app.config';
 import { ProxyMiddleware } from './proxy/proxy.middleware';
 import { ProxyModule } from './proxy/proxy.module';
+import { RateLimitModule } from './rate-limit/rate-limit.module';
 
 @Module({
   imports: [
@@ -16,6 +18,8 @@ import { ProxyModule } from './proxy/proxy.module';
       isGlobal: true,
     }),
     AuthModule,
+    RateLimitModule,
+    CircuitBreakerModule,
     ProxyModule,
   ],
   providers: [AppConfig],
