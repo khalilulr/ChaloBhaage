@@ -540,4 +540,109 @@ describe('Streaming, Body Caps, Rate Limits, Timeouts & Circuit Breaker (Step 2)
 
     await rl.onModuleDestroy();
   });
+
+  it('aborts oversize streaming body with 413 before it is fully read', async () => {
+    const token = await signer.sign('usr_abort');
+    let chunksSent = 0;
+
+    const result = await new Promise<{
+      status: number;
+      code: string;
+      chunksSent: number;
+    }>((resolve, reject) => {
+      const req = http.request(
+        `${baseUrl}/v1/wallet/claim`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/octet-stream',
+            'Transfer-Encoding': 'chunked',
+          },
+        },
+        (resp) => {
+          const chunks: Buffer[] = [];
+          resp.on('data', (c: Buffer) => chunks.push(c));
+          resp.on('end', () => {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            resolve({
+              status: resp.statusCode ?? 0,
+              code: parsed.error.code,
+              chunksSent,
+            });
+          });
+        },
+      );
+      req.on('error', (err) => {
+        if ((err as NodeJS.ErrnoException).code !== 'ECONNRESET') reject(err);
+      });
+
+      // Write 2 chunks totaling 80 KB (> 64 KB cap) and do NOT call req.end()
+      // until 413 arrives — proving the gateway aborts before reading the rest.
+      chunksSent += 1;
+      req.write(Buffer.alloc(40 * 1024, 0x61));
+      chunksSent += 1;
+      req.write(Buffer.alloc(40 * 1024, 0x62));
+      const neverTimer = setTimeout(() => {
+        chunksSent += 1;
+        req.write(Buffer.alloc(1024 * 1024, 0x63));
+        req.end();
+      }, 1000);
+      neverTimer.unref();
+      req.on('response', () => clearTimeout(neverTimer));
+    });
+
+    expect(result.status).toBe(413);
+    expect(result.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(result.chunksSent).toBe(2);
+  });
+
+  it('gives separate IP rate limits to distinct client IPs when TRUST_PROXY is true', async () => {
+    const prevTrustProxy = process.env.TRUST_PROXY;
+    try {
+      // With TRUST_PROXY=false (default), X-Forwarded-For is ignored so both share 127.0.0.1
+      process.env.TRUST_PROXY = 'false';
+      for (let i = 0; i < 20; i++) {
+        const ok = await request(app.getHttpServer())
+          .post('/v1/guests')
+          .set('X-Forwarded-For', i < 10 ? '203.0.113.10' : '203.0.113.20')
+          .send({});
+        expect(ok.status).toBe(201);
+      }
+      const blockedWhenUntrusted = await request(app.getHttpServer())
+        .post('/v1/guests')
+        .set('X-Forwarded-For', '203.0.113.20')
+        .send({});
+      expect(blockedWhenUntrusted.status).toBe(429);
+
+      // Reset bucket and enable TRUST_PROXY=true -> distinct client IPs get independent 20/min quotas
+      rateLimitService.resetMemory();
+      process.env.TRUST_PROXY = 'true';
+
+      for (let i = 0; i < 20; i++) {
+        const okIp1 = await request(app.getHttpServer())
+          .post('/v1/guests')
+          .set('X-Forwarded-For', '203.0.113.10')
+          .send({});
+        expect(okIp1.status).toBe(201);
+      }
+      const blockedIp1 = await request(app.getHttpServer())
+        .post('/v1/guests')
+        .set('X-Forwarded-For', '203.0.113.10')
+        .send({});
+      expect(blockedIp1.status).toBe(429);
+
+      const allowedIp2 = await request(app.getHttpServer())
+        .post('/v1/guests')
+        .set('X-Forwarded-For', '203.0.113.20')
+        .send({});
+      expect(allowedIp2.status).toBe(201);
+    } finally {
+      if (prevTrustProxy === undefined) {
+        delete process.env.TRUST_PROXY;
+      } else {
+        process.env.TRUST_PROXY = prevTrustProxy;
+      }
+    }
+  });
 });

@@ -446,4 +446,77 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
       user_id: 'usr_route',
     });
   });
+
+  it('routes POST /v1/activities/{id}/appeal to verification and other /v1/activities routes to activity', async () => {
+    const token = await signJwt(key1.signingKey, key1.kid, {
+      sub: 'usr_act',
+      sub_type: 'user',
+      premium: false,
+    });
+
+    const appealRes = await request(app.getHttpServer())
+      .post('/v1/activities/act_123/appeal')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ reason: 'ok' });
+    expect(appealRes.status).toBe(200);
+    expect(verificationStub.captured).toHaveLength(1);
+    expect(activityStub.captured).toHaveLength(0);
+
+    const listRes = await request(app.getHttpServer())
+      .get('/v1/activities')
+      .set('Authorization', `Bearer ${token}`);
+    expect(listRes.status).toBe(200);
+
+    const uploadRes = await request(app.getHttpServer())
+      .post('/v1/activities')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ type: 'run' });
+    expect(uploadRes.status).toBe(200);
+
+    expect(activityStub.captured).toHaveLength(2);
+    expect(verificationStub.captured).toHaveLength(1);
+  });
+
+  it('rejects expired, tampered, and alg:none tokens on protected routes and ignores them on public routes', async () => {
+    const expiredToken = await signJwt(
+      key1.signingKey,
+      key1.kid,
+      { sub: 'usr_exp', sub_type: 'user', premium: false },
+      '-60s',
+    );
+
+    const validToken = await signJwt(key1.signingKey, key1.kid, {
+      sub: 'usr_tamper',
+      sub_type: 'user',
+      premium: false,
+    });
+    const parts = validToken.split('.');
+    const flippedSig = (parts[2][0] === 'a' ? 'b' : 'a') + parts[2].slice(1);
+    const tamperedToken = `${parts[0]}.${parts[1]}.${flippedSig}`;
+
+    const noneHeader = Buffer.from(
+      JSON.stringify({ alg: 'none', typ: 'JWT' }),
+    ).toString('base64url');
+    const nonePayload = Buffer.from(
+      JSON.stringify({ sub: 'usr_none', sub_type: 'user', premium: true }),
+    ).toString('base64url');
+    const noneToken = `${noneHeader}.${nonePayload}.`;
+
+    for (const badToken of [expiredToken, tamperedToken, noneToken]) {
+      const protectedRes = await request(app.getHttpServer())
+        .get('/v1/me')
+        .set('Authorization', `Bearer ${badToken}`);
+      expect(protectedRes.status).toBe(401);
+      expect(protectedRes.body.error.code).toBe('UNAUTHORIZED');
+
+      const publicRes = await request(app.getHttpServer())
+        .get('/v1/config')
+        .set('Authorization', `Bearer ${badToken}`);
+      expect(publicRes.status).toBe(200);
+      const lastCaptured = configStub.captured[configStub.captured.length - 1];
+      expect(lastCaptured.headers['x-user-id']).toBeUndefined();
+    }
+    expect(identityStub.captured).toHaveLength(0);
+    expect(configStub.captured).toHaveLength(3);
+  });
 });

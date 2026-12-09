@@ -13,17 +13,32 @@ import {
   AccessLogSink,
   createPinoAccessLogger,
 } from '../common/logger/access-logger';
+import { AppConfig } from '../config/app.config';
 import { matchRoute } from '../config/route-matcher';
 import { RateLimitService } from '../rate-limit/rate-limit.service';
 import { ProxyService, stripIncomingHeaders } from './proxy.service';
 
 export const ACCESS_LOG_SINK = 'ACCESS_LOG_SINK';
 
+export function resolveClientIp(req: Request, trustProxy: boolean): string {
+  if (trustProxy) {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim().length > 0) {
+      const first = xff.split(',')[0].trim();
+      if (first.length > 0) {
+        return first;
+      }
+    }
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
 @Injectable()
 export class ProxyMiddleware implements NestMiddleware {
   private readonly accessLog: AccessLogSink;
 
   constructor(
+    private readonly config: AppConfig,
     private readonly jwksVerifier: JwksVerifierService,
     private readonly rateLimitService: RateLimitService,
     private readonly circuitBreaker: CircuitBreakerService,
@@ -114,7 +129,7 @@ export class ProxyMiddleware implements NestMiddleware {
         }
       }
 
-      const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+      const clientIp = resolveClientIp(req, this.config.trustProxy);
       const rlIdentifier =
         route.rateLimit.keyBy === 'user' && verifiedUser
           ? verifiedUser.sub
