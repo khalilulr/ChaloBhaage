@@ -21,6 +21,7 @@ const NUMERIC_VAR_BOUNDS: Record<string, { defaultValue: number; min: number; ma
   APPEAL_WINDOW_DAYS: { defaultValue: 14, min: 1, max: 365 },
   OUTBOX_POLL_INTERVAL_MS: { defaultValue: 1_000, min: 50, max: 60_000 },
   OUTBOX_BATCH_SIZE: { defaultValue: 50, min: 1, max: 500 },
+  MERGE_BATCH_SIZE: { defaultValue: 100, min: 1, max: 10_000 },
 };
 
 /**
@@ -144,6 +145,10 @@ export class AppConfig {
 
   get outboxBatchSize(): number {
     return this.num('OUTBOX_BATCH_SIZE', 50);
+  }
+
+  get mergeBatchSize(): number {
+    return this.num('MERGE_BATCH_SIZE', 100);
   }
 
   get retryDelaysMs(): number[] {

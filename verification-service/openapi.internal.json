@@ -1,6 +1,547 @@
 {
   "openapi": "3.0.0",
-  "paths": {},
+  "paths": {
+    "/admin/reviews": {
+      "get": {
+        "operationId": "AdminReviewsController_listReviews",
+        "summary": "List human review queue (oldest first)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reviewer",
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "decided",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          }
+        },
+        "tags": [
+          "admin-reviews"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/reviews/{assessment_id}": {
+      "get": {
+        "operationId": "AdminReviewsController_getReviewDetail",
+        "summary": "Get review assessment detail (signals, analysis, history, no coordinates)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reviewer",
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assessment_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          }
+        },
+        "tags": [
+          "admin-reviews"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/reviews/{assessment_id}/decision": {
+      "post": {
+        "operationId": "AdminReviewsController_decideReview",
+        "summary": "Submit a reviewer decision (cleared, confirmed_suspicious, need_info; note required)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reviewer",
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assessment_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideReviewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "description": "ALREADY_DECIDED"
+          },
+          "422": {
+            "description": "NOTE_REQUIRED or VALIDATION_FAILED"
+          }
+        },
+        "tags": [
+          "admin-reviews"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/users/{id}/level-access": {
+      "get": {
+        "operationId": "InternalVerificationController_getUserLevelAccess",
+        "summary": "Internal lookup of user level access and block status",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          }
+        },
+        "tags": [
+          "internal-verification"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/activities/{id}/verdict": {
+      "get": {
+        "operationId": "InternalVerificationController_getActivityVerdict",
+        "summary": "Internal lookup of an activity verification verdict",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          }
+        },
+        "tags": [
+          "internal-verification"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/risk-profile": {
+      "get": {
+        "operationId": "AdminUsersController_getRiskProfile",
+        "summary": "Get user risk profile, baselines, assessments, appeals, and block history",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reviewer",
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          }
+        },
+        "tags": [
+          "admin-users"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/users/{id}/unblock-levels": {
+      "post": {
+        "operationId": "AdminUsersController_unblockLevels",
+        "summary": "Manually lift user level block and reset confirmed counter (support or super_admin)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reviewer",
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnblockLevelsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          },
+          "422": {
+            "description": "NOTE_REQUIRED or VALIDATION_FAILED"
+          }
+        },
+        "tags": [
+          "admin-users"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/appeals": {
+      "get": {
+        "operationId": "AdminAppealsController_listAppeals",
+        "summary": "List appeals queue (oldest first)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reviewer",
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "upheld",
+                "overturned",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          }
+        },
+        "tags": [
+          "admin-appeals"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/appeals/{id}/decision": {
+      "post": {
+        "operationId": "AdminAppealsController_decideAppeal",
+        "summary": "Decide an open appeal (overturned or upheld; note required)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reviewer",
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideAppealDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          },
+          "409": {
+            "description": "ALREADY_DECIDED"
+          },
+          "422": {
+            "description": "NOTE_REQUIRED or VALIDATION_FAILED"
+          }
+        },
+        "tags": [
+          "admin-appeals"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    }
+  },
   "info": {
     "title": "ChaloBhaage – Verification Service (Internal & Admin API)",
     "description": "Service-to-service endpoints (/internal, X-Internal-Token) and admin review/appeal endpoints (/admin, X-Internal-Token + X-Admin-Id + X-Admin-Role).",
@@ -17,6 +558,80 @@
         "name": "X-Internal-Token"
       }
     },
-    "schemas": {}
+    "schemas": {
+      "DecideReviewDto": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "cleared",
+              "confirmed_suspicious",
+              "need_info"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500,
+            "example": "Verified split progression against terrain."
+          }
+        },
+        "required": [
+          "outcome",
+          "note"
+        ]
+      },
+      "UnblockLevelsDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500,
+            "example": "Support cleared user account."
+          }
+        },
+        "required": [
+          "note"
+        ]
+      },
+      "CreateAppealDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 1000,
+            "example": "GPS drifted inside an underpass."
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "DecideAppealDto": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "overturned",
+              "upheld"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500,
+            "example": "Verified cadence and route against split times."
+          }
+        },
+        "required": [
+          "outcome",
+          "note"
+        ]
+      }
+    }
   }
 }

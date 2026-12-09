@@ -29,6 +29,104 @@ export class CountersService {
     return client.suspicionCounter.findUnique({ where: { userId } });
   }
 
+  async getLevelAccess(
+    userId: string,
+    now = new Date(),
+  ): Promise<{
+    levels_available: boolean;
+    blocked: boolean;
+    blocked_until: string | null;
+    confirmed_count: number;
+    reason: 'suspicious_limit' | null;
+  }> {
+    const counter = await this.getCounter(userId);
+    const blocked =
+      counter?.blockedUntil !== null &&
+      counter?.blockedUntil !== undefined &&
+      counter.blockedUntil.getTime() > now.getTime();
+    return {
+      levels_available: !blocked,
+      blocked,
+      blocked_until: blocked && counter?.blockedUntil ? counter.blockedUntil.toISOString() : null,
+      confirmed_count: counter?.confirmedCount ?? 0,
+      reason: blocked ? 'suspicious_limit' : null,
+    };
+  }
+
+  async getRiskProfile(userId: string) {
+    const [access, counter, baselines, assessments, appeals, blockEvents] = await Promise.all([
+      this.getLevelAccess(userId),
+      this.getCounter(userId),
+      this.prisma.userBaseline.findMany({
+        where: { userId },
+        orderBy: { type: 'asc' },
+      }),
+      this.prisma.assessment.findMany({
+        where: { ownerId: userId },
+        orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+        take: 10,
+      }),
+      this.prisma.appeal.findMany({
+        where: { userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 20,
+      }),
+      this.prisma.levelsBlockEvent.findMany({
+        where: { userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 20,
+      }),
+    ]);
+
+    return {
+      user_id: userId,
+      counter: {
+        ...access,
+        last_confirmed_at: counter?.lastConfirmedAt ? counter.lastConfirmedAt.toISOString() : null,
+      },
+      baselines: baselines.map((b) => ({
+        type: b.type,
+        runs_count: b.runsCount,
+        avg_pace_s_per_km: b.avgPaceSPerKm,
+        best_5k_s: b.best5kS,
+        weekly_km: b.weeklyKm !== null ? Number(b.weeklyKm) : null,
+      })),
+      recent_assessments: assessments.map((a) => ({
+        assessment_id: a.id,
+        activity_id: a.activityId,
+        activity_type: a.activityType,
+        started_at: a.startedAt.toISOString(),
+        distance_m: a.distanceM,
+        duration_s: a.durationS,
+        avg_pace_s_per_km: a.avgPaceSPerKm,
+        risk_score: Number(a.riskScore),
+        risk_level: a.riskLevel,
+        verdict: a.verdict,
+        review_state: a.reviewState,
+        final_outcome: a.finalOutcome,
+      })),
+      appeals: appeals.map((ap) => ({
+        id: ap.id,
+        activity_id: ap.activityId,
+        status: ap.status,
+        reason: ap.reason,
+        decided_by: ap.decidedBy,
+        decision_note: ap.decisionNote,
+        decided_at: ap.decidedAt ? ap.decidedAt.toISOString() : null,
+        created_at: ap.createdAt.toISOString(),
+      })),
+      block_events: blockEvents.map((ev) => ({
+        id: ev.id,
+        blocked: ev.blocked,
+        blocked_until: ev.blockedUntil ? ev.blockedUntil.toISOString() : null,
+        reason: ev.reason,
+        actor_id: ev.actorId,
+        note: ev.note,
+        created_at: ev.createdAt.toISOString(),
+      })),
+    };
+  }
+
   /**
    * Ensures a counter row exists for `userId` and acquires an exclusive row lock (`SELECT ... FOR UPDATE`)
    * so all decisions and block updates for the same user serialize cleanly.

@@ -104,6 +104,7 @@ describe('Step 2 Integration: reviews, appeals, counter, block, expiry job & con
       contracts,
     );
     reviewsService = new ReviewsService(
+      prisma,
       txHelper,
       assessmentRepo,
       countersService,

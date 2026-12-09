@@ -15,6 +15,7 @@
     "test": "jest",
     "test:unit": "jest --testPathPattern=src/.*\\.spec\\.ts$",
     "test:integration": "jest --config jest.integration.config.ts --runInBand",
+    "test:api": "jest --config jest.api.config.ts --runInBand",
     "test:cov": "jest --coverage",
     "openapi:generate": "ts-node scripts/generate-openapi.ts",
     "openapi:check": "ts-node scripts/generate-openapi.ts --check",

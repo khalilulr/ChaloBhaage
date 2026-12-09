@@ -4,6 +4,7 @@ import { AppConfig } from '../../common/config/app.config';
 import { RISK_CONFIG_PROVIDER, RiskConfigProvider } from '../../common/config/risk-config.provider';
 import { AppException } from '../../common/errors/app.exception';
 import { generateAppealId } from '../../common/ids/generate-id';
+import { decodeCreatedAtCursor, encodeCreatedAtCursor } from '../../common/pagination/cursor';
 import { validateRequiredNote } from '../../common/validation/note.validator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
@@ -32,6 +33,84 @@ export class AppealsService {
     private readonly contracts: ContractValidatorService,
     @Inject(RISK_CONFIG_PROVIDER) private readonly riskConfigProvider: RiskConfigProvider,
   ) {}
+
+  async getForOwner(appealId: string, userId: string) {
+    const appeal = await this.prisma.appeal.findUnique({ where: { id: appealId } });
+    if (!appeal || appeal.userId !== userId) {
+      throw AppException.notFound('Appeal');
+    }
+
+    const timeline: Array<{ stage: string; outcome?: string; occurred_at: string }> = [
+      { stage: 'received', occurred_at: appeal.createdAt.toISOString() },
+      { stage: 'in_review', occurred_at: appeal.createdAt.toISOString() },
+    ];
+    if (appeal.status !== 'open' && appeal.decidedAt) {
+      timeline.push({
+        stage: 'decided',
+        outcome: appeal.status,
+        occurred_at: appeal.decidedAt.toISOString(),
+      });
+    }
+
+    return {
+      id: appeal.id,
+      activity_id: appeal.activityId,
+      status: appeal.status,
+      created_at: appeal.createdAt.toISOString(),
+      decided_at: appeal.decidedAt ? appeal.decidedAt.toISOString() : null,
+      timeline,
+    };
+  }
+
+  async listAppeals(params: {
+    status?: 'open' | 'upheld' | 'overturned' | 'all';
+    limit?: number;
+    cursor?: string;
+  }) {
+    const status = params.status ?? 'open';
+    const limit = Math.min(100, Math.max(1, params.limit ?? 20));
+    const decoded = params.cursor ? decodeCreatedAtCursor(params.cursor) : null;
+
+    const whereConditions: Prisma.AppealWhereInput[] = [];
+    if (status !== 'all') {
+      whereConditions.push({ status });
+    }
+    if (decoded) {
+      whereConditions.push({
+        OR: [
+          { createdAt: { gt: decoded.createdAt } },
+          { createdAt: decoded.createdAt, id: { gt: decoded.id } },
+        ],
+      });
+    }
+
+    const rows = await this.prisma.appeal.findMany({
+      where: whereConditions.length > 0 ? { AND: whereConditions } : undefined,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: limit + 1,
+    });
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+
+    return {
+      items: pageRows.map((ap) => ({
+        id: ap.id,
+        activity_id: ap.activityId,
+        assessment_id: ap.assessmentId,
+        user_id: ap.userId,
+        reason: ap.reason,
+        status: ap.status,
+        decided_by: ap.decidedBy,
+        decision_note: ap.decisionNote,
+        decided_at: ap.decidedAt ? ap.decidedAt.toISOString() : null,
+        created_at: ap.createdAt.toISOString(),
+      })),
+      next_cursor: hasMore && last ? encodeCreatedAtCursor(last.createdAt, last.id) : null,
+      has_more: hasMore,
+    };
+  }
 
   async create(params: {
     activityId: string;
