@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 async function main(): Promise<void> {
   process.env['NODE_ENV'] = 'test';
   process.env['SKIP_DB_CONNECT'] = 'true';
+  process.env['DISABLE_RABBITMQ'] = 'true';
   process.env['DATABASE_URL'] =
     process.env['DATABASE_URL'] ?? 'postgresql://wallet:wallet_pass@localhost:5437/wallet_db';
   process.env['RABBITMQ_URL'] = process.env['RABBITMQ_URL'] ?? 'amqp://guest:guest@localhost:5675';

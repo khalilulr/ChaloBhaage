@@ -260,9 +260,13 @@ export class HoldsService {
   }
 
   async expireStaleHolds(now = new Date()): Promise<number> {
+    return this.txHelper.runInTransaction((tx) => this.expireStaleHoldsInTx(tx, now));
+  }
+
+  async expireStaleHoldsInTx(tx: Prisma.TransactionClient, now = new Date()): Promise<number> {
     const expiryDays = this.appConfig.holdExpiryDays;
     const cutoff = computeHoldExpiryCutoff(now, expiryDays);
-    const candidates = await this.prisma.hold.findMany({
+    const candidates = await tx.hold.findMany({
       where: {
         state: 'held',
         created_at: { lte: cutoff },
@@ -272,31 +276,25 @@ export class HoldsService {
 
     let forfeitedCount = 0;
     for (const candidate of candidates) {
-      const result = await this.txHelper.runInTransaction(async (tx) => {
-        await this.lockActivity(tx, candidate.activity_id);
-        const { existingHold, alreadyCredited } = await this.loadActivityState(
-          tx,
-          candidate.activity_id,
-        );
-        const decision = decideHoldTransition({
-          trigger: { kind: 'hold_expired', now, hold_expiry_days: expiryDays },
-          existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
-          already_credited: alreadyCredited,
-        });
-        if (decision.action === 'forfeit_hold' && existingHold) {
-          await tx.hold.update({
-            where: { id: existingHold.id },
-            data: {
-              state: 'forfeited',
-              resolution: decision.resolution,
-              resolved_at: now,
-            },
-          });
-          return true;
-        }
-        return false;
+      await this.lockActivity(tx, candidate.activity_id);
+      const { existingHold, alreadyCredited } = await this.loadActivityState(
+        tx,
+        candidate.activity_id,
+      );
+      const decision = decideHoldTransition({
+        trigger: { kind: 'hold_expired', now, hold_expiry_days: expiryDays },
+        existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
+        already_credited: alreadyCredited,
       });
-      if (result) {
+      if (decision.action === 'forfeit_hold' && existingHold) {
+        await tx.hold.update({
+          where: { id: existingHold.id },
+          data: {
+            state: 'forfeited',
+            resolution: decision.resolution,
+            resolved_at: now,
+          },
+        });
         forfeitedCount += 1;
       }
     }

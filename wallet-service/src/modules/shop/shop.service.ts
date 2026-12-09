@@ -114,6 +114,15 @@ export class ShopService {
           fingerprint,
         );
 
+        if (debitResult.replayed) {
+          const racedPurchase = await tx.purchase.findUnique({
+            where: { idempotency_key: scopedKey },
+          });
+          if (racedPurchase) {
+            return this.resolveExistingPurchase(tx, racedPurchase, scopedKey, fingerprint);
+          }
+        }
+
         const purchase = await tx.purchase.create({
           data: {
             id: purchaseId,
@@ -228,5 +237,23 @@ export class ShopService {
       balance,
       replayed: true,
     };
+  }
+
+  getCatalogue() {
+    return this.shopConfigProvider.getConfig();
+  }
+
+  async listOwned(ownerId: string) {
+    const purchases = await this.prisma.purchase.findMany({
+      where: { owner_id: ownerId },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+    });
+    return purchases.map((p) => ({
+      id: p.id,
+      item_id: p.item_id,
+      item_type: p.item_type,
+      price: p.price,
+      purchased_at: p.created_at.toISOString(),
+    }));
   }
 }
