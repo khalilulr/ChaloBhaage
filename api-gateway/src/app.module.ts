@@ -1,0 +1,35 @@
+import {
+  MiddlewareConsumer,
+  Module,
+  NestModule,
+  RequestMethod,
+} from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { AuthModule } from './auth/auth.module';
+import { AppConfig } from './config/app.config';
+import { ProxyMiddleware } from './proxy/proxy.middleware';
+import { ProxyModule } from './proxy/proxy.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+    }),
+    AuthModule,
+    ProxyModule,
+  ],
+  providers: [AppConfig],
+  exports: [AppConfig],
+})
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer
+      .apply(ProxyMiddleware)
+      .exclude(
+        { path: 'health/live', method: RequestMethod.ALL },
+        { path: 'health/ready', method: RequestMethod.ALL },
+        { path: 'health/services', method: RequestMethod.ALL },
+      )
+      .forRoutes('*');
+  }
+}
