@@ -1,5 +1,5 @@
-import { ConfigSnapshot, KNOWN_BADGE_RULE_TYPES } from './config-snapshot.types';
-import { validateConfigSnapshot } from './config-validator';
+import { CONFIG_SECTIONS, ConfigSnapshot, KNOWN_BADGE_RULE_TYPES } from './config-snapshot.types';
+import { validateConfigSection, validateConfigSnapshot } from './config-validator';
 import { generateDefaultSnapshot } from './default-snapshot';
 
 describe('validateConfigSnapshot', () => {
@@ -233,5 +233,127 @@ describe('validateConfigSnapshot', () => {
     const res = validateConfigSnapshot(snapshot);
     expect(res.valid).toBe(false);
     expect(res.errors.length).toBeGreaterThanOrEqual(5);
+  });
+
+  describe('structural and type edge cases across sections', () => {
+    it('rejects invalid types for top-level sections and elements', () => {
+      const broken = {
+        levels: 'not-an-array',
+        settings: 'not-an-object',
+        rank_tiers: 'not-an-array',
+        badges: 'not-an-array',
+        shop_items: 'not-an-array',
+      };
+      const res = validateConfigSnapshot(broken);
+      expect(res.valid).toBe(false);
+      expect(res.errors.map((e) => e.field)).toEqual(
+        expect.arrayContaining(['levels', 'settings', 'rank_tiers', 'badges', 'shop_items']),
+      );
+    });
+
+    it('rejects malformed level entries, targets, rewards, flags, and premium_count > N', () => {
+      const snapshot = cloneDefault() as unknown as Record<string, unknown>;
+      const levels = snapshot.levels as unknown[];
+      levels[0] = 'bad-level';
+      levels[1] = {
+        number: 0,
+        target: 'bad-target',
+        coin_reward: -10,
+        skip_cost: null,
+        skippable: 'yes',
+        premium_only: 'no',
+      };
+      (snapshot.settings as Record<string, unknown>).premium_only_last_levels = 99;
+
+      const res = validateConfigSnapshot(snapshot);
+      expect(res.valid).toBe(false);
+      expect(res.errors.map((e) => e.rule)).toEqual(
+        expect.arrayContaining([
+          'type',
+          'level_number',
+          'non_negative_number',
+          'premium_count_exceeds_levels',
+        ]),
+      );
+    });
+
+    it('rejects invalid numeric and string fields inside settings and rating', () => {
+      const snapshot = cloneDefault() as unknown as Record<string, unknown>;
+      const settings = snapshot.settings as Record<string, unknown>;
+      settings.coin_skip_ceiling = -1;
+      settings.premium_only_last_levels = -1;
+      settings.suspicious_limit = 0;
+      settings.suspicious_block_days = 0;
+      settings.guest_expiry_days = 0;
+      settings.tie_window_m = -1;
+      settings.disconnect_hold_s = -5;
+      settings.walk_tier_cap = '   ';
+      settings.rating = {
+        reference_pace_bands: ['bad-band', { up_to_m: 0, pace_s_per_km: -10 }],
+        k: 0,
+        alpha: 0,
+        max_gain: -1,
+        max_drop: 0,
+        race_k: 0,
+        start_rating: -100,
+      };
+
+      const res = validateConfigSnapshot(snapshot);
+      expect(res.valid).toBe(false);
+      expect(res.errors.length).toBeGreaterThanOrEqual(14);
+    });
+
+    it('rejects empty/non-object rating and empty reference_pace_bands', () => {
+      const snapshot = cloneDefault() as unknown as Record<string, unknown>;
+      (snapshot.settings as Record<string, unknown>).rating = null;
+      expect(validateConfigSnapshot(snapshot).valid).toBe(false);
+
+      const snapshot2 = cloneDefault() as unknown as Record<string, unknown>;
+      (
+        (snapshot2.settings as Record<string, unknown>).rating as Record<string, unknown>
+      ).reference_pace_bands = [];
+      expect(validateConfigSnapshot(snapshot2).valid).toBe(false);
+    });
+
+    it('rejects malformed rank_tiers, badges, and shop_items entries', () => {
+      const snapshot = cloneDefault() as unknown as Record<string, unknown>;
+      snapshot.rank_tiers = [];
+      expect(validateConfigSnapshot(snapshot).valid).toBe(false);
+
+      const snapshot2 = cloneDefault() as unknown as Record<string, unknown>;
+      snapshot2.rank_tiers = ['bad-tier', { key: '', min_rating: -1, min_levels_cleared: -2 }];
+      snapshot2.badges = [
+        'bad-badge',
+        { id: '', name: '', rule: 'bad-rule' },
+        { id: 'b1', name: 'Ok', rule: { type: 'runs_count_gte', value: 0 } },
+      ];
+      snapshot2.shop_items = ['bad-item', { id: '', type: '', name: '', price: 10 }];
+
+      const res = validateConfigSnapshot(snapshot2);
+      expect(res.valid).toBe(false);
+      expect(res.errors.length).toBeGreaterThanOrEqual(10);
+    });
+  });
+
+  describe('validateConfigSection', () => {
+    it('validates each valid section independently and rejects invalid section name', () => {
+      const snapshot = cloneDefault();
+      for (const section of CONFIG_SECTIONS) {
+        const res = validateConfigSection(section, snapshot[section]);
+        expect(res).toEqual({ valid: true, errors: [] });
+      }
+
+      const badSection = validateConfigSection('unknown' as never, {});
+      expect(badSection.valid).toBe(false);
+      expect(badSection.errors[0].rule).toBe('invalid_section');
+    });
+
+    it('rejects invalid section payloads per section', () => {
+      const snapshot = cloneDefault();
+      snapshot.shop_items[0].price = -1;
+      const res = validateConfigSection('shop_items', snapshot.shop_items);
+      expect(res.valid).toBe(false);
+      expect(res.errors[0].rule).toBe('positive_price');
+    });
   });
 });

@@ -221,9 +221,13 @@ export class ConfigLifecycleService implements OnModuleInit {
     now = new Date(),
   ): Promise<ConfigVersion> {
     const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
-    if (summary.length === 0) {
-      throw AppException.validationFailed('Publish summary is required.', [
-        { field: 'summary', rule: 'required', message: 'summary must be a non-empty string.' },
+    if (summary.length < 5 || summary.length > 200) {
+      throw AppException.validationFailed('Publish summary must be between 5 and 200 characters.', [
+        {
+          field: 'summary',
+          rule: 'length',
+          message: 'summary must be between 5 and 200 characters.',
+        },
       ]);
     }
 
@@ -336,10 +340,17 @@ export class ConfigLifecycleService implements OnModuleInit {
     now = new Date(),
   ): Promise<ConfigVersion> {
     const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
-    if (summary.length === 0) {
-      throw AppException.validationFailed('Rollback summary is required.', [
-        { field: 'summary', rule: 'required', message: 'summary must be a non-empty string.' },
-      ]);
+    if (summary.length < 5 || summary.length > 200) {
+      throw AppException.validationFailed(
+        'Rollback summary must be between 5 and 200 characters.',
+        [
+          {
+            field: 'summary',
+            rule: 'length',
+            message: 'summary must be between 5 and 200 characters.',
+          },
+        ],
+      );
     }
 
     if (!Number.isInteger(input.version) || input.version < 1) {
@@ -419,6 +430,15 @@ export class ConfigLifecycleService implements OnModuleInit {
     });
   }
 
+  async getEffectiveVersion(version: number, now = new Date()): Promise<ConfigVersion | null> {
+    return this.prisma.configVersion.findFirst({
+      where: {
+        version,
+        effective_at: { lte: now },
+      },
+    });
+  }
+
   async getVersion(version: number): Promise<ConfigVersion | null> {
     return this.prisma.configVersion.findUnique({ where: { version } });
   }
@@ -432,5 +452,20 @@ export class ConfigLifecycleService implements OnModuleInit {
       orderBy: [{ at: 'desc' }, { id: 'desc' }],
       take: limit,
     });
+  }
+
+  async listAuditLogsPaginated(
+    limit: number,
+    offset: number,
+  ): Promise<{ items: AuditLog[]; total: number; limit: number; offset: number }> {
+    const [items, total] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        orderBy: [{ at: 'desc' }, { id: 'desc' }],
+        take: limit,
+        skip: offset,
+      }),
+      this.prisma.auditLog.count(),
+    ]);
+    return { items, total, limit, offset };
   }
 }
