@@ -1,4 +1,6 @@
 import {
+  CONFIG_SECTIONS,
+  ConfigSection,
   KNOWN_BADGE_RULE_TYPES,
   ValidationErrorDetail,
   ValidationResult,
@@ -659,6 +661,41 @@ export function validateConfigSnapshot(snapshot: unknown): ValidationResult {
   validateBadges(snapshot.badges, errors);
   validateShopItems(snapshot.shop_items, errors);
   validateCrossSectionRules(levels, settings, tierKeys, errors);
+
+  return {
+    valid: errors.length === 0,
+    errors,
+  };
+}
+
+/**
+ * Purely validates a single draft section body without cross-section constraints.
+ */
+export function validateConfigSection(section: ConfigSection, body: unknown): ValidationResult {
+  const errors: ValidationErrorDetail[] = [];
+
+  if (!CONFIG_SECTIONS.includes(section)) {
+    pushError(errors, 'section', 'invalid_section', `Unknown config section "${String(section)}".`);
+    return { valid: false, errors };
+  }
+
+  switch (section) {
+    case 'levels':
+      validateLevels(body, errors);
+      break;
+    case 'settings':
+      validateSettings(body, errors);
+      break;
+    case 'rank_tiers':
+      validateRankTiers(body, errors);
+      break;
+    case 'badges':
+      validateBadges(body, errors);
+      break;
+    case 'shop_items':
+      validateShopItems(body, errors);
+      break;
+  }
 
   return {
     valid: errors.length === 0,

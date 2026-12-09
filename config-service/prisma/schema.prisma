@@ -1,0 +1,68 @@
+// ChaloBhaage – config-service Prisma schema (config_db)
+// DB: PostgreSQL 16  |  ORM: Prisma 5  |  Migrations: Prisma Migrate + raw SQL constraints
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model ConfigVersion {
+  version      Int       @id
+  published_by String
+  summary      String
+  snapshot     Json
+  effective_at DateTime  @db.Timestamptz(6)
+  announced_at DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([effective_at(sort: Desc), version(sort: Desc)], map: "config_versions_effective_idx")
+  @@map("config_versions")
+}
+
+model ConfigDraft {
+  section    String   @id
+  body       Json
+  updated_by String
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("config_drafts")
+}
+
+model AuditLog {
+  id         String   @id
+  actor_id   String
+  actor_role String
+  action     String
+  target     String
+  before     Json?
+  after      Json?
+  at         DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([at(sort: Desc), id(sort: Desc)], map: "audit_log_at_idx")
+  @@map("audit_log")
+}
+
+model Outbox {
+  id           String    @id
+  event_type   String
+  routing_key  String
+  payload      Json
+  attempts     Int       @default(0)
+  error        String?
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  published_at DateTime? @db.Timestamptz(6)
+
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  event_id     String   @id
+  processed_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("processed_events")
+}
