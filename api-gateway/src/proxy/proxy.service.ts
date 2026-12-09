@@ -1,9 +1,13 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { ClientRequest, IncomingMessage, ServerResponse } from 'http';
 import httpProxy from 'http-proxy';
+import { Socket } from 'net';
 import { Transform } from 'stream';
 import { VerifiedUser } from '../auth/jwks-verifier.service';
-import { sendHttpErrorEnvelope } from '../common/errors/envelope';
+import {
+  sendHttpErrorEnvelope,
+  sendWsErrorEnvelope,
+} from '../common/errors/envelope';
 import { ErrorCode } from '../common/errors/error-codes';
 import { AppConfig } from '../config/app.config';
 import { RouteEntry } from '../config/route-table';
@@ -148,12 +152,35 @@ export class ProxyService implements OnModuleDestroy {
           'Upstream service unavailable.',
           traceId,
         );
+      } else if (res && 'writable' in res) {
+        const socket = res as unknown as Socket;
+        const traceId = ctx?.traceId ?? '';
+        sendWsErrorEnvelope(
+          socket,
+          502,
+          'Bad Gateway',
+          ErrorCode.UPSTREAM_UNAVAILABLE,
+          'Upstream WebSocket service unavailable.',
+          traceId,
+        );
       }
     });
   }
 
   getProxyInstance(): httpProxy {
     return this.proxy;
+  }
+
+  forwardWs(
+    req: IncomingMessage,
+    socket: Socket,
+    head: Buffer,
+    ctx: ProxyRequestContext,
+  ): void {
+    (req as RequestWithContext)[CONTEXT_KEY] = ctx;
+    applyGatewayHeadersToIncoming(req.headers, ctx);
+    const target = this.config.getUpstreamUrl(ctx.route.upstream);
+    this.proxy.ws(req, socket, head, { target });
   }
 
   forwardHttp(

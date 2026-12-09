@@ -4,16 +4,18 @@ import { CircuitBreakerModule } from '../circuit-breaker/circuit-breaker.module'
 import { RateLimitModule } from '../rate-limit/rate-limit.module';
 import { ProxyMiddleware } from './proxy.middleware';
 import { ProxyService } from './proxy.service';
+import { WsProxyService } from './ws-proxy.service';
 
 @Module({
   imports: [AuthModule, RateLimitModule, CircuitBreakerModule],
-  providers: [ProxyService, ProxyMiddleware],
+  providers: [ProxyService, ProxyMiddleware, WsProxyService],
   exports: [
     AuthModule,
     RateLimitModule,
     CircuitBreakerModule,
     ProxyService,
     ProxyMiddleware,
+    WsProxyService,
   ],
 })
 export class ProxyModule {}
