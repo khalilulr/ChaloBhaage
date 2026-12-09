@@ -1,0 +1,118 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/v1/config": {
+      "get": {
+        "operationId": "PublicConfigController_getPublicConfig",
+        "summary": "Get active public gameplay and shop configuration",
+        "parameters": [
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Cached ETag value",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active public config with ETag and Cache-Control"
+          },
+          "304": {
+            "description": "Not Modified when If-None-Match matches ETag"
+          }
+        },
+        "tags": [
+          "config"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Config Service Public API",
+    "description": "Public gameplay configuration and shop item catalogue.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "schemas": {
+      "PublishConfigDto": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 200,
+            "example": "Adjust level 5 coin reward"
+          },
+          "effective_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-10T00:00:00.000Z",
+            "description": "Optional future effective timestamp; defaults to now."
+          }
+        },
+        "required": [
+          "summary"
+        ]
+      },
+      "RollbackConfigDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number",
+            "minimum": 1,
+            "example": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 200,
+            "example": "Revert broken shop pricing"
+          }
+        },
+        "required": [
+          "version",
+          "summary"
+        ]
+      }
+    }
+  }
+}
