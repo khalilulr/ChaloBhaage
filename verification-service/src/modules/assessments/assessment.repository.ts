@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Assessment, Prisma, UserBaseline } from '@prisma/client';
+import { RiskConfig } from '../../common/config/risk-config.types';
+import { updateBaselineFromAssessment } from '../../domain/risk/baseline';
 import {
   ActivityType,
   FingerprintMatch,
@@ -55,6 +57,79 @@ export class AssessmentRepository {
   ): Promise<Assessment | null> {
     const client = tx ?? this.prisma;
     return client.assessment.findUnique({ where: { activityId } });
+  }
+
+  async findById(id: string, tx?: Prisma.TransactionClient): Promise<Assessment | null> {
+    const client = tx ?? this.prisma;
+    return client.assessment.findUnique({ where: { id } });
+  }
+
+  async findByIdForUpdate(id: string, tx: Prisma.TransactionClient): Promise<Assessment | null> {
+    await tx.$queryRaw`SELECT "id" FROM "assessments" WHERE "id" = ${id} FOR UPDATE`;
+    return tx.assessment.findUnique({ where: { id } });
+  }
+
+  async applyClearedBaseline(
+    assessment: Assessment,
+    riskConfig: RiskConfig,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (assessment.ownerType !== 'user') {
+      return;
+    }
+
+    const twentyEightDaysAgo = new Date(assessment.startedAt.getTime() - 28 * 24 * 60 * 60 * 1000);
+    const [existingRow, recentRows] = await Promise.all([
+      tx.userBaseline.findUnique({
+        where: {
+          userId_type: { userId: assessment.ownerId, type: assessment.activityType },
+        },
+      }),
+      tx.assessment.findMany({
+        where: {
+          ownerId: assessment.ownerId,
+          activityType: assessment.activityType,
+          activityId: { not: assessment.activityId },
+          startedAt: { gte: twentyEightDaysAgo, lte: assessment.startedAt },
+          OR: [{ verdict: 'verified' }, { finalOutcome: 'cleared' }],
+        },
+        select: { distanceM: true },
+      }),
+    ]);
+
+    const nextBaseline = updateBaselineFromAssessment(
+      existingRow ? toBaselineInput(existingRow) : null,
+      {
+        activity_type: assessment.activityType as ActivityType,
+        distance_m: assessment.distanceM,
+        duration_s: assessment.durationS,
+        avg_pace_s_per_km: assessment.avgPaceSPerKm,
+        verdict_outcome: 'cleared',
+      },
+      recentRows.map((r) => r.distanceM),
+      riskConfig,
+    );
+
+    await tx.userBaseline.upsert({
+      where: {
+        userId_type: { userId: assessment.ownerId, type: assessment.activityType },
+      },
+      create: {
+        userId: assessment.ownerId,
+        type: assessment.activityType,
+        runsCount: nextBaseline.runs_count,
+        avgPaceSPerKm: nextBaseline.avg_pace_s_per_km,
+        best5kS: nextBaseline.best_5k_s,
+        weeklyKm: nextBaseline.weekly_km,
+      },
+      update: {
+        runsCount: nextBaseline.runs_count,
+        avgPaceSPerKm: nextBaseline.avg_pace_s_per_km,
+        best5kS: nextBaseline.best_5k_s,
+        weeklyKm: nextBaseline.weekly_km,
+        updatedAt: new Date(),
+      },
+    });
   }
 
   async loadRiskContext(

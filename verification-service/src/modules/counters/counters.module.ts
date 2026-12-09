@@ -1,4 +1,10 @@
 import { Module } from '@nestjs/common';
+import { EventsSharedModule } from '../events/events-shared.module';
+import { CountersService } from './counters.service';
 
-@Module({})
+@Module({
+  imports: [EventsSharedModule],
+  providers: [CountersService],
+  exports: [CountersService],
+})
 export class CountersModule {}

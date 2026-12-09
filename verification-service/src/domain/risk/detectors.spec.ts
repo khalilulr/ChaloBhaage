@@ -578,4 +578,39 @@ describe('Risk Engine Detectors (23 detectors + boundaries)', () => {
       ),
     ).toEqual([]);
   });
+
+  it('DuplicateActivityDetector and DuplicateTrackDetector ignore the same activity_id on redelivery', () => {
+    const dupAct = new DuplicateActivityDetector();
+    const dupTrack = new DuplicateTrackDetector();
+    const fp = 'fp_same_activity';
+    const ctx = makeCtx({
+      activity: {
+        activity_id: 'a_same_1',
+        owner_id: 'u_01',
+        started_at: '2026-12-01T06:00:00.000Z',
+        ended_at: '2026-12-01T06:25:00.000Z',
+        distance_m: 5000,
+      },
+      trackFingerprint: fp,
+      matchingTrackFingerprints: [{ activity_id: 'a_same_1', owner_id: 'u_01' }],
+      recentAssessments: [
+        {
+          id: 'as_same_1',
+          activity_id: 'a_same_1',
+          owner_id: 'u_01',
+          activity_type: 'run',
+          started_at: '2026-12-01T06:00:00.000Z',
+          ended_at: '2026-12-01T06:25:00.000Z',
+          distance_m: 5000,
+          duration_s: 1500,
+          avg_pace_s_per_km: 300,
+          track_fingerprint: fp,
+          final_outcome: null,
+          verdict: 'verified',
+        },
+      ],
+    });
+    expect(dupAct.evaluate(ctx, baseConfig)).toEqual([]);
+    expect(dupTrack.evaluate(ctx, baseConfig)).toEqual([]);
+  });
 });
