@@ -23,7 +23,7 @@ Default listen port: **`3000`**.
   - `6 MB` (`6,291,456` bytes) on `POST /v1/activities`
   - `64 KB` (`65,536` bytes) on all other routes (`413 PAYLOAD_TOO_LARGE`)
 - **Blocked paths**: `/internal*`, `/admin*`, `/metrics*`, and path traversal are never proxied (`404 NOT_FOUND`). Only the exact path `/webhooks/google` is allowed to `subscription`.
-- **Rate limiting**: uses Redis (`REDIS_URL`) when configured (atomic Lua fixed-window), otherwise in-memory. Returns `429 RATE_LIMITED` with `Retry-After`.
+- **Rate limiting**: uses Redis (`REDIS_URL`) when configured (atomic Lua fixed-window), otherwise in-memory. Returns `429 RATE_LIMITED` with `Retry-After`. Set `TRUST_PROXY=true` behind a reverse proxy to derive per-IP rate-limit keys from the first value of `X-Forwarded-For` (default `false`, using socket remote address).
 - **Timeouts & circuit breaker**: upstream timeout is `15 s` (`60 s` on `POST /v1/activities`, returning `504 UPSTREAM_TIMEOUT`). Per-upstream circuit breaker opens after `5` consecutive failures (`502 UPSTREAM_UNAVAILABLE`) and retries after `10 s`.
 - **WebSocket proxy**: upgrades `/rooms/*` to `room` (`3006`), validating `?token=` RS256 JWT and applying header hygiene, rate limiting, and circuit breaking.
 - **Access logs**: structured JSON logs containing only `method`, `route`, `status`, `duration_ms`, `user_id`, and `trace_id`.
@@ -60,7 +60,9 @@ Unlisted routes return `404 NOT_FOUND`.
 
 ## Environment variables
 
-See [`.env.example`](.env.example).
+See [`.env.example`](.env.example). Key proxy setting:
+
+- `TRUST_PROXY` (default `false`): when `true`, per-IP rate limits use the first IP in `X-Forwarded-For` instead of the direct socket address.
 
 ## Checks & tests
 
