@@ -116,8 +116,16 @@ export class AppConfig {
     return this.config.get<string>('GOOGLE_SERVICE_ACCOUNT_JSON', '');
   }
 
+  get webhookSecret(): string {
+    const primary = this.config.get<string>('WEBHOOK_SECRET', '').trim();
+    if (primary.length > 0) {
+      return primary;
+    }
+    return this.config.get<string>('GOOGLE_WEBHOOK_SECRET', '').trim();
+  }
+
   get googleWebhookSecret(): string {
-    return this.config.get<string>('GOOGLE_WEBHOOK_SECRET', '');
+    return this.webhookSecret;
   }
 
   get googlePubsubAudience(): string {
