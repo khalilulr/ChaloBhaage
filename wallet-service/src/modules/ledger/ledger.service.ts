@@ -17,7 +17,8 @@ export type CreditReason =
   | 'adjustment'
   | 'merge_transfer';
 
-export type DebitReason = 'level_skip' | 'streak_freeze' | 'shop_purchase' | 'adjustment';
+export type DebitReason =
+  'level_skip' | 'streak_freeze' | 'shop_purchase' | 'adjustment' | 'merge_transfer';
 
 export type LedgerReason = CreditReason | DebitReason;
 

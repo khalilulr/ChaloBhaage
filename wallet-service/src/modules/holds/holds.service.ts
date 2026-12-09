@@ -85,138 +85,178 @@ export class HoldsService {
   ) {}
 
   async handleActivityFlagged(input: ActivityMeasurementInput): Promise<HoldTransitionResult> {
-    return this.txHelper.runInTransaction(async (tx) => {
-      await this.lockActivity(tx, input.activity_id);
-      const { existingHold, alreadyCredited, activityLedgerKey } = await this.loadActivityState(
-        tx,
-        input.activity_id,
-      );
+    return this.txHelper.runInTransaction((tx) => this.handleActivityFlaggedInTx(tx, input));
+  }
 
-      const { coins, factors, warnings } = await this.computeActivityCoins(tx, input);
-      this.logDomainWarnings(warnings, input);
+  async handleActivityFlaggedInTx(
+    tx: Prisma.TransactionClient,
+    input: ActivityMeasurementInput,
+  ): Promise<HoldTransitionResult> {
+    await this.lockActivity(tx, input.activity_id);
+    const resolved = await this.resolveOwner(tx, input.owner_id, input.owner_type);
+    const resolvedInput = {
+      ...input,
+      owner_id: resolved.owner_id,
+      owner_type: resolved.owner_type,
+    };
 
-      const decision = decideHoldTransition({
-        trigger: { kind: 'activity_flagged', computed_amount: coins },
-        existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
-        already_credited: alreadyCredited,
-      });
+    const { existingHold, alreadyCredited } = await this.loadActivityState(tx, input.activity_id);
 
-      if (decision.action === 'create_hold') {
-        const paceValue =
-          factors.activity_pace_s_per_km !== null
-            ? Math.round(factors.activity_pace_s_per_km * 100) / 100
-            : null;
-        const created = await tx.hold.create({
-          data: {
-            id: generateHoldId(),
-            owner_id: input.owner_id,
-            owner_type: input.owner_type,
-            activity_id: input.activity_id,
-            activity_type: input.type,
-            avg_pace_s_per_km: paceValue !== null ? new Prisma.Decimal(paceValue) : null,
-            amount: decision.amount,
-            state: 'held',
-          },
-        });
-        return { decision, hold: toHoldSnapshot(created) };
-      }
+    const { coins, factors, warnings } = await this.computeActivityCoins(tx, resolvedInput);
+    this.logDomainWarnings(warnings, resolvedInput);
 
-      void activityLedgerKey;
-      return { decision, hold: existingHold ? toHoldSnapshot(existingHold) : null };
+    const decision = decideHoldTransition({
+      trigger: { kind: 'activity_flagged', computed_amount: coins },
+      existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
+      already_credited: alreadyCredited,
     });
+
+    if (decision.action === 'create_hold') {
+      const paceValue =
+        factors.activity_pace_s_per_km !== null
+          ? Math.round(factors.activity_pace_s_per_km * 100) / 100
+          : null;
+      const created = await tx.hold.create({
+        data: {
+          id: generateHoldId(),
+          owner_id: resolved.owner_id,
+          owner_type: resolved.owner_type,
+          activity_id: input.activity_id,
+          activity_type: input.type,
+          avg_pace_s_per_km: paceValue !== null ? new Prisma.Decimal(paceValue) : null,
+          amount: decision.amount,
+          state: 'held',
+        },
+      });
+      return { decision, hold: toHoldSnapshot(created) };
+    }
+
+    return { decision, hold: existingHold ? toHoldSnapshot(existingHold) : null };
   }
 
   async handleActivityVerified(input: ActivityMeasurementInput): Promise<HoldTransitionResult> {
-    return this.txHelper.runInTransaction(async (tx) => {
-      await this.lockActivity(tx, input.activity_id);
-      const { existingHold, alreadyCredited, activityLedgerKey } = await this.loadActivityState(
-        tx,
-        input.activity_id,
-      );
+    return this.txHelper.runInTransaction((tx) => this.handleActivityVerifiedInTx(tx, input));
+  }
 
-      const { coins, factors, warnings } = await this.computeActivityCoins(tx, input);
-      this.logDomainWarnings(warnings, input);
+  async handleActivityVerifiedInTx(
+    tx: Prisma.TransactionClient,
+    input: ActivityMeasurementInput,
+  ): Promise<HoldTransitionResult> {
+    await this.lockActivity(tx, input.activity_id);
+    const resolved = await this.resolveOwner(tx, input.owner_id, input.owner_type);
+    const resolvedInput = {
+      ...input,
+      owner_id: resolved.owner_id,
+      owner_type: resolved.owner_type,
+    };
 
-      const decision = decideHoldTransition({
-        trigger: { kind: 'activity_verified', computed_amount: coins },
-        existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
-        already_credited: alreadyCredited,
-      });
+    const { existingHold, alreadyCredited, activityLedgerKey } = await this.loadActivityState(
+      tx,
+      input.activity_id,
+    );
 
-      if (decision.action === 'credit_direct') {
-        const ledgerResult = await this.ledgerService.creditInTx(tx, {
-          owner_id: input.owner_id,
-          owner_type: input.owner_type,
-          amount: decision.amount,
-          reason: activityTypeToCreditReason(input.type),
-          ref_id: input.activity_id,
-          idempotency_key: activityLedgerKey,
-          meta: { factors },
-          trace_id: input.trace_id,
-        });
-        await this.maybeUpdateBaseline(tx, {
-          owner_id: input.owner_id,
-          type: input.type,
-          coins: decision.amount,
-          outcome: 'credited',
-          pace: factors.activity_pace_s_per_km,
-        });
-        return { decision, hold: null, ledgerResult };
-      }
+    const { coins, factors, warnings } = await this.computeActivityCoins(tx, resolvedInput);
+    this.logDomainWarnings(warnings, resolvedInput);
 
-      if (decision.action === 'release_hold' && existingHold) {
-        return this.applyHoldRelease(tx, existingHold, decision, {
-          owner_type: input.owner_type,
-          type: input.type,
-          pace: factors.activity_pace_s_per_km,
-          trace_id: input.trace_id,
-        });
-      }
-
-      return { decision, hold: existingHold ? toHoldSnapshot(existingHold) : null };
+    const decision = decideHoldTransition({
+      trigger: { kind: 'activity_verified', computed_amount: coins },
+      existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
+      already_credited: alreadyCredited,
     });
+
+    if (decision.action === 'credit_direct') {
+      const ledgerResult = await this.ledgerService.creditInTx(tx, {
+        owner_id: resolved.owner_id,
+        owner_type: resolved.owner_type,
+        amount: decision.amount,
+        reason: activityTypeToCreditReason(input.type),
+        ref_id: input.activity_id,
+        idempotency_key: activityLedgerKey,
+        meta: { factors },
+        trace_id: input.trace_id,
+      });
+      await this.maybeUpdateBaseline(tx, {
+        owner_id: resolved.owner_id,
+        type: input.type,
+        coins: decision.amount,
+        outcome: 'credited',
+        pace: factors.activity_pace_s_per_km,
+      });
+      return { decision, hold: null, ledgerResult };
+    }
+
+    if (decision.action === 'release_hold' && existingHold) {
+      return this.applyHoldRelease(tx, existingHold, decision, {
+        owner_type: (existingHold.owner_type as OwnerType) ?? resolved.owner_type,
+        type: input.type,
+        pace: factors.activity_pace_s_per_km,
+        trace_id: input.trace_id,
+      });
+    }
+
+    return { decision, hold: existingHold ? toHoldSnapshot(existingHold) : null };
   }
 
   async handleAppealResolved(input: AppealResolvedInput): Promise<HoldTransitionResult> {
-    return this.txHelper.runInTransaction(async (tx) => {
-      await this.lockActivity(tx, input.activity_id);
-      const { existingHold, alreadyCredited } = await this.loadActivityState(tx, input.activity_id);
+    return this.txHelper.runInTransaction((tx) => this.handleAppealResolvedInTx(tx, input));
+  }
 
-      const trigger =
-        input.outcome === 'overturned'
-          ? ({ kind: 'appeal_overturned' } as const)
-          : ({ kind: 'appeal_upheld' } as const);
+  async handleAppealResolvedInTx(
+    tx: Prisma.TransactionClient,
+    input: AppealResolvedInput,
+  ): Promise<HoldTransitionResult> {
+    await this.lockActivity(tx, input.activity_id);
+    const { existingHold, alreadyCredited } = await this.loadActivityState(tx, input.activity_id);
 
-      const decision = decideHoldTransition({
-        trigger,
-        existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
-        already_credited: alreadyCredited,
-      });
+    const trigger =
+      input.outcome === 'overturned'
+        ? ({ kind: 'appeal_overturned' } as const)
+        : ({ kind: 'appeal_upheld' } as const);
 
-      if (decision.action === 'release_hold' && existingHold) {
-        return this.applyHoldRelease(tx, existingHold, decision, {
-          owner_type: (existingHold.owner_type as OwnerType) ?? 'user',
-          type: (existingHold.activity_type as ActivityType | null) ?? undefined,
-          pace:
-            existingHold.avg_pace_s_per_km !== null ? Number(existingHold.avg_pace_s_per_km) : null,
-          trace_id: input.trace_id,
-        });
-      }
-
-      if (decision.action === 'forfeit_hold' && existingHold) {
-        const updated = await tx.hold.update({
-          where: { id: existingHold.id },
-          data: {
-            state: 'forfeited',
-            resolution: decision.resolution,
-            resolved_at: new Date(),
-          },
-        });
-        return { decision, hold: toHoldSnapshot(updated) };
-      }
-
-      return { decision, hold: existingHold ? toHoldSnapshot(existingHold) : null };
+    const decision = decideHoldTransition({
+      trigger,
+      existing_hold: existingHold ? toHoldSnapshot(existingHold) : null,
+      already_credited: alreadyCredited,
     });
+
+    if (decision.action === 'release_hold' && existingHold) {
+      return this.applyHoldRelease(tx, existingHold, decision, {
+        owner_type: (existingHold.owner_type as OwnerType) ?? 'user',
+        type: (existingHold.activity_type as ActivityType | null) ?? undefined,
+        pace:
+          existingHold.avg_pace_s_per_km !== null ? Number(existingHold.avg_pace_s_per_km) : null,
+        trace_id: input.trace_id,
+      });
+    }
+
+    if (decision.action === 'forfeit_hold' && existingHold) {
+      const updated = await tx.hold.update({
+        where: { id: existingHold.id },
+        data: {
+          state: 'forfeited',
+          resolution: decision.resolution,
+          resolved_at: new Date(),
+        },
+      });
+      return { decision, hold: toHoldSnapshot(updated) };
+    }
+
+    return { decision, hold: existingHold ? toHoldSnapshot(existingHold) : null };
+  }
+
+  async resolveOwner(
+    tx: Prisma.TransactionClient,
+    ownerId: string,
+    ownerType: OwnerType,
+  ): Promise<{ owner_id: string; owner_type: OwnerType }> {
+    const alias = await tx.walletAlias.findUnique({
+      where: { guest_id: ownerId },
+      select: { user_id: true },
+    });
+    if (alias) {
+      return { owner_id: alias.user_id, owner_type: 'user' };
+    }
+    return { owner_id: ownerId, owner_type: ownerType };
   }
 
   async expireStaleHolds(now = new Date()): Promise<number> {

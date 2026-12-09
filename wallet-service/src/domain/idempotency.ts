@@ -4,7 +4,8 @@ import { ErrorCode } from '../common/errors/error-codes';
 export type LedgerKeySpec =
   | { kind: 'activity'; activity_id: string }
   | { kind: 'level_clear'; user_id: string; level: number }
-  | { kind: 'merge_transfer'; merge_id: string }
+  | { kind: 'merge_out'; merge_id: string }
+  | { kind: 'merge_in'; merge_id: string }
   | { kind: 'api'; owner_id: string; key: string };
 
 export function buildLedgerIdempotencyKey(spec: LedgerKeySpec): string {
@@ -12,9 +13,11 @@ export function buildLedgerIdempotencyKey(spec: LedgerKeySpec): string {
     case 'activity':
       return `activity:${spec.activity_id}`;
     case 'level_clear':
-      return `level_clear:${spec.user_id}:${spec.level}`;
-    case 'merge_transfer':
-      return `merge_transfer:${spec.merge_id}`;
+      return `level:${spec.user_id}:${spec.level}`;
+    case 'merge_out':
+      return `merge:${spec.merge_id}:out`;
+    case 'merge_in':
+      return `merge:${spec.merge_id}:in`;
     case 'api':
       return `api:${spec.owner_id}:${spec.key.trim()}`;
   }

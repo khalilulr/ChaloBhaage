@@ -14,6 +14,7 @@ const config: Config = {
     'src/modules/ledger/**/*.ts',
     'src/modules/holds/**/*.ts',
     'src/modules/shop/**/*.ts',
+    'src/modules/events/**/*.ts',
     '!src/**/*.spec.ts',
     '!src/**/*.module.ts',
   ],

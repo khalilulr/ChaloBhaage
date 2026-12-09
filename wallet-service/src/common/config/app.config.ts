@@ -14,6 +14,7 @@ const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
   ['CONSUMER_PREFETCH', 10, 1, 500],
   ['OUTBOX_POLL_INTERVAL_MS', 1000, 50, 60000],
   ['OUTBOX_BATCH_SIZE', 50, 1, 500],
+  ['MERGE_BATCH_SIZE', 100, 1, 5000],
   ['JWKS_COOLDOWN_MS', 30000, 1000, 300000],
   ['HOLD_EXPIRY_DAYS', 45, 1, 365],
   ['ADJUST_SUPPORT_MAX', 500, 1, 1000000],
@@ -124,6 +125,22 @@ export class AppConfig {
 
   get outboxBatchSize(): number {
     return Number(this.config.get<string>('OUTBOX_BATCH_SIZE', '50'));
+  }
+
+  get mergeBatchSize(): number {
+    return Number(this.config.get<string>('MERGE_BATCH_SIZE', '100'));
+  }
+
+  get retryDelaysMs(): number[] {
+    const raw = this.config.get<string>('RETRY_DELAYS_MS');
+    if (!raw || raw.trim().length === 0) {
+      return [1_000, 5_000, 15_000, 60_000, 60_000];
+    }
+    const parsed = raw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return parsed.length > 0 ? parsed : [1_000, 5_000, 15_000, 60_000, 60_000];
   }
 
   get adjustSupportMax(): number {

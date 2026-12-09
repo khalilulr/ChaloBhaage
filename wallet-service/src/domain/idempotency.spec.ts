@@ -13,11 +13,10 @@ describe('idempotency decisions', () => {
       'activity:a_123',
     );
     expect(buildLedgerIdempotencyKey({ kind: 'level_clear', user_id: 'u_1', level: 5 })).toBe(
-      'level_clear:u_1:5',
+      'level:u_1:5',
     );
-    expect(buildLedgerIdempotencyKey({ kind: 'merge_transfer', merge_id: 'm_1' })).toBe(
-      'merge_transfer:m_1',
-    );
+    expect(buildLedgerIdempotencyKey({ kind: 'merge_out', merge_id: 'm_1' })).toBe('merge:m_1:out');
+    expect(buildLedgerIdempotencyKey({ kind: 'merge_in', merge_id: 'm_1' })).toBe('merge:m_1:in');
     expect(buildLedgerIdempotencyKey({ kind: 'api', owner_id: 'u_1', key: '  req-1  ' })).toBe(
       'api:u_1:req-1',
     );
