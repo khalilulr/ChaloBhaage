@@ -17,11 +17,11 @@ import type { ProgressionConfig } from '../src/common/config/progression-config.
 import { ErrorCode } from '../src/common/errors/error-codes';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
-jest.setTimeout(180_000);
+jest.setTimeout(300_000);
 
 async function waitFor(
   predicate: () => Promise<boolean>,
-  timeoutMs = 15_000,
+  timeoutMs = 20_000,
   intervalMs = 100,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -49,6 +49,10 @@ function makeEnvelope<T>(
   };
 }
 
+function utcDaysAgo(days: number): string {
+  return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+}
+
 describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integration (PostgreSQL + RabbitMQ)', () => {
   let pgContainer: StartedPostgreSqlContainer;
   let rmqContainer: StartedRabbitMQContainer;
@@ -63,6 +67,7 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
   let amqpCh: amqp.Channel;
   let eventsExchange = 'chalobhaage.events';
   let privateKey: jose.KeyLike;
+  let walletCalls = 0;
 
   const internalToken = 'step3-integration-internal-token';
   const originalEnv = { ...process.env };
@@ -74,6 +79,13 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
       .setIssuedAt()
       .setExpirationTime('1h')
       .sign(privateKey);
+  }
+
+  function publishEvent(topic: string, env: unknown): void {
+    amqpCh.publish(eventsExchange, topic, Buffer.from(JSON.stringify(env)), {
+      persistent: true,
+      contentType: 'application/json',
+    });
   }
 
   beforeAll(async () => {
@@ -121,8 +133,11 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
       );
     });
     walletServer = http.createServer((_req, res) => {
+      walletCalls += 1;
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ data: { ledger_id: 'l_1', balance: 500, replayed: false } }));
+      res.end(
+        JSON.stringify({ data: { ledger_id: `l_${walletCalls}`, balance: 500, replayed: false } }),
+      );
     });
 
     await Promise.all([
@@ -132,10 +147,22 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
       new Promise<void>((r) => walletServer.listen(0, '127.0.0.1', r)),
     ]);
 
-    [pgContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
-    ]);
+    console.info('[step3-integration] Starting PostgreSQL & RabbitMQ containers...');
+    const pgStart = new PostgreSqlContainer('postgres:16-alpine')
+      .withStartupTimeout(120_000)
+      .start()
+      .then((c) => {
+        console.info('[step3-integration] PostgreSQL container started');
+        return c;
+      });
+    const rmqStart = new RabbitMQContainer('rabbitmq:3.13-management-alpine')
+      .withStartupTimeout(120_000)
+      .start()
+      .then((c) => {
+        console.info('[step3-integration] RabbitMQ container started');
+        return c;
+      });
+    [pgContainer, rmqContainer] = await Promise.all([pgStart, rmqStart]);
 
     const baseUri = pgContainer.getConnectionUri();
     const dbUrl = `${baseUri}${baseUri.includes('?') ? '&' : '?'}pool_timeout=30`;
@@ -148,6 +175,7 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
       env: { ...process.env, DATABASE_URL: dbUrl },
       stdio: 'pipe',
     });
+    console.info('[step3-integration] Prisma migrations deployed');
 
     process.env.NODE_ENV = 'test';
     process.env.DATABASE_URL = dbUrl;
@@ -177,6 +205,7 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
     configureApp(app);
     await app.init();
     prisma = app.get(PrismaService);
+    console.info('[step3-integration] Nest app initialized, waiting for AMQP consumers...');
 
     await waitFor(async () => {
       const conn = await amqp.connect(rmqUrl);
@@ -199,6 +228,7 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
         await conn.close().catch(() => undefined);
       }
     });
+    console.info('[step3-integration] AMQP consumers ready');
 
     amqpConn = await amqp.connect(rmqUrl);
     amqpConn.on('error', () => undefined);
@@ -243,7 +273,7 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
       request(app.getHttpServer())
         .post('/v1/streak/freeze')
         .set('Authorization', `Bearer ${guestJwt}`)
-        .send({ date: '2026-12-09' }),
+        .send({ date: utcDaysAgo(1) }),
     ];
 
     const responses = await Promise.all(checks);
@@ -253,84 +283,128 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
     }
   });
 
-  it('processes activities, races, streaks/freezes, badges, leaderboard, profile, merge ack, and purge end-to-end', async () => {
-    const publishEvent = (topic: string, env: unknown) => {
-      amqpCh.publish(eventsExchange, topic, Buffer.from(JSON.stringify(env)), {
-        persistent: true,
-        contentType: 'application/json',
-      });
-    };
+  it('updates rating replay-safely and evaluates tier using cleared levels only (not skipped levels)', async () => {
+    const userId = 'u_tier_skip';
+    const jwt = await signJwt(userId, 'user');
 
-    // 1. Two verified runs for u_p1 -> clears L1 & L2, updates rating, unlocks pupil -> emits rank.changed, awards badges
-    publishEvent(
+    // Skip levels 1 and 2 -> current_level = 3, but 0 CLEARED levels
+    await request(app.getHttpServer())
+      .post('/v1/levels/skip')
+      .set('Authorization', `Bearer ${jwt}`)
+      .set('Idempotency-Key', 'skip-tier-check')
+      .send({ from_level: 1, levels: 2 })
+      .expect(200);
+
+    // Clear L3 (3000m <= 1620s) with fast pace; replay duplicate event_id and same activity_id
+    const act1 = makeEnvelope(
       'activity.verified',
-      makeEnvelope(
-        'activity.verified',
-        'verification-service',
-        {
-          activity_id: 'act_p1_1',
-          owner_id: 'u_p1',
-          owner_type: 'user',
-          type: 'run',
-          started_at: '2026-12-08T08:00:00Z',
-          distance_m: 5000,
-          duration_s: 550,
-          avg_pace_s_per_km: 110,
-          best_km_s: 105,
-          splits: [105],
-          room_id: null,
-          risk_level: 'low',
-          config_version: 1,
-          source: 'auto',
-        },
-        'ev_p1_1',
-      ),
+      'verification-service',
+      {
+        activity_id: 'act_tier_1',
+        owner_id: userId,
+        owner_type: 'user',
+        type: 'run',
+        started_at: `${utcDaysAgo(2)}T08:00:00Z`,
+        distance_m: 3500,
+        duration_s: 700,
+        avg_pace_s_per_km: 200,
+        best_km_s: 190,
+        splits: [190],
+        room_id: null,
+        risk_level: 'low',
+        config_version: 1,
+        source: 'auto',
+      },
+      'ev_tier_1',
     );
+    publishEvent('activity.verified', act1);
+    publishEvent('activity.verified', act1); // duplicate event_id
+    publishEvent('activity.verified', { ...act1, event_id: 'ev_tier_1_dup_act' }); // duplicate activity_id
+
+    await waitFor(async () => {
+      const s = await prisma.userStats.findUnique({ where: { user_id: userId } });
+      return s?.runs === 1;
+    });
+    await new Promise((r) => setTimeout(r, 250));
+
+    // Only 1 rating_event recorded; rating > 1200, but cleared=1 (skipped L1/L2 don't count!) -> still newbie
+    const ratingEvents = await prisma.ratingEvent.findMany({ where: { user_id: userId } });
+    expect(ratingEvents).toHaveLength(1);
+    const statsAfterReplay = await prisma.userStats.findUnique({ where: { user_id: userId } });
+    expect(statsAfterReplay?.runs).toBe(1);
+    const r1 = await prisma.rating.findUnique({
+      where: { user_id_type: { user_id: userId, type: 'run' } },
+    });
+    expect(r1?.rating).toBeGreaterThan(1200);
+    expect(r1?.tier).toBe('newbie');
+
+    // Grant premium and clear L4 -> now 2 CLEARED levels -> unlocks 'pupil' and emits rank.changed once!
+    publishEvent(
+      'premium.changed',
+      makeEnvelope('premium.changed', 'subscription-service', {
+        user_id: userId,
+        premium: true,
+        premium_until: null,
+      }),
+    );
+    await waitFor(async () => {
+      const p = await prisma.premiumCache.findUnique({ where: { user_id: userId } });
+      return p?.premium === true;
+    });
+
     publishEvent(
       'activity.verified',
       makeEnvelope(
         'activity.verified',
         'verification-service',
         {
-          activity_id: 'act_p1_2',
-          owner_id: 'u_p1',
+          activity_id: 'act_tier_2',
+          owner_id: userId,
           owner_type: 'user',
           type: 'run',
-          started_at: '2026-12-09T08:00:00Z',
+          started_at: `${utcDaysAgo(1)}T08:00:00Z`,
           distance_m: 5000,
-          duration_s: 1100,
-          avg_pace_s_per_km: 220,
-          best_km_s: 210,
-          splits: [210],
+          duration_s: 1500,
+          avg_pace_s_per_km: 300,
+          best_km_s: 290,
+          splits: [290],
           room_id: null,
           risk_level: 'low',
           config_version: 1,
           source: 'auto',
         },
-        'ev_p1_2',
+        'ev_tier_2',
       ),
     );
 
     await waitFor(async () => {
       const r = await prisma.rating.findUnique({
-        where: { user_id_type: { user_id: 'u_p1', type: 'run' } },
+        where: { user_id_type: { user_id: userId, type: 'run' } },
       });
       return r?.tier === 'pupil';
     });
 
-    // 2. Race finished with u_p1, u_p2, and a guest
+    const rankEvents = await prisma.outbox.findMany({ where: { topic: 'rank.changed' } });
+    expect(
+      rankEvents.filter(
+        (e) => (e.payload as { payload: { user_id: string } }).payload.user_id === userId,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('updates race Elo with ties counting half, ignores guests, and serves leaderboard rank query', async () => {
     publishEvent(
       'race.finished',
       makeEnvelope(
         'race.finished',
         'room-service',
         {
-          room_id: 'rm_int_1',
+          room_id: 'rm_elo_int',
           mode: 'distance',
           results: [
             {
               member_id: 'm1',
-              subject_id: 'u_p1',
+              subject_id: 'u_elo_1',
               subject_type: 'user',
               rank: 1,
               distance_m: 5000,
@@ -339,16 +413,25 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
             },
             {
               member_id: 'm2',
-              subject_id: 'u_p2',
+              subject_id: 'u_elo_2',
               subject_type: 'user',
               rank: 2,
               distance_m: 5000,
               finish_s: 1200,
-              tied: false,
+              tied: true,
             },
             {
               member_id: 'm3',
-              subject_id: 'g_race',
+              subject_id: 'u_elo_3',
+              subject_type: 'user',
+              rank: 2,
+              distance_m: 5000,
+              finish_s: 1200,
+              tied: true,
+            },
+            {
+              member_id: 'm4',
+              subject_id: 'g_elo_guest',
               subject_type: 'guest',
               rank: 1,
               distance_m: 5000,
@@ -357,90 +440,171 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
             },
           ],
         },
-        'ev_race_int',
+        'ev_race_elo_1',
       ),
     );
 
     await waitFor(async () => {
-      const s = await prisma.userStats.findUnique({ where: { user_id: 'u_p2' } });
+      const s = await prisma.userStats.findUnique({ where: { user_id: 'u_elo_3' } });
       return s?.races_finished === 1;
     });
 
-    // 3. Leaderboard returns top N + caller rank via count query (user_id & tier only, no names)
-    const jwtP2 = await signJwt('u_p2', 'user');
-    const lbRes = await request(app.getHttpServer())
-      .get('/v1/leaderboard?type=run&limit=1')
-      .set('Authorization', `Bearer ${jwtP2}`)
-      .expect(200);
-    expect(lbRes.body.data.entries).toHaveLength(1);
-    expect(lbRes.body.data.entries[0].user_id).toBe('u_p1');
-    expect(lbRes.body.data.caller).toMatchObject({ user_id: 'u_p2', rank: 2 });
+    const r1 = await prisma.rating.findUnique({
+      where: { user_id_type: { user_id: 'u_elo_1', type: 'run' } },
+    });
+    const r2 = await prisma.rating.findUnique({
+      where: { user_id_type: { user_id: 'u_elo_2', type: 'run' } },
+    });
+    const r3 = await prisma.rating.findUnique({
+      where: { user_id_type: { user_id: 'u_elo_3', type: 'run' } },
+    });
+    expect(r1?.rating).toBe(1216);
+    expect(r2?.rating).toBe(1192);
+    expect(r3?.rating).toBe(1192);
+    expect(await prisma.userStats.findUnique({ where: { user_id: 'g_elo_guest' } })).toBeNull();
 
-    // 4. Badges & featured badges
-    const jwtP1 = await signJwt('u_p1', 'user');
+    const jwt2 = await signJwt('u_elo_2', 'user');
+    const lbRes = await request(app.getHttpServer())
+      .get('/v1/leaderboard?type=run&limit=2')
+      .set('Authorization', `Bearer ${jwt2}`)
+      .expect(200);
+    expect(lbRes.body.data.entries).toHaveLength(2);
+    expect(lbRes.body.data.caller.user_id).toBe('u_elo_2');
+    expect(lbRes.body.data.caller.rank).toBeGreaterThanOrEqual(2);
+  });
+
+  it('applies streak freeze from shop.purchased on missed UTC day within 7 days and preserves streak across gap', async () => {
+    const userId = 'u_streak_int';
+    const jwt = await signJwt(userId, 'user');
+    const dayActive1 = utcDaysAgo(2);
+    const dayMissed = utcDaysAgo(1);
+    const dayActive2 = utcDaysAgo(0);
+
+    // 1. Run 2 days ago -> current_days = 1
+    publishEvent(
+      'activity.verified',
+      makeEnvelope(
+        'activity.verified',
+        'verification-service',
+        {
+          activity_id: 'act_st_1',
+          owner_id: userId,
+          owner_type: 'user',
+          type: 'run',
+          started_at: `${dayActive1}T08:00:00Z`,
+          distance_m: 1000,
+          duration_s: 300,
+          avg_pace_s_per_km: 300,
+          best_km_s: 300,
+          splits: [300],
+          room_id: null,
+          risk_level: 'low',
+          config_version: 1,
+          source: 'auto',
+        },
+        'ev_st_1',
+      ),
+    );
+    // 2. Purchase streak_freeze via shop.purchased
+    publishEvent(
+      'shop.purchased',
+      makeEnvelope('shop.purchased', 'wallet-service', {
+        user_id: userId,
+        purchase_id: 'pu_st_1',
+        item_id: 'streak_freeze',
+        item_type: 'streak_freeze',
+      }),
+    );
+
+    await waitFor(async () => {
+      const st = await prisma.streak.findUnique({ where: { user_id: userId } });
+      return st?.current_days === 1 && st?.freezes_available === 1;
+    });
+
+    // 3. Apply freeze for missed yesterday via POST /v1/streak/freeze
+    const freezeRes = await request(app.getHttpServer())
+      .post('/v1/streak/freeze')
+      .set('Authorization', `Bearer ${jwt}`)
+      .send({ date: dayMissed })
+      .expect(200);
+    expect(freezeRes.body.data.freezes_available).toBe(0);
+
+    // 4. Run today -> missed day is frozen, so streak increments to 2 instead of resetting to 1
+    publishEvent(
+      'activity.verified',
+      makeEnvelope(
+        'activity.verified',
+        'verification-service',
+        {
+          activity_id: 'act_st_2',
+          owner_id: userId,
+          owner_type: 'user',
+          type: 'walk',
+          started_at: `${dayActive2}T08:00:00Z`,
+          distance_m: 1000,
+          duration_s: 600,
+          avg_pace_s_per_km: 600,
+          best_km_s: null,
+          splits: [600],
+          room_id: null,
+          risk_level: 'low',
+          config_version: 1,
+          source: 'auto',
+        },
+        'ev_st_2',
+      ),
+    );
+
+    await waitFor(async () => {
+      const st = await prisma.streak.findUnique({ where: { user_id: userId } });
+      return st?.current_days === 2;
+    });
+  });
+
+  it('manages earned and featured badges (max 3, BADGE_NOT_EARNED 422), profile, and internal progress', async () => {
+    const userId = 'u_tier_skip';
+    const jwt = await signJwt(userId, 'user');
+
     const badgesRes = await request(app.getHttpServer())
       .get('/v1/me/badges')
-      .set('Authorization', `Bearer ${jwtP1}`)
+      .set('Authorization', `Bearer ${jwt}`)
       .expect(200);
-    expect(badgesRes.body.data.earned.length).toBeGreaterThanOrEqual(4);
+    expect(badgesRes.body.data.earned.length).toBeGreaterThanOrEqual(2);
 
     const notEarned = await request(app.getHttpServer())
       .put('/v1/me/badges/featured')
-      .set('Authorization', `Bearer ${jwtP1}`)
+      .set('Authorization', `Bearer ${jwt}`)
       .send({ badge_ids: ['streak_7'] })
       .expect(422);
     expect(notEarned.body.error.code).toBe(ErrorCode.BADGE_NOT_EARNED);
 
     await request(app.getHttpServer())
       .put('/v1/me/badges/featured')
-      .set('Authorization', `Bearer ${jwtP1}`)
-      .send({ badge_ids: ['first_run', 'ten_km_club', 'first_race_win'] })
+      .set('Authorization', `Bearer ${jwt}`)
+      .send({ badge_ids: ['first_run', 'long_run_5k'] })
       .expect(200);
 
-    // 5. Profile & internal progress
     const profRes = await request(app.getHttpServer())
       .get('/v1/me/profile')
-      .set('Authorization', `Bearer ${jwtP1}`)
+      .set('Authorization', `Bearer ${jwt}`)
       .expect(200);
-    expect(profRes.body.data.featured_badges).toHaveLength(3);
+    expect(profRes.body.data.featured_badges).toHaveLength(2);
 
     const intRes = await request(app.getHttpServer())
-      .get('/internal/users/u_p1/progress')
+      .get(`/internal/users/${userId}/progress`)
       .set('X-Internal-Token', internalToken)
       .expect(200);
-    expect(intRes.body.data.user_id).toBe('u_p1');
+    expect(intRes.body.data.user_id).toBe(userId);
+  });
 
-    // 6. Shop purchased streak_freeze + POST /v1/streak/freeze
-    publishEvent(
-      'shop.purchased',
-      makeEnvelope('shop.purchased', 'wallet-service', {
-        user_id: 'u_p1',
-        purchase_id: 'pu_int_1',
-        item_id: 'streak_freeze',
-        item_type: 'streak_freeze',
-      }),
-    );
-    await waitFor(async () => {
-      const st = await prisma.streak.findUnique({ where: { user_id: 'u_p1' } });
-      return st?.freezes_available === 1;
-    });
-    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-    if (yesterday !== '2026-12-09' && yesterday !== '2026-12-08') {
-      await request(app.getHttpServer())
-        .post('/v1/streak/freeze')
-        .set('Authorization', `Bearer ${jwtP1}`)
-        .send({ date: yesterday })
-        .expect(200);
-    }
-
-    // 7. account.merged acked once (replay safe)
+  it('publishes account.merge.acked once per merge_id even on replay', async () => {
     publishEvent(
       'account.merged',
       makeEnvelope(
         'account.merged',
         'identity-service',
-        { merge_id: 'mg_int_1', guest_id: 'g_old', user_id: 'u_p1' },
-        'ev_mg_int_1',
+        { merge_id: 'mg_int_once', guest_id: 'g_old', user_id: 'u_tier_skip' },
+        'ev_mg_once_1',
       ),
     );
     publishEvent(
@@ -448,39 +612,59 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
       makeEnvelope(
         'account.merged',
         'identity-service',
-        { merge_id: 'mg_int_1', guest_id: 'g_old', user_id: 'u_p1' },
-        'ev_mg_int_2',
+        { merge_id: 'mg_int_once', guest_id: 'g_old', user_id: 'u_tier_skip' },
+        'ev_mg_once_2',
       ),
     );
+
     await waitFor(async () => {
-      const acks = await prisma.outbox.findMany({ where: { topic: 'account.merge.acked' } });
+      const acks = await prisma.mergeAck.findMany({ where: { merge_id: 'mg_int_once' } });
       return acks.length === 1;
     });
+    await new Promise((r) => setTimeout(r, 250));
 
-    // 8. subject.deleted purges u_p1 cleanly and is safe to repeat twice
+    const outboxAcks = await prisma.outbox.findMany({ where: { topic: 'account.merge.acked' } });
+    expect(
+      outboxAcks.filter(
+        (a) => (a.payload as { payload: { merge_id: string } }).payload.merge_id === 'mg_int_once',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('purges subject data in batches on subject.deleted and is safe to repeat twice', async () => {
+    const userId = 'u_tier_skip';
     publishEvent(
       'subject.deleted',
       makeEnvelope(
         'subject.deleted',
         'identity-service',
-        { subject_id: 'u_p1', subject_type: 'user' },
-        'ev_del_int_1',
+        { subject_id: userId, subject_type: 'user' },
+        'ev_purge_1',
       ),
     );
+
+    await waitFor(async () => {
+      const s = await prisma.userStats.findUnique({ where: { user_id: userId } });
+      return s === null;
+    });
+
+    // Repeat purge with a new event_id -> still safe and clean
     publishEvent(
       'subject.deleted',
       makeEnvelope(
         'subject.deleted',
         'identity-service',
-        { subject_id: 'u_p1', subject_type: 'user' },
-        'ev_del_int_2',
+        { subject_id: userId, subject_type: 'user' },
+        'ev_purge_2',
       ),
     );
     await waitFor(async () => {
-      const s = await prisma.userStats.findUnique({ where: { user_id: 'u_p1' } });
-      return s === null;
+      const pe = await prisma.processedEvent.findUnique({ where: { event_id: 'ev_purge_2' } });
+      return pe !== null;
     });
-    expect(await prisma.rating.findMany({ where: { user_id: 'u_p1' } })).toHaveLength(0);
-    expect(await prisma.userBadge.findMany({ where: { user_id: 'u_p1' } })).toHaveLength(0);
+
+    expect(await prisma.rating.findMany({ where: { user_id: userId } })).toHaveLength(0);
+    expect(await prisma.userBadge.findMany({ where: { user_id: userId } })).toHaveLength(0);
+    expect(await prisma.levelRecord.findMany({ where: { user_id: userId } })).toHaveLength(0);
   });
 });
