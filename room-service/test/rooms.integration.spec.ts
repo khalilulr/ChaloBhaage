@@ -16,14 +16,11 @@ import { ErrorCode } from '../src/common/errors/error-codes';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { RedisService, roomStateKey } from '../src/redis/redis.service';
 
-type WithStartupTimeout<T> = T & { withStartupTimeout(timeoutMs: number): T };
-type StoppableContainer = { stop(): Promise<unknown> };
-
 jest.setTimeout(180_000);
 
 describe('Rooms REST API Integration (PostgreSQL + Redis)', () => {
-  let pgContainer: StartedPostgreSqlContainer & StoppableContainer;
-  let redisContainer: StartedRedisContainer & StoppableContainer;
+  let pgContainer: StartedPostgreSqlContainer;
+  let redisContainer: StartedRedisContainer;
   let jwksServer: http.Server;
   let identityServer: http.Server;
   let app: INestApplication;
@@ -102,23 +99,20 @@ describe('Rooms REST API Integration (PostgreSQL + Redis)', () => {
     await new Promise<void>((resolve) => identityServer.listen(0, '127.0.0.1', resolve));
     const identityAddr = identityServer.address() as { port: number };
     const identityUrl = `http://127.0.0.1:${identityAddr.port}`;
+    console.log(`[integration] Stub identity HTTP server listening at ${identityUrl}`);
 
     console.log('[integration] Starting PostgreSQL container (postgres:16-alpine)...');
-    pgContainer = (await (
-      new PostgreSqlContainer('postgres:16-alpine') as WithStartupTimeout<PostgreSqlContainer>
-    )
+    pgContainer = await new PostgreSqlContainer('postgres:16-alpine')
       .withStartupTimeout(120_000)
-      .start()) as StartedPostgreSqlContainer & StoppableContainer;
+      .start();
     const baseUri = pgContainer.getConnectionUri();
     const dbUrl = `${baseUri}${baseUri.includes('?') ? '&' : '?'}pool_timeout=30`;
+    console.log('[integration] PostgreSQL container started.');
 
     console.log('[integration] Starting Redis container (redis:7-alpine)...');
-    redisContainer = (await (
-      new RedisContainer('redis:7-alpine') as WithStartupTimeout<RedisContainer>
-    )
-      .withStartupTimeout(120_000)
-      .start()) as StartedRedisContainer & StoppableContainer;
+    redisContainer = await new RedisContainer('redis:7-alpine').withStartupTimeout(120_000).start();
     const redisUrl = redisContainer.getConnectionUrl();
+    console.log('[integration] Redis container started.');
 
     console.log('[integration] Applying Prisma migrations...');
     const serviceRoot = path.resolve(__dirname, '..');
