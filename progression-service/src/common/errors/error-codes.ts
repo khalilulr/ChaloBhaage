@@ -26,7 +26,7 @@ export const ErrorHttpStatus: Record<ErrorCode, number> = {
   [ErrorCode.NOT_FOUND]: HttpStatus.NOT_FOUND,
   [ErrorCode.IDEMPOTENCY_CONFLICT]: HttpStatus.CONFLICT,
   [ErrorCode.IDEMPOTENCY_KEY_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
-  [ErrorCode.SKIP_ABOVE_CEILING]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.SKIP_ABOVE_CEILING]: HttpStatus.FORBIDDEN,
   [ErrorCode.PREMIUM_REQUIRED]: HttpStatus.FORBIDDEN,
   [ErrorCode.LEVELS_BLOCKED]: HttpStatus.FORBIDDEN,
   [ErrorCode.MAX_SKIP_EXCEEDED]: HttpStatus.UNPROCESSABLE_ENTITY,

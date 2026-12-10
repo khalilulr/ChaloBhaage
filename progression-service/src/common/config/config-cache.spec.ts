@@ -149,4 +149,49 @@ describe('validateEnv & ConfigCacheService', () => {
     expect(cache.getSnapshot().version).toBe(1);
     expect(cache.getLevel(1)?.target.distance_m).toBe(sample.levels[0].target.distance_m);
   });
+
+  it('starts with fallback snapshot and retries in background when config-service is unreachable at startup', async () => {
+    const sample = loadSampleConfig();
+    let available = false;
+
+    const server = http.createServer((req, res) => {
+      if (!available) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      if (req.url === '/internal/config/snapshot') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: { ...sample, version: 4 }, error: null }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    const appConfig = makeAppConfig(`http://127.0.0.1:${addr.port}`, {
+      CONFIG_RETRY_INTERVAL_MS: '100',
+      CONFIG_TIMEOUT_MS: '500',
+      CONFIG_FALLBACK_PATH: path.resolve(__dirname, '../../../config/progression-config.json'),
+    });
+    const cache = new ConfigCacheService(appConfig);
+
+    try {
+      await cache.onModuleInit();
+      expect(cache.hasSnapshot()).toBe(true);
+      expect(cache.isSyncedFromRemote()).toBe(false);
+      expect(cache.getSnapshot().version).toBe(1);
+
+      available = true;
+      await new Promise((r) => setTimeout(r, 250));
+      expect(cache.isSyncedFromRemote()).toBe(true);
+      expect(cache.getSnapshot().version).toBe(4);
+    } finally {
+      cache.onModuleDestroy();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

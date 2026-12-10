@@ -7,8 +7,6 @@ const REQUIRED_VARS = [
   'IDENTITY_JWKS_URL',
   'INTERNAL_API_TOKEN',
   'CONFIG_SERVICE_URL',
-  'VERIFICATION_SERVICE_URL',
-  'WALLET_SERVICE_URL',
 ] as const;
 
 const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
@@ -20,18 +18,34 @@ const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
   ['MERGE_BATCH_SIZE', 100, 1, 5000],
   ['JWKS_COOLDOWN_MS', 30000, 1000, 300000],
   ['CONFIG_TIMEOUT_MS', 5000, 100, 60000],
+  ['CONFIG_RETRY_INTERVAL_MS', 5000, 100, 300000],
   ['HTTP_CLIENT_TIMEOUT_MS', 5000, 100, 60000],
   ['SKIP_RECOVERY_AGE_MS', 120000, 1000, 3600000],
 ];
+
+function hasNonEmpty(config: Record<string, unknown>, key: string): boolean {
+  const val = config[key];
+  return typeof val === 'string' && val.trim().length > 0;
+}
 
 export function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
   const nodeEnv = String(config.NODE_ENV ?? 'development');
 
   for (const key of REQUIRED_VARS) {
-    const val = config[key];
-    if (typeof val !== 'string' || val.trim().length === 0) {
+    if (!hasNonEmpty(config, key)) {
       throw new Error(`Missing required env var: ${key}`);
     }
+  }
+
+  if (
+    !hasNonEmpty(config, 'VERIFICATION_URL') &&
+    !hasNonEmpty(config, 'VERIFICATION_SERVICE_URL')
+  ) {
+    throw new Error('Missing required env var: VERIFICATION_URL (or VERIFICATION_SERVICE_URL)');
+  }
+
+  if (!hasNonEmpty(config, 'WALLET_URL') && !hasNonEmpty(config, 'WALLET_SERVICE_URL')) {
+    throw new Error('Missing required env var: WALLET_URL (or WALLET_SERVICE_URL)');
   }
 
   if (nodeEnv === 'production') {
@@ -120,17 +134,43 @@ export class AppConfig {
     return Number(this.config.get<string>('CONFIG_TIMEOUT_MS', '5000'));
   }
 
+  get configRetryIntervalMs(): number {
+    return Number(this.config.get<string>('CONFIG_RETRY_INTERVAL_MS', '5000'));
+  }
+
   get configFallbackPath(): string | undefined {
     const val = this.config.get<string>('CONFIG_FALLBACK_PATH');
-    return val && val.trim().length > 0 ? val.trim() : undefined;
+    if (val === undefined) {
+      return './config/progression-config.json';
+    }
+    return val.trim().length > 0 ? val.trim() : undefined;
   }
 
   get verificationServiceUrl(): string {
-    return this.config.getOrThrow<string>('VERIFICATION_SERVICE_URL').replace(/\/+$/, '');
+    const url =
+      this.config.get<string>('VERIFICATION_URL') ||
+      this.config.get<string>('VERIFICATION_SERVICE_URL');
+    if (!url || url.trim().length === 0) {
+      throw new Error('Missing required env var: VERIFICATION_URL');
+    }
+    return url.trim().replace(/\/+$/, '');
+  }
+
+  get verificationToken(): string {
+    return this.config.get<string>('VERIFICATION_TOKEN') || this.internalApiToken;
   }
 
   get walletServiceUrl(): string {
-    return this.config.getOrThrow<string>('WALLET_SERVICE_URL').replace(/\/+$/, '');
+    const url =
+      this.config.get<string>('WALLET_URL') || this.config.get<string>('WALLET_SERVICE_URL');
+    if (!url || url.trim().length === 0) {
+      throw new Error('Missing required env var: WALLET_URL');
+    }
+    return url.trim().replace(/\/+$/, '');
+  }
+
+  get walletToken(): string {
+    return this.config.get<string>('WALLET_TOKEN') || this.internalApiToken;
   }
 
   get httpClientTimeoutMs(): number {

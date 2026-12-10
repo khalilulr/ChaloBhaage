@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import Ajv from 'ajv';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -77,11 +77,15 @@ export function unwrapConfigPayload(rawBody: unknown): unknown {
 }
 
 @Injectable()
-export class ConfigCacheService implements OnModuleInit {
+export class ConfigCacheService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ConfigCacheService.name);
   private lastGoodSnapshot: ProgressionConfig | null = null;
   private levelIndex = new Map<number, LevelConfig>();
   private refreshInFlight: Promise<ProgressionConfig | null> | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private retryAttempt = 0;
+  private destroyed = false;
+  private syncedFromRemote = false;
 
   constructor(
     private readonly appConfig: AppConfig,
@@ -90,6 +94,7 @@ export class ConfigCacheService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    this.destroyed = false;
     if (process.env['SKIP_CONFIG_FETCH'] === 'true') {
       this.tryLoadFallback();
       return;
@@ -97,23 +102,33 @@ export class ConfigCacheService implements OnModuleInit {
 
     try {
       await this.refreshFromRemote({ throwOnError: true });
+      this.syncedFromRemote = true;
       return;
     } catch (err) {
       this.logger.warn(
         { err: err instanceof Error ? err.message : String(err) },
-        'Initial config-service fetch failed; checking persisted/fallback snapshot',
+        'Initial config-service fetch failed; checking persisted/fallback snapshot and scheduling background retry',
       );
     }
 
-    if (await this.tryLoadFromDb()) {
-      return;
+    const loaded = (await this.tryLoadFromDb()) || this.tryLoadFallback();
+    if (!loaded) {
+      throw new Error('Unable to load initial progression config snapshot from config-service.');
     }
 
-    if (this.tryLoadFallback()) {
-      return;
-    }
+    this.scheduleBackgroundRetry();
+  }
 
-    throw new Error('Unable to load initial progression config snapshot from config-service.');
+  onModuleDestroy(): void {
+    this.destroyed = true;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  isSyncedFromRemote(): boolean {
+    return this.syncedFromRemote;
   }
 
   getSnapshot(): ProgressionConfig {
@@ -135,6 +150,7 @@ export class ConfigCacheService implements OnModuleInit {
   async handleConfigPublished(publishedVersion?: number): Promise<boolean> {
     if (
       publishedVersion !== undefined &&
+      this.syncedFromRemote &&
       this.lastGoodSnapshot &&
       publishedVersion <= this.lastGoodSnapshot.version
     ) {
@@ -183,7 +199,11 @@ export class ConfigCacheService implements OnModuleInit {
       const rawJson = (await response.json()) as unknown;
       const candidate = validateProgressionConfig(unwrapConfigPayload(rawJson));
 
-      if (this.lastGoodSnapshot && candidate.version < this.lastGoodSnapshot.version) {
+      if (
+        this.syncedFromRemote &&
+        this.lastGoodSnapshot &&
+        candidate.version < this.lastGoodSnapshot.version
+      ) {
         this.logger.warn(
           {
             current_version: this.lastGoodSnapshot.version,
@@ -195,6 +215,8 @@ export class ConfigCacheService implements OnModuleInit {
       }
 
       this.setActiveSnapshot(candidate);
+      this.syncedFromRemote = true;
+      this.retryAttempt = 0;
       await this.persistToDb(candidate);
       return candidate;
     } catch (err) {
@@ -208,6 +230,27 @@ export class ConfigCacheService implements OnModuleInit {
       );
       return null;
     }
+  }
+
+  private scheduleBackgroundRetry(): void {
+    if (this.destroyed || this.syncedFromRemote || this.retryTimer) {
+      return;
+    }
+    this.retryAttempt += 1;
+    const baseMs = this.appConfig.configRetryIntervalMs;
+    const delayMs = Math.min(60_000, baseMs * Math.pow(2, Math.min(this.retryAttempt - 1, 4)));
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.destroyed || this.syncedFromRemote) {
+        return;
+      }
+      void this.refreshFromRemote({ throwOnError: false }).then((res) => {
+        if (!res && !this.destroyed && !this.syncedFromRemote) {
+          this.scheduleBackgroundRetry();
+        }
+      });
+    }, delayMs);
+    this.retryTimer.unref?.();
   }
 
   setActiveSnapshot(snapshot: ProgressionConfig): void {

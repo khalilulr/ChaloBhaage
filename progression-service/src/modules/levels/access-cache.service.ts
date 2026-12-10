@@ -154,7 +154,7 @@ export class AccessCacheService {
         method: 'GET',
         headers: {
           Accept: 'application/json',
-          'X-Internal-Token': this.config.internalApiToken,
+          'X-Internal-Token': this.config.verificationToken,
         },
         signal: AbortSignal.timeout(this.config.httpClientTimeoutMs),
       });

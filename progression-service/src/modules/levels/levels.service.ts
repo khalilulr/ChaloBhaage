@@ -1,10 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ConfigCacheService } from '../../common/config/config-cache.service';
+import { AppException } from '../../common/errors/app.exception';
 import { generateEventId } from '../../common/ids/generate-id';
-import { ActivityType, evaluateLevelClear, LevelClearDecision, OwnerType } from '../../domain';
+import {
+  ActivityType,
+  evaluateLevelClear,
+  evaluateLevelsView,
+  LevelClearDecision,
+  LevelsViewResult,
+  OwnerType,
+} from '../../domain';
+import { PrismaService } from '../../prisma/prisma.service';
 import { ContractValidatorService } from '../events/contract-validator.service';
-import { AccessCacheService } from './access-cache.service';
+import { AccessCacheService, VerificationUnavailableError } from './access-cache.service';
 
 export interface ActivityVerifiedInput {
   activity_id: string;
@@ -20,10 +29,42 @@ export interface ActivityVerifiedInput {
 @Injectable()
 export class LevelsService {
   constructor(
+    private readonly prisma: PrismaService,
     private readonly configCache: ConfigCacheService,
     private readonly accessCache: AccessCacheService,
     private readonly contracts: ContractValidatorService,
   ) {}
+
+  async getLevelsView(userId: string, now = new Date()): Promise<LevelsViewResult> {
+    let blocked: boolean;
+    try {
+      const access = await this.accessCache.checkLevelAccess(userId, undefined, now);
+      blocked = access.blocked;
+    } catch (err) {
+      if (err instanceof VerificationUnavailableError) {
+        throw AppException.serviceUnavailable(err.message);
+      }
+      throw err;
+    }
+
+    const [isPremium, userLevel, records] = await Promise.all([
+      this.accessCache.isPremium(userId, undefined, now),
+      this.prisma.userLevel.findUnique({ where: { user_id: userId } }),
+      this.prisma.levelRecord.findMany({
+        where: { user_id: userId },
+        select: { level_number: true, state: true },
+      }),
+    ]);
+
+    const snapshot = this.configCache.getSnapshot();
+    return evaluateLevelsView({
+      currentLevel: userLevel?.current_level ?? 1,
+      records,
+      config: snapshot,
+      isPremium,
+      isBlocked: blocked,
+    });
+  }
 
   async handleActivityVerifiedInTx(
     tx: Prisma.TransactionClient,
@@ -42,8 +83,6 @@ export class LevelsService {
       return { clear: false, reason: 'already_recorded' };
     }
 
-    // Check level access before taking row lock on user_levels so cache-miss HTTP calls
-    // do not hold database locks while still rolling back processed_events on 503/failure.
     const access = await this.accessCache.checkLevelAccess(input.owner_id, tx, now);
     const isPremium = await this.accessCache.isPremium(input.owner_id, tx, now);
 

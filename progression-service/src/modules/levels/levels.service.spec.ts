@@ -338,7 +338,12 @@ describe('Step 1 ProgressionEventsHandler & AccessCacheService', () => {
       db.txHelper as unknown as TransactionHelper,
     );
     const accessCache = new AccessCacheService(db.client as unknown as PrismaService, appConfig);
-    const levelsService = new LevelsService(configCache, accessCache, contracts);
+    const levelsService = new LevelsService(
+      db.client as unknown as PrismaService,
+      configCache,
+      accessCache,
+      contracts,
+    );
     const handler = new ProgressionEventsHandler(
       contracts,
       processedEvents,
