@@ -1,0 +1,103 @@
+import {
+  COUNTDOWN_MS,
+  canStartRoom,
+  computeGoAt,
+  decideLiveMode,
+  selectNextHost,
+  validateSlotUpdate,
+} from './lobby-rules';
+import { LobbyMemberRef } from './types';
+
+describe('lobby-rules domain', () => {
+  it('computes can_start as lobby and joined == slots within 2..20', () => {
+    expect(canStartRoom(2, 2, 'lobby')).toBe(true);
+    expect(canStartRoom(4, 4, 'lobby')).toBe(true);
+    expect(canStartRoom(1, 2, 'lobby')).toBe(false);
+    expect(canStartRoom(2, 3, 'lobby')).toBe(false);
+    expect(canStartRoom(2, 2, 'countdown')).toBe(false);
+    expect(canStartRoom(1, 1, 'lobby')).toBe(false);
+    expect(canStartRoom(21, 21, 'lobby')).toBe(false);
+  });
+
+  it('validates slot updates within 2..20 and never below joined', () => {
+    expect(validateSlotUpdate(4, 3)).toEqual({ valid: true });
+    expect(validateSlotUpdate(3, 3)).toEqual({ valid: true });
+    expect(validateSlotUpdate(2, 3)).toMatchObject({ valid: false, code: 'SLOTS_BELOW_JOINED' });
+    expect(validateSlotUpdate(1, 1)).toMatchObject({ valid: false, code: 'INVALID_SLOTS' });
+    expect(validateSlotUpdate(21, 5)).toMatchObject({ valid: false, code: 'INVALID_SLOTS' });
+    expect(validateSlotUpdate(3.5, 2)).toMatchObject({ valid: false, code: 'INVALID_SLOTS' });
+  });
+
+  it('hands over host to the earliest active signed-in user and skips guests/removed/left', () => {
+    const t0 = new Date('2026-12-10T10:00:00Z');
+    const members: LobbyMemberRef[] = [
+      {
+        id: 'mb_host',
+        subjectId: 'u_1',
+        subjectType: 'user',
+        joinedAt: t0,
+        leftAt: null,
+        removed: false,
+      },
+      {
+        id: 'mb_guest',
+        subjectId: 'g_1',
+        subjectType: 'guest',
+        joinedAt: new Date(t0.getTime() + 1000),
+        leftAt: null,
+        removed: false,
+      },
+      {
+        id: 'mb_left_user',
+        subjectId: 'u_2',
+        subjectType: 'user',
+        joinedAt: new Date(t0.getTime() + 2000),
+        leftAt: new Date(t0.getTime() + 2500),
+        removed: false,
+      },
+      {
+        id: 'mb_removed_user',
+        subjectId: 'u_3',
+        subjectType: 'user',
+        joinedAt: new Date(t0.getTime() + 3000),
+        leftAt: new Date(t0.getTime() + 3500),
+        removed: true,
+      },
+      {
+        id: 'mb_user_early',
+        subjectId: 'u_4',
+        subjectType: 'user',
+        joinedAt: new Date(t0.getTime() + 4000),
+        leftAt: null,
+        removed: false,
+      },
+      {
+        id: 'mb_user_late',
+        subjectId: 'u_5',
+        subjectType: 'user',
+        joinedAt: new Date(t0.getTime() + 5000),
+        leftAt: null,
+        removed: false,
+      },
+    ];
+
+    expect(selectNextHost(members, 'mb_host')).toBe('mb_user_early');
+    expect(selectNextHost(members.slice(0, 2), 'mb_host')).toBeNull();
+  });
+
+  it('decides live_mode as live only if every active member is a signed-in user', () => {
+    expect(decideLiveMode([{ subjectType: 'user' }, { subjectType: 'user' }])).toBe('live');
+    expect(decideLiveMode([{ subjectType: 'user' }, { subjectType: 'guest' }])).toBe(
+      'results_only',
+    );
+    expect(decideLiveMode([{ subjectType: 'guest' }])).toBe('results_only');
+    expect(decideLiveMode([])).toBe('results_only');
+  });
+
+  it('computes go_at as server now + 5s', () => {
+    const now = new Date('2026-12-10T10:00:00.000Z');
+    const goAt = computeGoAt(now);
+    expect(goAt.getTime() - now.getTime()).toBe(COUNTDOWN_MS);
+    expect(goAt.toISOString()).toBe('2026-12-10T10:00:05.000Z');
+  });
+});
