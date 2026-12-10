@@ -334,6 +334,8 @@ describe('Step 2 Levels API & Skip Saga Integration (PostgreSQL + RabbitMQ)', ()
 
     // 20 concurrent identical skips -> 1 debit
     walletMode = 'delay_ok';
+    walletDebitCalls = 0;
+    const debitsBefore = walletDebitCalls;
     const concUserJwt = await signJwt('u_conc_api', 'user', false);
     const responses = await Promise.all(
       Array.from({ length: 20 }, () =>
@@ -345,9 +347,34 @@ describe('Step 2 Levels API & Skip Saga Integration (PostgreSQL + RabbitMQ)', ()
       ),
     );
     expect(responses.every((r) => r.status === 200)).toBe(true);
+    expect(walletDebitCalls - debitsBefore).toBe(1);
     expect(walletDebitCalls).toBe(1);
     const skipIds = new Set(responses.map((r) => r.body.data.skip_id));
     expect(skipIds.size).toBe(1);
+    const firstSkipId = [...skipIds][0] as string;
+    for (const r of responses) {
+      expect(r.body.data).toMatchObject({
+        skip_id: firstSkipId,
+        from_level: 1,
+        to_level: 3,
+        levels: [1, 2],
+        cost: 110,
+        state: 'done',
+        current_level: 3,
+      });
+    }
+    const skipRows = await prisma.skip.findMany({ where: { idempotency_key: 'k-conc-20' } });
+    expect(skipRows).toHaveLength(1);
+    expect(skipRows[0]).toMatchObject({ id: firstSkipId, state: 'done' });
+    const concRecords = await prisma.levelRecord.findMany({
+      where: { user_id: 'u_conc_api', skip_id: firstSkipId },
+      orderBy: { level_number: 'asc' },
+    });
+    expect(concRecords).toHaveLength(2);
+    expect(concRecords.map((r) => ({ level: r.level_number, state: r.state }))).toEqual([
+      { level: 1, state: 'skipped' },
+      { level: 2, state: 'skipped' },
+    ]);
 
     // Repeated key returns first result with no additional debit
     const replay = await request(app.getHttpServer())
@@ -472,5 +499,35 @@ describe('Step 2 Levels API & Skip Saga Integration (PostgreSQL + RabbitMQ)', ()
     expect(
       (await prisma.skip.findUnique({ where: { idempotency_key: 'k-race-api' } }))?.state,
     ).toBe('refunded');
+  });
+
+  it('refunds wallet and marks skip refunded when DB finalization fails after successful debit', async () => {
+    const { SkipService } = await import('../src/modules/levels/skip.service');
+    const skipService = app.get(SkipService);
+    const spy = jest
+      .spyOn(skipService, 'finalizeDebitedSkip')
+      .mockRejectedValueOnce(new Error('Simulated DB write failure'));
+
+    const jwt = await signJwt('u_dbfail_api', 'user', false);
+    try {
+      const res = await request(app.getHttpServer())
+        .post('/v1/levels/skip')
+        .set('Authorization', `Bearer ${jwt}`)
+        .set('Idempotency-Key', 'k-dbfail-api')
+        .send({ from_level: 1, levels: 1 })
+        .expect(503);
+
+      expect(res.body.error.code).toBe(ErrorCode.SERVICE_UNAVAILABLE);
+      expect(walletDebitCalls).toBe(1);
+      expect(walletRefundCalls).toBe(1);
+      const skipRow = await prisma.skip.findUnique({
+        where: { idempotency_key: 'k-dbfail-api' },
+      });
+      expect(skipRow?.state).toBe('refunded');
+      const ul = await prisma.userLevel.findUnique({ where: { user_id: 'u_dbfail_api' } });
+      expect(ul?.current_level).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
