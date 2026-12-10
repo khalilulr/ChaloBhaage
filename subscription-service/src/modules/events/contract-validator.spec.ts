@@ -1,6 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
 import { AppConfig } from '../../common/config/app.config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
@@ -13,20 +14,21 @@ import { ContractValidatorService } from './contract-validator.service';
 
 describe('ContractValidatorService', () => {
   const validator = new ContractValidatorService();
+  const serviceContractsDir = path.resolve(__dirname, '../../../contracts');
+  const rootContractsDir = path.resolve(__dirname, '../../../../contracts');
 
-  it('matches canonical contracts on chore/shared-contracts byte for byte', () => {
-    const serviceContractsDir = path.resolve(__dirname, '../../../contracts');
+  it('matches repo-root contracts/ byte for byte', () => {
     const files = fs.readdirSync(serviceContractsDir).filter((f) => f.endsWith('.json'));
     expect(files.sort()).toEqual(['premium.changed.v1.json', 'subject.deleted.v1.json']);
 
     for (const file of files) {
       const localBytes = fs.readFileSync(path.join(serviceContractsDir, file));
-      const rootBytes = execFileSync('git', ['show', `chore/shared-contracts:contracts/${file}`]);
+      const rootBytes = fs.readFileSync(path.join(rootContractsDir, file));
       expect(Buffer.compare(localBytes, rootBytes)).toBe(0);
     }
   });
 
-  it('validates premium.changed payloads emitted by SubscriptionPersistenceService against schema', async () => {
+  it('validates premium.changed payloads emitted by SubscriptionPersistenceService against the root schema', async () => {
     const outbox: Array<{ payload: unknown }> = [];
     const client = {
       $executeRaw: jest.fn().mockResolvedValue(0),
@@ -69,6 +71,14 @@ describe('ContractValidatorService', () => {
 
     expect(outbox).toHaveLength(1);
     expect(validator.validate('premium.changed', outbox[0].payload)).toEqual({ valid: true });
+
+    const ajv = new Ajv({ allErrors: true, strict: false });
+    addFormats(ajv);
+    const rootSchema = JSON.parse(
+      fs.readFileSync(path.join(rootContractsDir, 'premium.changed.v1.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    const validateRoot = ajv.compile(rootSchema);
+    expect(validateRoot(outbox[0].payload)).toBe(true);
   });
 
   it('validates valid premium.changed and subject.deleted envelopes', () => {

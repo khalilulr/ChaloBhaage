@@ -40,15 +40,29 @@ describe('Subscription Events Integration (PostgreSQL + RabbitMQ)', () => {
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
+    console.log('[events.integration] Starting Postgres and RabbitMQ containers...');
     [pgContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
+      new PostgreSqlContainer('postgres:16-alpine')
+        .withStartupTimeout(120_000)
+        .start()
+        .then((c) => {
+          console.log('[events.integration] PostgreSQL container started');
+          return c;
+        }),
+      new RabbitMQContainer('rabbitmq:3.13-management-alpine')
+        .withStartupTimeout(120_000)
+        .start()
+        .then((c) => {
+          console.log('[events.integration] RabbitMQ container started');
+          return c;
+        }),
     ]);
 
     const baseUri = pgContainer.getConnectionUri();
     const dbUrl = `${baseUri}${baseUri.includes('?') ? '&' : '?'}pool_timeout=30`;
     const serviceRoot = path.resolve(__dirname, '..');
     const prismaCli = path.join(serviceRoot, 'node_modules/prisma/build/index.js');
+    console.log('[events.integration] Running Prisma migrate deploy...');
     execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
       cwd: serviceRoot,
       env: { ...process.env, DATABASE_URL: dbUrl },
@@ -65,6 +79,7 @@ describe('Subscription Events Integration (PostgreSQL + RabbitMQ)', () => {
     process.env.STORE_MODE = 'fake';
     delete process.env.DISABLE_RABBITMQ;
 
+    console.log('[events.integration] Loading and initializing NestJS AppModule...');
     const { AppModule } = await import('../src/app.module');
     const { PrismaService: PrismaSvc } = await import('../src/prisma/prisma.service');
     const { OutboxRelayService: RelaySvc } =
@@ -86,8 +101,10 @@ describe('Subscription Events Integration (PostgreSQL + RabbitMQ)', () => {
     eventConsumer = moduleRef.get(ConsumerSvc);
     purgeService = moduleRef.get(PurgeSvc);
 
+    console.log('[events.integration] Ensuring OutboxRelay and EventConsumer connected...');
     await outboxRelay.ensureConnected();
     await eventConsumer.connectAndConsume();
+    console.log('[events.integration] Setup complete');
   });
 
   afterAll(async () => {
