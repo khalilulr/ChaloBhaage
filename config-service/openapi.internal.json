@@ -1,0 +1,565 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/internal/config/snapshot": {
+      "get": {
+        "operationId": "InternalConfigController_getSnapshot",
+        "summary": "Fetch effective config snapshot (latest or specific version)",
+        "parameters": [
+          {
+            "name": "version",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Effective config snapshot"
+          },
+          "401": {
+            "description": "Missing or invalid X-Internal-Token"
+          },
+          "404": {
+            "description": "Effective version not found"
+          }
+        },
+        "tags": [
+          "internal-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/config/version": {
+      "get": {
+        "operationId": "InternalConfigController_getVersion",
+        "summary": "Fetch latest effective config version metadata",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Latest effective config version"
+          },
+          "401": {
+            "description": "Missing or invalid X-Internal-Token"
+          }
+        },
+        "tags": [
+          "internal-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/config/draft": {
+      "get": {
+        "operationId": "AdminConfigController_getDraft",
+        "summary": "Get pending draft sections and merged snapshot preview",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/config/{section}": {
+      "put": {
+        "operationId": "AdminConfigController_putDraftSection",
+        "summary": "Replace a draft section after per-section validation",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "section",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Draft section saved"
+          },
+          "422": {
+            "description": "Invalid section or section validation failed"
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/config/validate": {
+      "post": {
+        "operationId": "AdminConfigController_validateDrafts",
+        "summary": "Validate merged draft snapshot against all config rules",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/config/publish": {
+      "post": {
+        "operationId": "AdminConfigController_publish",
+        "summary": "Publish merged drafts as a new config version",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishConfigDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Published new config version"
+          },
+          "422": {
+            "description": "Summary invalid or snapshot validation failed"
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/config/versions": {
+      "get": {
+        "operationId": "AdminConfigController_listVersions",
+        "summary": "List all published and scheduled config versions",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/config/versions/{n}": {
+      "get": {
+        "operationId": "AdminConfigController_getVersion",
+        "summary": "Get a specific config version including its full snapshot",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "description": "Version not found"
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/config/rollback": {
+      "post": {
+        "operationId": "AdminConfigController_rollback",
+        "summary": "Rollback by publishing an older version snapshot as a new version",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackConfigDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "New version published from rollback target"
+          },
+          "404": {
+            "description": "Target version not found"
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/audit": {
+      "get": {
+        "operationId": "AdminConfigController_listAudit",
+        "summary": "List paginated admin and system config audit entries",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config_admin",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "default": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin-config"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Config Service Internal & Admin API",
+    "description": "Internal snapshot distribution and admin draft/publish/rollback/audit APIs.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {
+      "PublishConfigDto": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 200,
+            "example": "Adjust level 5 coin reward"
+          },
+          "effective_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-10T00:00:00.000Z",
+            "description": "Optional future effective timestamp; defaults to now."
+          }
+        },
+        "required": [
+          "summary"
+        ]
+      },
+      "RollbackConfigDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number",
+            "minimum": 1,
+            "example": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 200,
+            "example": "Revert broken shop pricing"
+          }
+        },
+        "required": [
+          "version",
+          "summary"
+        ]
+      }
+    }
+  }
+}

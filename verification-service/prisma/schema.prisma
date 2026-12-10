@@ -1,0 +1,131 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Note: Partial indexes (assessments_open_reviews, assessments_fingerprint,
+// appeals_open, outbox_unpublished) and CHECK constraints are defined in
+// prisma/migrations/0001_init/migration.sql. Never edit applied migrations.
+
+model Assessment {
+  id               String    @id
+  activityId       String    @unique @map("activity_id")
+  ownerId          String    @map("owner_id")
+  ownerType        String    @map("owner_type")
+  activityType     String    @map("activity_type")
+  startedAt        DateTime  @map("started_at") @db.Timestamptz()
+  endedAt          DateTime  @map("ended_at") @db.Timestamptz()
+  distanceM        Int       @map("distance_m")
+  durationS        Int       @map("duration_s")
+  avgPaceSPerKm    Int?      @map("avg_pace_s_per_km")
+  roomId           String?   @map("room_id")
+  riskScore        Decimal   @map("risk_score") @db.Decimal(5, 2)
+  riskLevel        String    @map("risk_level")
+  signals          Json
+  analysis         Json
+  trackFingerprint String?   @map("track_fingerprint")
+  configVersion    Int       @map("config_version")
+  modelVersion     String    @map("model_version")
+  verdict          String
+  reviewState      String    @default("none") @map("review_state")
+  finalOutcome     String?   @map("final_outcome")
+  decidedAt        DateTime? @map("decided_at") @db.Timestamptz()
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  reviews Review[]
+  appeals Appeal[]
+
+  @@index([ownerId, startedAt(sort: Desc)], map: "assessments_owner_started")
+  @@index([ownerId, startedAt, endedAt], map: "assessments_owner_time_range")
+  @@map("assessments")
+}
+
+model Review {
+  id           String     @id
+  assessmentId String     @map("assessment_id")
+  reviewerId   String?    @map("reviewer_id")
+  outcome      String
+  note         String?
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+
+  assessment Assessment @relation(fields: [assessmentId], references: [id])
+
+  @@map("reviews")
+}
+
+model Appeal {
+  id           String    @id
+  activityId   String    @unique @map("activity_id")
+  assessmentId String    @map("assessment_id")
+  userId       String    @map("user_id")
+  reason       String
+  status       String    @default("open")
+  decidedBy    String?   @map("decided_by")
+  decisionNote String?   @map("decision_note")
+  decidedAt    DateTime? @map("decided_at") @db.Timestamptz()
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  assessment Assessment @relation(fields: [assessmentId], references: [id])
+
+  @@index([userId], map: "appeals_user")
+  @@map("appeals")
+}
+
+model SuspicionCounter {
+  userId          String    @id @map("user_id")
+  confirmedCount  Int       @default(0) @map("confirmed_count")
+  lastConfirmedAt DateTime? @map("last_confirmed_at") @db.Timestamptz()
+  blockedUntil    DateTime? @map("blocked_until") @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz()
+
+  @@map("suspicion_counters")
+}
+
+// ADDITION: audit trail of level block state transitions
+model LevelsBlockEvent {
+  id           String    @id
+  userId       String    @map("user_id")
+  blocked      Boolean
+  blockedUntil DateTime? @map("blocked_until") @db.Timestamptz()
+  reason       String
+  actorId      String?   @map("actor_id")
+  note         String?
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@map("levels_block_events")
+}
+
+model UserBaseline {
+  userId        String   @map("user_id")
+  type          String
+  runsCount     Int      @default(0) @map("runs_count")
+  avgPaceSPerKm Int?     @map("avg_pace_s_per_km")
+  best5kS       Int?     @map("best_5k_s")
+  weeklyKm      Decimal? @map("weekly_km") @db.Decimal(6, 2)
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz()
+
+  @@id([userId, type])
+  @@map("user_baselines")
+}
+
+model Outbox {
+  id          String    @id
+  topic       String
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  publishedAt DateTime? @map("published_at") @db.Timestamptz()
+
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  eventId     String   @id @map("event_id")
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz()
+
+  @@map("processed_events")
+}
