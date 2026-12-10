@@ -36,8 +36,19 @@ async function main(): Promise<void> {
     .overrideProvider(RedisService)
     .useValue({
       ping: async () => 'PONG',
+      onRoomFanout: () => () => undefined,
+      publishRoomFanout: async () => undefined,
       setRoomState: async () => undefined,
       getRoomState: async () => null,
+      getActiveRoomIds: async () => [],
+      setMemberProgress: async () => undefined,
+      getMemberProgress: async () => null,
+      getAllProgress: async () => ({}),
+      setMemberPresence: async () => undefined,
+      getMemberPresence: async () => null,
+      getAllPresence: async () => ({}),
+      appendMemberPathPoints: async () => undefined,
+      getMemberPathPoints: async () => [],
       expireRoomKeysAfterFinish: async () => undefined,
     })
     .compile();

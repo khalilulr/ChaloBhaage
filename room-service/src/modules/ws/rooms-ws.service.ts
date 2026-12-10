@@ -1,0 +1,890 @@
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
+import * as http from 'http';
+import { WebSocket } from 'ws';
+import { AppConfig } from '../../common/config/app.config';
+import { RequestSubject } from '../../common/decorators/current-subject.decorator';
+import { JwtVerifierService } from '../../common/guards/jwt-verifier.service';
+import { MetricsService } from '../../common/metrics/metrics.service';
+import {
+  LiveMode,
+  RoomMode,
+  RoomStatus,
+  RoomWsChannel,
+  SubjectType,
+  WS_CLOSE_FORBIDDEN,
+  WS_CLOSE_POLICY_VIOLATION,
+  WS_CLOSE_TOO_LARGE,
+  WS_CLOSE_UNAUTHENTICATED,
+  canAccessPathsChannel,
+  canStartRoom,
+  computeStandings,
+  decideLiveMode,
+  deriveRoomStatus,
+  evaluateProgressUpdate,
+  evaluateWsRateLimit,
+  isMemberSilent,
+  isWsFrameOversized,
+  parseRoomWsUrl,
+} from '../../domain';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  ROOM_REDIS_FINISH_TTL_S,
+  RedisMemberProgress,
+  RedisPathPoint,
+  RedisRoomMemberSnapshot,
+  RedisRoomStateSnapshot,
+  RedisService,
+  RoomFanoutEvent,
+} from '../../redis/redis.service';
+
+interface ConnectedClient {
+  socket: WebSocket;
+  roomId: string;
+  memberId: string;
+  subjectId: string;
+  channel: RoomWsChannel;
+  premium: boolean;
+  rateTimestamps: number[];
+}
+
+interface IncomingProgressFrame {
+  type?: unknown;
+  distance_m?: unknown;
+  t?: unknown;
+  lat?: unknown;
+  lng?: unknown;
+  points?: unknown;
+}
+
+@Injectable()
+export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(RoomsWsService.name);
+  private readonly clients = new Set<ConnectedClient>();
+  private unsubscribeFanout: (() => void) | null = null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+    private readonly config: AppConfig,
+    private readonly jwtVerifier: JwtVerifierService,
+    private readonly metrics: MetricsService,
+  ) {}
+
+  onModuleInit(): void {
+    this.unsubscribeFanout = this.redis.onRoomFanout((event) => {
+      this.handleFanoutEvent(event);
+    });
+  }
+
+  onModuleDestroy(): void {
+    this.unsubscribeFanout?.();
+    this.unsubscribeFanout = null;
+    for (const client of this.clients) {
+      if (client.socket.readyState === WebSocket.OPEN) {
+        client.socket.close(1001, 'Server shutting down');
+      }
+    }
+    this.clients.clear();
+  }
+
+  async handleConnection(socket: WebSocket, req: http.IncomingMessage): Promise<void> {
+    const parsed = parseRoomWsUrl(req.url ?? '');
+    if (!parsed) {
+      this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'INVALID_PATH', 'Invalid WebSocket path.');
+      return;
+    }
+
+    const token = this.extractToken(parsed.token, req.headers.authorization);
+    if (!token) {
+      this.closeWithError(
+        socket,
+        WS_CLOSE_UNAUTHENTICATED,
+        'UNAUTHENTICATED',
+        'Missing authentication token.',
+      );
+      return;
+    }
+
+    let subject: RequestSubject;
+    try {
+      subject = await this.jwtVerifier.verifyToken(token);
+    } catch {
+      this.closeWithError(
+        socket,
+        WS_CLOSE_UNAUTHENTICATED,
+        'UNAUTHENTICATED',
+        'Invalid or expired token.',
+      );
+      return;
+    }
+
+    const room = await this.prisma.room.findUnique({
+      where: { id: parsed.roomId },
+      include: {
+        members: {
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+
+    if (!room) {
+      this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'FORBIDDEN', 'Room not found.');
+      return;
+    }
+
+    const member = room.members.find((m) => m.subject_id === subject.sub && !m.removed);
+    if (!member) {
+      this.closeWithError(
+        socket,
+        WS_CLOSE_FORBIDDEN,
+        'FORBIDDEN',
+        'Caller is not a member of this room.',
+      );
+      return;
+    }
+
+    const now = new Date();
+    const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, now);
+
+    // Members who left in lobby before start cannot connect without rejoining
+    if (
+      (effectiveStatus === 'lobby' || effectiveStatus === 'cancelled') &&
+      member.left_at !== null
+    ) {
+      this.closeWithError(
+        socket,
+        WS_CLOSE_FORBIDDEN,
+        'FORBIDDEN',
+        'Caller is no longer an active member of this room.',
+      );
+      return;
+    }
+
+    const activeMembers = room.members.filter((m) => m.left_at === null && !m.removed);
+    const hasGuestMember = activeMembers.some((m) => m.subject_type === 'guest');
+
+    if (parsed.channel === 'paths') {
+      const gate = canAccessPathsChannel({
+        subjectType: subject.sub_type,
+        premium: subject.premium,
+        liveMode: (room.live_mode as LiveMode | null) ?? null,
+        hasGuestMember,
+      });
+      if (!gate.allowed) {
+        this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'FORBIDDEN', gate.reason);
+        return;
+      }
+    }
+
+    if (effectiveStatus === 'cancelled') {
+      this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'ROOM_CANCELLED', 'Room was cancelled.');
+      return;
+    }
+
+    if (effectiveStatus === 'finished') {
+      this.sendJson(socket, {
+        type: 'finished',
+        room_id: room.id,
+        finished_at: room.finished_at ? room.finished_at.toISOString() : now.toISOString(),
+      });
+      socket.close(1000, 'Room finished');
+      return;
+    }
+
+    // Reconnect before room finishes: restore active state if previously marked left
+    let reconnectedFromLeft = false;
+    if (
+      member.left_at !== null &&
+      (effectiveStatus === 'countdown' || effectiveStatus === 'live')
+    ) {
+      const updated = await this.prisma.member.updateMany({
+        where: { id: member.id, left_at: { not: null }, removed: false },
+        data: { left_at: null },
+      });
+      reconnectedFromLeft = updated.count > 0;
+    }
+
+    const client: ConnectedClient = {
+      socket,
+      roomId: room.id,
+      memberId: member.id,
+      subjectId: subject.sub,
+      channel: parsed.channel,
+      premium: subject.premium,
+      rateTimestamps: [],
+    };
+    this.clients.add(client);
+
+    socket.on('close', () => {
+      this.handleDisconnect(client).catch((err) => {
+        this.logger.warn(
+          { room_id: client.roomId, err: err instanceof Error ? err.message : String(err) },
+          'Error handling WS disconnect',
+        );
+      });
+    });
+
+    socket.on('message', (raw: Buffer | ArrayBuffer | Buffer[]) => {
+      this.handleMessage(client, raw).catch((err) => {
+        this.logger.warn(
+          { room_id: client.roomId, err: err instanceof Error ? err.message : String(err) },
+          'Error handling WS message',
+        );
+      });
+    });
+
+    if (parsed.channel === 'main') {
+      await this.redis.setMemberPresence(room.id, member.id, {
+        state: 'active',
+        connected: true,
+        last_seen_ms: now.getTime(),
+      });
+
+      // Ensure Redis state is present and fresh
+      const refreshedMembers = reconnectedFromLeft
+        ? await this.prisma.member.findMany({
+            where: { room_id: room.id, left_at: null, removed: false },
+            orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+          })
+        : activeMembers;
+
+      const snapshot: RedisRoomStateSnapshot = {
+        id: room.id,
+        code: room.code,
+        host_member_id: room.host_member_id,
+        mode: room.mode as RoomMode,
+        target_value: room.target_value,
+        slots: room.slots,
+        status: effectiveStatus,
+        live_mode: room.live_mode as LiveMode | null,
+        go_at: room.go_at ? room.go_at.toISOString() : null,
+        finished_at: room.finished_at ? room.finished_at.toISOString() : null,
+        members: refreshedMembers.map((m) => ({
+          id: m.id,
+          subject_id: m.subject_id,
+          subject_type: m.subject_type as SubjectType,
+          name: m.name,
+          color: m.color,
+          premium: m.premium,
+          is_host: m.id === room.host_member_id,
+          left_at: m.left_at ? m.left_at.toISOString() : null,
+        })),
+      };
+      await this.redis.setRoomState(room.id, snapshot, ROOM_REDIS_FINISH_TTL_S);
+
+      if (reconnectedFromLeft) {
+        const progress = await this.redis.getMemberProgress(room.id, member.id);
+        await this.redis.publishRoomFanout({
+          roomId: room.id,
+          channel: 'main',
+          payload: {
+            type: 'member_state',
+            room_id: room.id,
+            member_id: member.id,
+            state: 'active',
+            distance_m: progress?.distance_m ?? 0,
+            server_time: now.toISOString(),
+          },
+        });
+      }
+
+      if (effectiveStatus === 'lobby') {
+        this.sendJson(socket, this.buildLobbyPayload(snapshot));
+      } else if (effectiveStatus === 'countdown' && room.go_at) {
+        this.sendJson(socket, {
+          type: 'countdown',
+          room_id: room.id,
+          go_at: room.go_at.toISOString(),
+          server_time: now.toISOString(),
+          live_mode: room.live_mode,
+        });
+      } else if (effectiveStatus === 'live') {
+        if (room.live_mode === 'live') {
+          const allProgress = await this.redis.getAllProgress(room.id);
+          const standings = this.buildStandingsFromSnapshot(snapshot, allProgress);
+          this.sendJson(socket, {
+            type: 'standings',
+            room_id: room.id,
+            server_time: now.toISOString(),
+            standings,
+          });
+        } else {
+          const own = await this.redis.getMemberProgress(room.id, member.id);
+          this.sendJson(socket, {
+            type: 'progress_ack',
+            room_id: room.id,
+            member_id: member.id,
+            distance_m: own?.distance_m ?? 0,
+            accepted: true,
+            server_time: now.toISOString(),
+          });
+        }
+      }
+    } else if (parsed.channel === 'paths' && room.live_mode === 'live') {
+      // Replay any existing other-member path points to newly connected premium viewer
+      for (const m of activeMembers) {
+        if (m.id === member.id) continue;
+        const points = await this.redis.getMemberPathPoints(room.id, m.id);
+        if (points.length > 0) {
+          this.sendJson(socket, {
+            type: 'path',
+            room_id: room.id,
+            member_id: m.id,
+            points,
+          });
+        }
+      }
+    }
+  }
+
+  private async handleDisconnect(client: ConnectedClient): Promise<void> {
+    this.clients.delete(client);
+    if (client.channel !== 'main') return;
+
+    const existing = await this.redis.getMemberPresence(client.roomId, client.memberId);
+    if (!existing) return;
+
+    const stillConnectedLocally = Array.from(this.clients).some(
+      (c) => c.roomId === client.roomId && c.memberId === client.memberId && c.channel === 'main',
+    );
+    if (stillConnectedLocally) return;
+
+    await this.redis.setMemberPresence(client.roomId, client.memberId, {
+      state: existing.state,
+      connected: false,
+      last_seen_ms: existing.last_seen_ms,
+    });
+  }
+
+  private async handleMessage(
+    client: ConnectedClient,
+    raw: Buffer | ArrayBuffer | Buffer[],
+  ): Promise<void> {
+    const byteLength = this.getByteLength(raw);
+    if (isWsFrameOversized(byteLength)) {
+      this.closeWithError(
+        client.socket,
+        WS_CLOSE_TOO_LARGE,
+        'PAYLOAD_TOO_LARGE',
+        'Frame exceeds 1024 bytes.',
+      );
+      return;
+    }
+
+    const nowMs = Date.now();
+    const rate = evaluateWsRateLimit(client.rateTimestamps, nowMs);
+    client.rateTimestamps = rate.updatedTimestamps;
+    if (!rate.allowed) {
+      this.closeWithError(
+        client.socket,
+        WS_CLOSE_POLICY_VIOLATION,
+        'RATE_LIMITED',
+        'Message rate limit exceeded (max 10/s).',
+      );
+      return;
+    }
+
+    if (client.channel === 'paths') {
+      // /paths is receive-only for premium viewers
+      return;
+    }
+
+    let msg: IncomingProgressFrame;
+    try {
+      const text = this.rawToString(raw);
+      msg = JSON.parse(text) as IncomingProgressFrame;
+    } catch {
+      this.sendJson(client.socket, {
+        type: 'error',
+        code: 'INVALID_MESSAGE',
+        message: 'Invalid JSON payload.',
+      });
+      return;
+    }
+
+    // Update presence heartbeat timestamp on any valid JSON message
+    await this.redis.setMemberPresence(client.roomId, client.memberId, {
+      state: 'active',
+      connected: true,
+      last_seen_ms: nowMs,
+    });
+
+    if (msg.type === 'heartbeat' || msg.type === 'ping') {
+      this.sendJson(client.socket, {
+        type: 'pong',
+        server_time: new Date(nowMs).toISOString(),
+      });
+      return;
+    }
+
+    if (msg.type === 'path') {
+      const state = await this.loadRoomState(client.roomId);
+      if (
+        !state ||
+        state.live_mode !== 'live' ||
+        state.status === 'finished' ||
+        state.status === 'cancelled'
+      ) {
+        return;
+      }
+      const points = this.extractPathPoints(msg, nowMs);
+      if (points.length > 0) {
+        await this.handleIncomingPathPoints(state, client.memberId, points);
+      }
+      return;
+    }
+
+    if (msg.type !== 'progress') {
+      this.sendJson(client.socket, {
+        type: 'error',
+        code: 'INVALID_MESSAGE',
+        message: 'Unsupported message type.',
+      });
+      return;
+    }
+
+    const distanceM = msg.distance_m;
+    if (typeof distanceM !== 'number' || !Number.isFinite(distanceM)) {
+      this.sendJson(client.socket, {
+        type: 'error',
+        code: 'INVALID_MESSAGE',
+        message: 'distance_m must be a finite number.',
+      });
+      return;
+    }
+
+    const state = await this.loadRoomState(client.roomId);
+    if (!state) return;
+
+    const nowDate = new Date(nowMs);
+    const goAtMs = state.go_at ? new Date(state.go_at).getTime() : Number.POSITIVE_INFINITY;
+    const effectiveStatus = deriveRoomStatus(
+      state.status,
+      state.go_at ? new Date(state.go_at) : null,
+      nowDate,
+    );
+
+    if (state.status === 'countdown' && effectiveStatus === 'live') {
+      state.status = 'live';
+      await this.prisma.room.updateMany({
+        where: { id: state.id, status: 'countdown' },
+        data: { status: 'live' },
+      });
+      await this.redis.setRoomState(state.id, state, ROOM_REDIS_FINISH_TTL_S);
+    }
+
+    const prev = await this.redis.getMemberProgress(state.id, client.memberId);
+    const prevDistanceM = prev?.distance_m ?? 0;
+    const prevObservedAtMs = prev?.updated_at_ms ?? null;
+    const rejectedJumps = prev?.rejected_jumps ?? 0;
+
+    const evaluation = evaluateProgressUpdate({
+      prevDistanceM,
+      prevObservedAtMs,
+      newDistanceM: distanceM,
+      observedAtMs: nowMs,
+      goAtMs,
+      roomFinished: effectiveStatus === 'finished' || effectiveStatus === 'cancelled',
+      memberFinished: prev?.finish_s !== null && prev?.finish_s !== undefined,
+    });
+
+    if (!evaluation.accepted) {
+      if (evaluation.reason === 'SPEED_JUMP') {
+        const nextRejected = rejectedJumps + 1;
+        this.metrics.progressSpeedJumpsTotal.inc();
+        await this.redis.setMemberProgress(state.id, client.memberId, {
+          distance_m: prevDistanceM,
+          updated_at_ms: prevObservedAtMs ?? nowMs,
+          finish_s: prev?.finish_s ?? null,
+          rejected_jumps: nextRejected,
+        });
+        this.sendJson(client.socket, {
+          type: 'progress_rejected',
+          room_id: state.id,
+          reason: 'SPEED_JUMP',
+          distance_m: prevDistanceM,
+          rejected_jumps: nextRejected,
+          server_time: nowDate.toISOString(),
+        });
+      }
+      return;
+    }
+
+    const updatedProgress: RedisMemberProgress = {
+      distance_m: evaluation.distanceM,
+      updated_at_ms: evaluation.observedAtMs,
+      finish_s: prev?.finish_s ?? null,
+      rejected_jumps: rejectedJumps,
+    };
+    await this.redis.setMemberProgress(state.id, client.memberId, updatedProgress);
+
+    // Send runner's own distance echo
+    this.sendJson(client.socket, {
+      type: 'progress_ack',
+      room_id: state.id,
+      member_id: client.memberId,
+      distance_m: evaluation.distanceM,
+      accepted: true,
+      server_time: nowDate.toISOString(),
+    });
+
+    // Only live rooms get standings and optional premium paths
+    if (state.live_mode === 'live') {
+      const allProgress = await this.redis.getAllProgress(state.id);
+      allProgress[client.memberId] = updatedProgress;
+      const standings = this.buildStandingsFromSnapshot(state, allProgress);
+      await this.redis.publishRoomFanout({
+        roomId: state.id,
+        channel: 'main',
+        payload: {
+          type: 'standings',
+          room_id: state.id,
+          server_time: nowDate.toISOString(),
+          standings,
+        },
+      });
+
+      const points = this.extractPathPoints(msg, nowMs);
+      if (points.length > 0) {
+        await this.handleIncomingPathPoints(state, client.memberId, points);
+      }
+    }
+  }
+
+  @Interval(1000)
+  async sweepSilentMembers(): Promise<number> {
+    if (process.env['SKIP_DB_CONNECT'] === 'true' || process.env['SKIP_REDIS_CONNECT'] === 'true') {
+      return 0;
+    }
+
+    const roomIds = await this.redis.getActiveRoomIds();
+    if (roomIds.length === 0) return 0;
+
+    const nowMs = Date.now();
+    const nowDate = new Date(nowMs);
+    let markedLeft = 0;
+
+    for (const roomId of roomIds) {
+      const state = await this.loadRoomState(roomId);
+      if (!state) continue;
+
+      const effectiveStatus = deriveRoomStatus(
+        state.status,
+        state.go_at ? new Date(state.go_at) : null,
+        nowDate,
+      );
+      if (effectiveStatus !== 'live') {
+        continue;
+      }
+
+      const [presenceMap, progressMap] = await Promise.all([
+        this.redis.getAllPresence(roomId),
+        this.redis.getAllProgress(roomId),
+      ]);
+
+      for (const member of state.members) {
+        if (member.left_at !== null) continue;
+        const pres = presenceMap[member.id];
+        if (!pres || pres.state !== 'active') continue;
+        if (!isMemberSilent(pres.last_seen_ms, nowMs, this.config.disconnectHoldS)) {
+          continue;
+        }
+
+        const updated = await this.prisma.member.updateMany({
+          where: { id: member.id, left_at: null, removed: false },
+          data: { left_at: nowDate },
+        });
+        if (updated.count === 0) {
+          continue;
+        }
+
+        markedLeft += 1;
+        await this.redis.setMemberPresence(roomId, member.id, {
+          state: 'left',
+          connected: false,
+          last_seen_ms: pres.last_seen_ms,
+        });
+
+        const updatedMembers: RedisRoomMemberSnapshot[] = state.members.map((m) =>
+          m.id === member.id ? { ...m, left_at: nowDate.toISOString() } : m,
+        );
+        await this.redis.setRoomState(
+          roomId,
+          { ...state, status: effectiveStatus, members: updatedMembers },
+          ROOM_REDIS_FINISH_TTL_S,
+        );
+
+        const lastDistanceM = progressMap[member.id]?.distance_m ?? 0;
+        await this.redis.publishRoomFanout({
+          roomId,
+          channel: 'main',
+          payload: {
+            type: 'member_state',
+            room_id: roomId,
+            member_id: member.id,
+            state: 'left',
+            distance_m: lastDistanceM,
+            server_time: nowDate.toISOString(),
+          },
+        });
+      }
+    }
+
+    return markedLeft;
+  }
+
+  private handleFanoutEvent(event: RoomFanoutEvent): void {
+    if (event.channel === 'control' && event.closeMemberIds && event.closeMemberIds.length > 0) {
+      const targetIds = new Set(event.closeMemberIds);
+      for (const client of this.clients) {
+        if (client.roomId === event.roomId && targetIds.has(client.memberId)) {
+          this.closeWithError(
+            client.socket,
+            event.closeCode ?? WS_CLOSE_FORBIDDEN,
+            'FORBIDDEN',
+            event.closeReason ?? 'Access revoked.',
+          );
+        }
+      }
+      return;
+    }
+
+    if (event.channel === 'control' && event.closeCode) {
+      // Close all /paths sockets when a guest joins or room becomes results_only
+      for (const client of this.clients) {
+        if (client.roomId === event.roomId && client.channel === 'paths') {
+          this.closeWithError(
+            client.socket,
+            event.closeCode,
+            'FORBIDDEN',
+            event.closeReason ?? 'Paths channel unavailable for results_only room.',
+          );
+        }
+      }
+      return;
+    }
+
+    if (!event.payload) return;
+    const serialized = JSON.stringify(event.payload);
+
+    for (const client of this.clients) {
+      if (client.roomId !== event.roomId || client.channel !== event.channel) {
+        continue;
+      }
+      if (event.channel === 'paths') {
+        if (!client.premium || client.memberId === event.excludeMemberId) {
+          continue;
+        }
+      }
+      if (client.socket.readyState === WebSocket.OPEN) {
+        client.socket.send(serialized);
+      }
+    }
+  }
+
+  private async handleIncomingPathPoints(
+    state: RedisRoomStateSnapshot,
+    memberId: string,
+    points: RedisPathPoint[],
+  ): Promise<void> {
+    if (state.live_mode !== 'live') return;
+    const hasPremiumParticipant =
+      state.members.some((m) => m.premium && m.subject_type === 'user') ||
+      Array.from(this.clients).some(
+        (c) => c.roomId === state.id && c.channel === 'paths' && c.premium,
+      );
+    if (!hasPremiumParticipant) return;
+
+    await this.redis.appendMemberPathPoints(state.id, memberId, points);
+    await this.redis.publishRoomFanout({
+      roomId: state.id,
+      channel: 'paths',
+      excludeMemberId: memberId,
+      payload: {
+        type: 'path',
+        room_id: state.id,
+        member_id: memberId,
+        points,
+      },
+    });
+  }
+
+  private async loadRoomState(roomId: string): Promise<RedisRoomStateSnapshot | null> {
+    const cached = await this.redis.getRoomState(roomId);
+    if (cached) return cached;
+
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: {
+        members: {
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+    if (!room) return null;
+
+    const snapshot: RedisRoomStateSnapshot = {
+      id: room.id,
+      code: room.code,
+      host_member_id: room.host_member_id,
+      mode: room.mode as RoomMode,
+      target_value: room.target_value,
+      slots: room.slots,
+      status: room.status as RoomStatus,
+      live_mode: room.live_mode as LiveMode | null,
+      go_at: room.go_at ? room.go_at.toISOString() : null,
+      finished_at: room.finished_at ? room.finished_at.toISOString() : null,
+      members: room.members
+        .filter((m) => !m.removed)
+        .map((m) => ({
+          id: m.id,
+          subject_id: m.subject_id,
+          subject_type: m.subject_type as SubjectType,
+          name: m.name,
+          color: m.color,
+          premium: m.premium,
+          is_host: m.id === room.host_member_id,
+          left_at: m.left_at ? m.left_at.toISOString() : null,
+        })),
+    };
+    await this.redis.setRoomState(room.id, snapshot, ROOM_REDIS_FINISH_TTL_S);
+    return snapshot;
+  }
+
+  private buildLobbyPayload(snapshot: RedisRoomStateSnapshot): Record<string, unknown> {
+    const active = snapshot.members.filter((m) => m.left_at === null);
+    const joined = active.length;
+    return {
+      type: 'lobby',
+      room_id: snapshot.id,
+      status: snapshot.status,
+      slots: snapshot.slots,
+      joined,
+      can_start: canStartRoom(joined, snapshot.slots, snapshot.status),
+      guest_count: active.filter((m) => m.subject_type === 'guest').length,
+      live_mode_if_started_now: decideLiveMode(
+        active.map((m) => ({ subjectType: m.subject_type })),
+      ),
+      members: active.map((m) => ({
+        id: m.id,
+        name: m.name,
+        color: m.color,
+        is_host: m.is_host,
+        is_guest: m.subject_type === 'guest',
+      })),
+      waiting_slots: Array.from({ length: Math.max(0, snapshot.slots - joined) }, () => ({
+        state: 'waiting',
+      })),
+    };
+  }
+
+  private buildStandingsFromSnapshot(
+    snapshot: RedisRoomStateSnapshot,
+    progressMap: Record<string, RedisMemberProgress>,
+  ) {
+    return computeStandings(
+      snapshot.mode,
+      snapshot.target_value,
+      snapshot.members.map((m) => {
+        const prog = progressMap[m.id];
+        return {
+          memberId: m.id,
+          name: m.name,
+          color: m.color,
+          distanceM: prog?.distance_m ?? 0,
+          finishS: prog?.finish_s ?? null,
+          leftEarly: m.left_at !== null,
+        };
+      }),
+    );
+  }
+
+  private extractPathPoints(msg: IncomingProgressFrame, defaultT: number): RedisPathPoint[] {
+    const out: RedisPathPoint[] = [];
+    const pushPoint = (lat: unknown, lng: unknown, t: unknown) => {
+      if (
+        typeof lat === 'number' &&
+        typeof lng === 'number' &&
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180
+      ) {
+        out.push({
+          lat,
+          lng,
+          t: typeof t === 'number' && Number.isFinite(t) ? t : defaultT,
+        });
+      }
+    };
+
+    if (msg.lat !== undefined || msg.lng !== undefined) {
+      pushPoint(msg.lat, msg.lng, msg.t);
+    }
+    if (Array.isArray(msg.points)) {
+      for (const item of msg.points) {
+        if (item && typeof item === 'object') {
+          const p = item as { lat?: unknown; lng?: unknown; t?: unknown };
+          pushPoint(p.lat, p.lng, p.t);
+        }
+      }
+    }
+    return out;
+  }
+
+  private extractToken(
+    queryToken: string | null,
+    rawAuth: string | string[] | undefined,
+  ): string | null {
+    if (queryToken) {
+      return queryToken;
+    }
+    const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      return token.length > 0 ? token : null;
+    }
+    return null;
+  }
+
+  private getByteLength(raw: Buffer | ArrayBuffer | Buffer[]): number {
+    if (Buffer.isBuffer(raw)) {
+      return raw.byteLength;
+    }
+    if (Array.isArray(raw)) {
+      return raw.reduce((sum, buf) => sum + buf.byteLength, 0);
+    }
+    return raw.byteLength;
+  }
+
+  private rawToString(raw: Buffer | ArrayBuffer | Buffer[]): string {
+    if (Buffer.isBuffer(raw)) {
+      return raw.toString('utf8');
+    }
+    if (Array.isArray(raw)) {
+      return Buffer.concat(raw).toString('utf8');
+    }
+    return Buffer.from(raw).toString('utf8');
+  }
+
+  private sendJson(socket: WebSocket, payload: Record<string, unknown>): void {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(payload));
+    }
+  }
+
+  private closeWithError(
+    socket: WebSocket,
+    code: number,
+    errorCode: string,
+    message: string,
+  ): void {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'error', code: errorCode, message }));
+    }
+    socket.close(code, errorCode);
+  }
+}

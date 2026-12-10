@@ -8,6 +8,7 @@ export class MetricsService {
   readonly activeRooms: Gauge;
   readonly outboxBacklog: Gauge;
   readonly deadLettersTotal: Counter;
+  readonly progressSpeedJumpsTotal: Counter;
 
   constructor() {
     collectDefaultMetrics({ register: this.registry });
@@ -35,6 +36,12 @@ export class MetricsService {
       name: 'room_dead_letters_total',
       help: 'Total event deliveries dead-lettered by room-service',
       labelNames: ['event_type'],
+      registers: [this.registry],
+    });
+
+    this.progressSpeedJumpsTotal = new Counter({
+      name: 'room_progress_speed_jumps_total',
+      help: 'Total progress updates rejected for exceeding 12 m/s',
       registers: [this.registry],
     });
   }

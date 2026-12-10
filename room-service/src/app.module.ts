@@ -6,6 +6,7 @@ import { LoggerModule } from './common/logger/logger.module';
 import { MetricsModule } from './common/metrics/metrics.module';
 import { HealthModule } from './modules/health/health.module';
 import { RoomsModule } from './modules/rooms/rooms.module';
+import { WsModule } from './modules/ws/ws.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 
@@ -20,6 +21,7 @@ import { RedisModule } from './redis/redis.module';
     ScheduleModule.forRoot(),
     HealthModule,
     RoomsModule,
+    WsModule,
   ],
 })
 export class AppModule {}

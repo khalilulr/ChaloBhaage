@@ -17,6 +17,7 @@ import {
   RoomMode,
   RoomStatus,
   SubjectType,
+  WS_CLOSE_FORBIDDEN,
   buildRoomLink,
   canStartRoom,
   computeGoAt,
@@ -302,7 +303,16 @@ export class RoomsService implements OnModuleDestroy {
         };
       });
 
-      await this.syncRedisState(result.room, result.activeMembers);
+      const snapshot = await this.syncRedisState(result.room, result.activeMembers);
+      await this.publishLobbySnapshot(snapshot);
+      if (result.member.subject_type === 'guest') {
+        await this.redis.publishRoomFanout({
+          roomId: result.room.id,
+          channel: 'control',
+          closeCode: WS_CLOSE_FORBIDDEN,
+          closeReason: 'Guest joined; paths channel unavailable for results_only rooms.',
+        });
+      }
 
       const joined = result.activeMembers.length;
       return {
@@ -432,7 +442,8 @@ export class RoomsService implements OnModuleDestroy {
       return { room: updatedRoom, activeMembers };
     });
 
-    await this.syncRedisState(result.room, result.activeMembers);
+    const snapshot = await this.syncRedisState(result.room, result.activeMembers);
+    await this.publishLobbySnapshot(snapshot);
 
     const joined = result.activeMembers.length;
     return {
@@ -487,7 +498,15 @@ export class RoomsService implements OnModuleDestroy {
       return { room, remaining };
     });
 
-    await this.syncRedisState(result.room, result.remaining);
+    const snapshot = await this.syncRedisState(result.room, result.remaining);
+    await this.redis.publishRoomFanout({
+      roomId: result.room.id,
+      channel: 'control',
+      closeMemberIds: [targetMemberId],
+      closeCode: WS_CLOSE_FORBIDDEN,
+      closeReason: 'Removed from room by host.',
+    });
+    await this.publishLobbySnapshot(snapshot);
 
     const joined = result.remaining.length;
     return {
@@ -560,12 +579,47 @@ export class RoomsService implements OnModuleDestroy {
       return { room: updatedRoom, remaining, leftMemberId: caller.id };
     });
 
-    await this.syncRedisState(result.room, result.remaining);
+    const snapshot = await this.syncRedisState(result.room, result.remaining);
     if (result.room.status === 'cancelled') {
       await this.redis.expireRoomKeysAfterFinish(
         result.room.id,
         result.remaining.map((m) => m.id),
       );
+      await this.redis.publishRoomFanout({
+        roomId: result.room.id,
+        channel: 'control',
+        closeMemberIds: [result.leftMemberId, ...result.remaining.map((m) => m.id)],
+        closeCode: WS_CLOSE_FORBIDDEN,
+        closeReason: 'Room cancelled.',
+      });
+    } else if (result.room.status === 'lobby') {
+      await this.redis.publishRoomFanout({
+        roomId: result.room.id,
+        channel: 'control',
+        closeMemberIds: [result.leftMemberId],
+        closeCode: WS_CLOSE_FORBIDDEN,
+        closeReason: 'Left room.',
+      });
+      await this.publishLobbySnapshot(snapshot);
+    } else {
+      const progress = await this.redis.getMemberProgress(result.room.id, result.leftMemberId);
+      await this.redis.setMemberPresence(result.room.id, result.leftMemberId, {
+        state: 'left',
+        connected: false,
+        last_seen_ms: Date.now(),
+      });
+      await this.redis.publishRoomFanout({
+        roomId: result.room.id,
+        channel: 'main',
+        payload: {
+          type: 'member_state',
+          room_id: result.room.id,
+          member_id: result.leftMemberId,
+          state: 'left',
+          distance_m: progress?.distance_m ?? 0,
+          server_time: new Date().toISOString(),
+        },
+      });
     }
 
     return {
@@ -624,6 +678,34 @@ export class RoomsService implements OnModuleDestroy {
     });
 
     await this.syncRedisState(result.room, result.activeMembers);
+    const nowMs = result.serverTime.getTime();
+    for (const m of result.activeMembers) {
+      const existingPresence = await this.redis.getMemberPresence(result.room.id, m.id);
+      await this.redis.setMemberPresence(result.room.id, m.id, {
+        state: 'active',
+        connected: existingPresence?.connected ?? false,
+        last_seen_ms: nowMs,
+      });
+    }
+    if (result.liveMode === 'results_only') {
+      await this.redis.publishRoomFanout({
+        roomId: result.room.id,
+        channel: 'control',
+        closeCode: WS_CLOSE_FORBIDDEN,
+        closeReason: 'Paths channel unavailable in results_only rooms.',
+      });
+    }
+    await this.redis.publishRoomFanout({
+      roomId: result.room.id,
+      channel: 'main',
+      payload: {
+        type: 'countdown',
+        room_id: result.room.id,
+        go_at: result.goAt.toISOString(),
+        server_time: result.serverTime.toISOString(),
+        live_mode: result.liveMode,
+      },
+    });
     this.scheduleCountdownTransition(result.room.id, result.goAt);
 
     return {
@@ -758,7 +840,10 @@ export class RoomsService implements OnModuleDestroy {
     return rows[0] ?? null;
   }
 
-  private async syncRedisState(room: LockedRoomRow | Room, activeMembers: Member[]): Promise<void> {
+  private async syncRedisState(
+    room: LockedRoomRow | Room,
+    activeMembers: Member[],
+  ): Promise<RedisRoomStateSnapshot> {
     const snapshot: RedisRoomStateSnapshot = {
       id: room.id,
       code: room.code,
@@ -782,5 +867,37 @@ export class RoomsService implements OnModuleDestroy {
       })),
     };
     await this.redis.setRoomState(room.id, snapshot, ROOM_REDIS_FINISH_TTL_S);
+    return snapshot;
+  }
+
+  private async publishLobbySnapshot(snapshot: RedisRoomStateSnapshot): Promise<void> {
+    const active = snapshot.members.filter((m) => m.left_at === null);
+    const joined = active.length;
+    await this.redis.publishRoomFanout({
+      roomId: snapshot.id,
+      channel: 'main',
+      payload: {
+        type: 'lobby',
+        room_id: snapshot.id,
+        status: snapshot.status,
+        slots: snapshot.slots,
+        joined,
+        can_start: canStartRoom(joined, snapshot.slots, snapshot.status),
+        guest_count: active.filter((m) => m.subject_type === 'guest').length,
+        live_mode_if_started_now: decideLiveMode(
+          active.map((m) => ({ subjectType: m.subject_type })),
+        ),
+        members: active.map((m) => ({
+          id: m.id,
+          name: m.name,
+          color: m.color,
+          is_host: m.is_host,
+          is_guest: m.subject_type === 'guest',
+        })),
+        waiting_slots: Array.from({ length: Math.max(0, snapshot.slots - joined) }, () => ({
+          state: 'waiting',
+        })),
+      },
+    });
   }
 }

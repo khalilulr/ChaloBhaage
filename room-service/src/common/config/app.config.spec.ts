@@ -26,7 +26,7 @@ describe('app.config validateEnv', () => {
   });
 
   it('throws on invalid numeric bounds', () => {
-    expect(() => validateEnv({ ...validEnv, DISCONNECT_HOLD_S: '2' })).toThrow(
+    expect(() => validateEnv({ ...validEnv, DISCONNECT_HOLD_S: '0' })).toThrow(
       'Invalid numeric env var DISCONNECT_HOLD_S',
     );
   });

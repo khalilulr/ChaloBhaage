@@ -12,6 +12,7 @@ const config: Config = {
     'src/common/guards/**/*.ts',
     'src/domain/**/*.ts',
     'src/modules/rooms/**/*.ts',
+    'src/modules/ws/**/*.ts',
     'src/modules/events/**/*.ts',
     'src/modules/jobs/**/*.ts',
     '!src/**/*.spec.ts',

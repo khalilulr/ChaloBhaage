@@ -17,7 +17,7 @@ const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
   ['OUTBOX_BATCH_SIZE', 50, 1, 500],
   ['JWKS_COOLDOWN_MS', 30000, 1000, 300000],
   ['IDENTITY_TIMEOUT_MS', 5000, 500, 30000],
-  ['DISCONNECT_HOLD_S', 30, 5, 300],
+  ['DISCONNECT_HOLD_S', 30, 1, 300],
   ['TIE_WINDOW_M', 10, 0, 1000],
   ['ROOM_RETENTION_DAYS', 30, 1, 365],
 ];
