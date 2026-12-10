@@ -4,6 +4,7 @@ import { ErrorCode } from '../../common/errors/error-codes';
 import { MS_PER_DAY, SubscriptionStatus } from '../../domain';
 import { AppleVerifier } from './apple.verifier';
 import { FakeVerifier } from './fake.verifier';
+import { GooglePlayVerifier } from './google-play.verifier';
 import { StoreVerifierResolver } from './store-verifier.resolver';
 
 describe('Store Verifiers (Fake & Apple stub)', () => {
@@ -99,7 +100,8 @@ describe('Store Verifiers (Fake & Apple stub)', () => {
 
   it('StoreVerifierResolver routes google->FakeVerifier in fake mode and apple->AppleVerifier', () => {
     const config = { storeMode: 'fake' } as AppConfig;
-    const resolver = new StoreVerifierResolver(config, fakeVerifier, appleVerifier);
+    const googlePlay = {} as GooglePlayVerifier;
+    const resolver = new StoreVerifierResolver(config, fakeVerifier, googlePlay, appleVerifier);
 
     expect(resolver.resolve('google')).toBe(fakeVerifier);
     expect(resolver.resolve('apple')).toBe(appleVerifier);

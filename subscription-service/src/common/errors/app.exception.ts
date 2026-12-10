@@ -18,8 +18,12 @@ export class AppException extends HttpException {
     super({ code, message, details }, status);
   }
 
-  static validationFailed(message: string, details: ValidationErrorDetail[] = []): AppException {
-    return new AppException(ErrorCode.VALIDATION_FAILED, message, details);
+  static validationFailed(
+    message: string,
+    details: ValidationErrorDetail[] = [],
+    statusOverride?: number,
+  ): AppException {
+    return new AppException(ErrorCode.VALIDATION_FAILED, message, details, statusOverride);
   }
 
   static unauthenticated(message = 'Authentication required.'): AppException {

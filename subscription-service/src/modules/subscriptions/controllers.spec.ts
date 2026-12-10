@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import { AppleVerifier } from '../verifiers/apple.verifier';
 import { FakeVerifier } from '../verifiers/fake.verifier';
+import { GooglePlayVerifier } from '../verifiers/google-play.verifier';
 import { StoreVerifierResolver } from '../verifiers/store-verifier.resolver';
 import { AdminSubscriptionController } from './admin-subscription.controller';
 import { InternalSubscriptionController } from './internal-subscription.controller';
@@ -172,6 +173,7 @@ describe('Subscription, Internal, and Admin Controllers & Services', () => {
     const resolver = new StoreVerifierResolver(
       { storeMode: 'fake' } as AppConfig,
       new FakeVerifier(),
+      {} as GooglePlayVerifier,
       new AppleVerifier(),
     );
     const persistence = new SubscriptionPersistenceService(
@@ -281,6 +283,7 @@ describe('Subscription, Internal, and Admin Controllers & Services', () => {
     const resolver = new StoreVerifierResolver(
       { storeMode: 'fake' } as AppConfig,
       fake,
+      {} as GooglePlayVerifier,
       new AppleVerifier(),
     );
     const service = new SubscriptionPersistenceService(

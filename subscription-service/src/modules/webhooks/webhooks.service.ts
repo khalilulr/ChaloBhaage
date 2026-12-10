@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { AppException } from '../../common/errors/app.exception';
 import { ProcessedEventsService } from '../events/processed-events.service';
 import { SubscriptionPersistenceService } from '../subscriptions/subscription-persistence.service';
@@ -8,6 +8,7 @@ export interface GoogleWebhookResult {
   received: boolean;
   duplicate: boolean;
   applied: boolean;
+  ignored?: boolean;
   reason?: string;
   user_id?: string;
   premium?: boolean;
@@ -15,7 +16,8 @@ export interface GoogleWebhookResult {
 
 interface ParsedGoogleNotification {
   notificationId: string;
-  isTest: boolean;
+  ignored: boolean;
+  ignoreReason?: string;
   productId?: string;
   purchaseToken?: string;
 }
@@ -32,20 +34,24 @@ export class WebhooksService {
     rawBody: Record<string, unknown>,
     traceId?: string,
   ): Promise<GoogleWebhookResult> {
-    const parsed = this.parseGoogleNotification(rawBody);
+    const parsed = this.parseGooglePubSubEnvelope(rawBody);
     const eventKey = `webhook:google:${parsed.notificationId}`;
 
     if (await this.processedEvents.exists(eventKey)) {
       return { received: true, duplicate: true, applied: false };
     }
 
-    if (parsed.isTest) {
-      const outcome = await this.processedEvents.runOnce(eventKey, async () => ({
-        received: true,
-        duplicate: false,
-        applied: false,
-        reason: 'test_notification',
-      }));
+    if (parsed.ignored) {
+      const outcome = await this.processedEvents.runOnce<GoogleWebhookResult>(
+        eventKey,
+        async () => ({
+          received: true,
+          duplicate: false,
+          applied: false,
+          ignored: true,
+          reason: parsed.ignoreReason ?? 'ignored_notification',
+        }),
+      );
       if (!outcome.executed || !outcome.result) {
         return { received: true, duplicate: true, applied: false };
       }
@@ -71,6 +77,7 @@ export class WebhooksService {
             received: true,
             duplicate: false,
             applied: false,
+            ignored: true,
             reason: 'subscription_not_found',
           };
         }
@@ -106,93 +113,103 @@ export class WebhooksService {
     return outcome.result;
   }
 
-  private parseGoogleNotification(body: Record<string, unknown>): ParsedGoogleNotification {
-    if (!body || typeof body !== 'object') {
-      throw AppException.validationFailed('Invalid Google webhook payload.');
+  private parseGooglePubSubEnvelope(body: Record<string, unknown>): ParsedGoogleNotification {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw AppException.validationFailed(
+        'Malformed Pub/Sub webhook body.',
+        [],
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
-    // Pub/Sub push format: { message: { messageId, data } }
     const message = body.message as Record<string, unknown> | undefined;
-    if (message && typeof message === 'object') {
-      const messageId =
-        typeof message.messageId === 'string'
-          ? message.messageId.trim()
-          : typeof message.message_id === 'string'
-            ? message.message_id.trim()
-            : '';
-      const rawData = typeof message.data === 'string' ? message.data.trim() : '';
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      throw AppException.validationFailed(
+        'Pub/Sub envelope requires a message object.',
+        [],
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
-      if (!messageId || !rawData) {
-        throw AppException.validationFailed(
-          'Pub/Sub message.messageId and message.data are required.',
-        );
-      }
+    const messageId =
+      typeof message.messageId === 'string'
+        ? message.messageId.trim()
+        : typeof message.message_id === 'string'
+          ? message.message_id.trim()
+          : '';
+    const rawData = typeof message.data === 'string' ? message.data.trim() : '';
 
-      let decoded: Record<string, unknown>;
-      try {
-        decoded = JSON.parse(Buffer.from(rawData, 'base64').toString('utf8')) as Record<
-          string,
-          unknown
-        >;
-      } catch {
-        throw AppException.validationFailed('Invalid base64 JSON in Pub/Sub message.data.');
-      }
+    if (!messageId || !rawData) {
+      throw AppException.validationFailed(
+        'Pub/Sub message.messageId and message.data are required.',
+        [],
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
-      if (decoded.testNotification) {
-        return { notificationId: messageId, isTest: true };
-      }
+    let decoded: unknown;
+    try {
+      const jsonText = Buffer.from(rawData, 'base64').toString('utf8');
+      decoded = JSON.parse(jsonText);
+    } catch {
+      throw AppException.validationFailed(
+        'Invalid base64 JSON in Pub/Sub message.data.',
+        [],
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
-      const subNotif = decoded.subscriptionNotification as Record<string, unknown> | undefined;
-      const productId =
-        typeof subNotif?.subscriptionId === 'string' ? subNotif.subscriptionId.trim() : '';
-      const purchaseToken =
-        typeof subNotif?.purchaseToken === 'string' ? subNotif.purchaseToken.trim() : '';
+    if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+      throw AppException.validationFailed(
+        'Decoded Pub/Sub message.data must be a JSON object.',
+        [],
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
-      if (!productId || !purchaseToken) {
-        throw AppException.validationFailed(
-          'subscriptionNotification.subscriptionId and purchaseToken are required.',
-        );
-      }
-
+    const payload = decoded as Record<string, unknown>;
+    if (payload.testNotification !== undefined) {
       return {
         notificationId: messageId,
-        isTest: false,
-        productId,
-        purchaseToken,
+        ignored: true,
+        ignoreReason: 'test_notification',
       };
     }
 
-    // Flat notification format: { notification_id, product_id, purchase_token }
-    const notificationId =
-      typeof body.notification_id === 'string'
-        ? body.notification_id.trim()
-        : typeof body.message_id === 'string'
-          ? body.message_id.trim()
-          : '';
-    if (!notificationId) {
-      throw AppException.validationFailed('Missing notification_id.');
+    if (payload.subscriptionNotification === undefined) {
+      return {
+        notificationId: messageId,
+        ignored: true,
+        ignoreReason: 'no_subscription_notification',
+      };
     }
 
+    const subNotif = payload.subscriptionNotification;
+    if (!subNotif || typeof subNotif !== 'object' || Array.isArray(subNotif)) {
+      throw AppException.validationFailed(
+        'Invalid subscriptionNotification payload.',
+        [],
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const notifObj = subNotif as Record<string, unknown>;
     const productId =
-      typeof body.product_id === 'string'
-        ? body.product_id.trim()
-        : typeof body.subscriptionId === 'string'
-          ? body.subscriptionId.trim()
-          : '';
+      typeof notifObj.subscriptionId === 'string' ? notifObj.subscriptionId.trim() : '';
     const purchaseToken =
-      typeof body.purchase_token === 'string'
-        ? body.purchase_token.trim()
-        : typeof body.purchaseToken === 'string'
-          ? body.purchaseToken.trim()
-          : '';
+      typeof notifObj.purchaseToken === 'string' ? notifObj.purchaseToken.trim() : '';
 
     if (!productId || !purchaseToken) {
-      throw AppException.validationFailed('product_id and purchase_token are required.');
+      throw AppException.validationFailed(
+        'subscriptionNotification.subscriptionId and purchaseToken are required.',
+        [],
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     return {
-      notificationId,
-      isTest: false,
+      notificationId: messageId,
+      ignored: false,
       productId,
       purchaseToken,
     };

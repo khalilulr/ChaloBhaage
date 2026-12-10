@@ -37,6 +37,39 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
   }
   config.STORE_MODE = rawStoreMode;
 
+  if (rawStoreMode === 'live') {
+    const pkg = String(config.GOOGLE_PLAY_PACKAGE ?? config.GOOGLE_PLAY_PACKAGE_NAME ?? '').trim();
+    const saRaw = String(
+      config.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON ?? config.GOOGLE_SERVICE_ACCOUNT_JSON ?? '',
+    ).trim();
+
+    if (pkg.length === 0) {
+      throw new Error('Missing required env var in live mode: GOOGLE_PLAY_PACKAGE');
+    }
+    if (saRaw.length === 0) {
+      throw new Error('Missing required env var in live mode: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON');
+    }
+
+    let parsedSa: Record<string, unknown>;
+    try {
+      parsedSa = JSON.parse(saRaw) as Record<string, unknown>;
+    } catch {
+      throw new Error('Invalid GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: must be valid JSON.');
+    }
+    if (
+      !parsedSa ||
+      typeof parsedSa !== 'object' ||
+      typeof parsedSa.client_email !== 'string' ||
+      parsedSa.client_email.trim().length === 0 ||
+      typeof parsedSa.private_key !== 'string' ||
+      parsedSa.private_key.trim().length === 0
+    ) {
+      throw new Error(
+        'Invalid GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: client_email and private_key are required.',
+      );
+    }
+  }
+
   if (nodeEnv === 'production') {
     const token = String(config.INTERNAL_API_TOKEN).trim();
     const jwks = String(config.IDENTITY_JWKS_URL).trim();
@@ -108,12 +141,28 @@ export class AppConfig {
     return raw === 'live' ? 'live' : 'fake';
   }
 
+  get googlePlayPackage(): string {
+    const primary = this.config.get<string>('GOOGLE_PLAY_PACKAGE', '').trim();
+    if (primary.length > 0) {
+      return primary;
+    }
+    return this.config.get<string>('GOOGLE_PLAY_PACKAGE_NAME', '').trim();
+  }
+
   get googlePlayPackageName(): string {
-    return this.config.get<string>('GOOGLE_PLAY_PACKAGE_NAME', '');
+    return this.googlePlayPackage;
+  }
+
+  get googlePlayServiceAccountJson(): string {
+    const primary = this.config.get<string>('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON', '').trim();
+    if (primary.length > 0) {
+      return primary;
+    }
+    return this.config.get<string>('GOOGLE_SERVICE_ACCOUNT_JSON', '').trim();
   }
 
   get googleServiceAccountJson(): string {
-    return this.config.get<string>('GOOGLE_SERVICE_ACCOUNT_JSON', '');
+    return this.googlePlayServiceAccountJson;
   }
 
   get webhookSecret(): string {

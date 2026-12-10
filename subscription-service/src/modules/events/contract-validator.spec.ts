@@ -1,7 +1,75 @@
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { AppConfig } from '../../common/config/app.config';
+import { PrismaService } from '../../prisma/prisma.service';
+import { TransactionHelper } from '../../prisma/transaction.helper';
+import { SubscriptionPersistenceService } from '../subscriptions/subscription-persistence.service';
+import { AppleVerifier } from '../verifiers/apple.verifier';
+import { FakeVerifier } from '../verifiers/fake.verifier';
+import { GooglePlayVerifier } from '../verifiers/google-play.verifier';
+import { StoreVerifierResolver } from '../verifiers/store-verifier.resolver';
 import { ContractValidatorService } from './contract-validator.service';
 
 describe('ContractValidatorService', () => {
   const validator = new ContractValidatorService();
+
+  it('matches canonical contracts on chore/shared-contracts byte for byte', () => {
+    const serviceContractsDir = path.resolve(__dirname, '../../../contracts');
+    const files = fs.readdirSync(serviceContractsDir).filter((f) => f.endsWith('.json'));
+    expect(files.sort()).toEqual(['premium.changed.v1.json', 'subject.deleted.v1.json']);
+
+    for (const file of files) {
+      const localBytes = fs.readFileSync(path.join(serviceContractsDir, file));
+      const rootBytes = execFileSync('git', ['show', `chore/shared-contracts:contracts/${file}`]);
+      expect(Buffer.compare(localBytes, rootBytes)).toBe(0);
+    }
+  });
+
+  it('validates premium.changed payloads emitted by SubscriptionPersistenceService against schema', async () => {
+    const outbox: Array<{ payload: unknown }> = [];
+    const client = {
+      $executeRaw: jest.fn().mockResolvedValue(0),
+      subscription: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            status: 'active',
+            current_period_end: new Date('2027-01-08T12:00:00.000Z'),
+          },
+        ]),
+      },
+      userPremium: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({}),
+      },
+      outbox: {
+        create: jest.fn(async ({ data }: { data: { payload: unknown } }) => {
+          outbox.push(data);
+          return data;
+        }),
+      },
+    };
+
+    const persistence = new SubscriptionPersistenceService(
+      client as unknown as PrismaService,
+      { runInTransaction: jest.fn() } as unknown as TransactionHelper,
+      new StoreVerifierResolver(
+        { storeMode: 'fake' } as AppConfig,
+        new FakeVerifier(),
+        {} as GooglePlayVerifier,
+        new AppleVerifier(),
+      ),
+    );
+
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    await persistence.recomputeUserPremiumInTx(client as never, 'u_1', {
+      now,
+      traceId: 'tr_contract',
+    });
+
+    expect(outbox).toHaveLength(1);
+    expect(validator.validate('premium.changed', outbox[0].payload)).toEqual({ valid: true });
+  });
 
   it('validates valid premium.changed and subject.deleted envelopes', () => {
     expect(

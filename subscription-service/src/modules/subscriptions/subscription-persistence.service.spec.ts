@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import { AppleVerifier } from '../verifiers/apple.verifier';
 import { FakeVerifier } from '../verifiers/fake.verifier';
+import { GooglePlayVerifier } from '../verifiers/google-play.verifier';
 import { StoreVerifierResolver } from '../verifiers/store-verifier.resolver';
 import { SubscriptionPersistenceService } from './subscription-persistence.service';
 
@@ -141,7 +142,12 @@ function createInMemoryHarness() {
   } as unknown as TransactionHelper;
 
   const config = { storeMode: 'fake' } as AppConfig;
-  const resolver = new StoreVerifierResolver(config, new FakeVerifier(), new AppleVerifier());
+  const resolver = new StoreVerifierResolver(
+    config,
+    new FakeVerifier(),
+    {} as GooglePlayVerifier,
+    new AppleVerifier(),
+  );
   const service = new SubscriptionPersistenceService(
     client as unknown as PrismaService,
     txHelper,

@@ -351,6 +351,26 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
     const appleWh = await request(app.getHttpServer()).post('/webhooks/apple').send({}).expect(501);
     expect(appleWh.body.error.code).toBe(ErrorCode.NOT_IMPLEMENTED);
 
+    await request(app.getHttpServer())
+      .post('/webhooks/google')
+      .set('X-Webhook-Secret', webhookSecret)
+      .send({})
+      .expect(400);
+
+    const ignoredWh = await request(app.getHttpServer())
+      .post('/webhooks/google')
+      .set('X-Webhook-Secret', webhookSecret)
+      .send({
+        message: {
+          messageId: 'pubsub_test_1',
+          data: Buffer.from(JSON.stringify({ testNotification: { version: '1.0' } })).toString(
+            'base64',
+          ),
+        },
+      })
+      .expect(200);
+    expect(ignoredWh.body.data).toMatchObject({ received: true, applied: false, ignored: true });
+
     const userWhJwt = await signToken('u_wh', 'user');
     await request(app.getHttpServer())
       .post('/v1/subscription/verify')

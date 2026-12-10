@@ -4,6 +4,7 @@ import { AppException } from '../../common/errors/app.exception';
 import { PurchaseStore } from '../../domain';
 import { AppleVerifier } from './apple.verifier';
 import { FakeVerifier } from './fake.verifier';
+import { GooglePlayVerifier } from './google-play.verifier';
 import { StoreVerifier } from './store-verifier.interface';
 
 @Injectable()
@@ -11,6 +12,7 @@ export class StoreVerifierResolver {
   constructor(
     private readonly config: AppConfig,
     private readonly fakeVerifier: FakeVerifier,
+    private readonly googlePlayVerifier: GooglePlayVerifier,
     private readonly appleVerifier: AppleVerifier,
   ) {}
 
@@ -19,10 +21,7 @@ export class StoreVerifierResolver {
       return this.appleVerifier;
     }
     if (store === 'google') {
-      if (this.config.storeMode === 'fake') {
-        return this.fakeVerifier;
-      }
-      throw AppException.notImplemented('Live GooglePlayVerifier will be wired in Step 3.');
+      return this.config.storeMode === 'live' ? this.googlePlayVerifier : this.fakeVerifier;
     }
     throw AppException.validationFailed('Unsupported store.');
   }
