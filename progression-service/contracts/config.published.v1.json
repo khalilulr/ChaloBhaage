@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/config.published.v1.json",
+  "title": "config.published v1",
+  "description": "Published by config-service when a config version becomes effective.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "config.published" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "config-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["version", "effective_at"],
+      "additionalProperties": true,
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "effective_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

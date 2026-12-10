@@ -1,0 +1,140 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/internal/users/{id}/progress": {
+      "get": {
+        "operationId": "InternalProgressionController_getUserProgress",
+        "summary": "Internal lookup of user progression summary",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Progression Service Internal API",
+    "description": "Internal user progression lookup endpoints.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {
+      "SkipLevelsDto": {
+        "type": "object",
+        "properties": {
+          "from_level": {
+            "type": "number",
+            "minimum": 1,
+            "example": 1
+          },
+          "levels": {
+            "type": "number",
+            "minimum": 1,
+            "example": 2
+          }
+        },
+        "required": [
+          "from_level",
+          "levels"
+        ]
+      },
+      "PutFeaturedBadgesDto": {
+        "type": "object",
+        "properties": {
+          "badge_ids": {
+            "maxItems": 3,
+            "example": [
+              "first_run",
+              "ten_km_club"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "badge_ids"
+        ]
+      },
+      "StreakFreezeDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2026-12-09",
+            "description": "Missed UTC date in YYYY-MM-DD format"
+          }
+        },
+        "required": [
+          "date"
+        ]
+      }
+    }
+  }
+}

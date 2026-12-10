@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/race.finished.v1.json",
+  "title": "race.finished v1",
+  "description": "Published by room-service when a race finishes.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "race.finished" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "room-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["room_id", "mode", "results"],
+      "additionalProperties": true,
+      "properties": {
+        "room_id": { "type": "string", "minLength": 1 },
+        "mode": { "type": "string", "enum": ["timed", "distance"] },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "member_id",
+              "subject_id",
+              "subject_type",
+              "rank",
+              "distance_m",
+              "finish_s",
+              "tied"
+            ],
+            "additionalProperties": true,
+            "properties": {
+              "member_id": { "type": "string", "minLength": 1 },
+              "subject_id": { "type": "string", "minLength": 1 },
+              "subject_type": { "type": "string", "enum": ["guest", "user"] },
+              "rank": { "type": "integer", "minimum": 1 },
+              "distance_m": { "type": "number", "minimum": 0 },
+              "finish_s": { "type": ["integer", "null"], "minimum": 0 },
+              "tied": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
