@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:unit": "jest --testPathPattern=src/.*\\.spec\\.ts$",
+    "test:integration": "jest --testPathPattern=test/.*\\.spec\\.ts$ --runInBand",
     "test:cov": "jest --coverage",
     "openapi:generate": "ts-node scripts/generate-openapi.ts",
     "openapi:check": "ts-node scripts/generate-openapi.ts --check",

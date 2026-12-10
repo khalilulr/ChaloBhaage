@@ -1,0 +1,209 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Share Service Internal API",
+    "description": "Health and internal operational endpoints.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {
+      "CreateShareDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "run",
+              "race"
+            ],
+            "example": "run"
+          },
+          "ref_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "include": {
+            "type": "array",
+            "example": [
+              "route",
+              "pace",
+              "coins"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "route",
+                "pace",
+                "coins",
+                "podium"
+              ]
+            }
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "default"
+            ],
+            "default": "default",
+            "example": "default"
+          }
+        },
+        "required": [
+          "kind",
+          "ref_id",
+          "include"
+        ]
+      },
+      "CreateShareResponseDto": {
+        "type": "object",
+        "properties": {
+          "share_id": {
+            "type": "string",
+            "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234"
+          },
+          "image_url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234/image.png"
+          }
+        },
+        "required": [
+          "share_id",
+          "url",
+          "image_url"
+        ]
+      },
+      "ShareListItemDto": {
+        "type": "object",
+        "properties": {
+          "share_id": {
+            "type": "string",
+            "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "token": {
+            "type": "string",
+            "example": "AbCdEf1234"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "run",
+              "race"
+            ],
+            "example": "run"
+          },
+          "ref_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "include": {
+            "type": "array",
+            "example": [
+              "route",
+              "pace"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "route",
+                "pace",
+                "coins",
+                "podium"
+              ]
+            }
+          },
+          "theme": {
+            "type": "string",
+            "example": "default"
+          },
+          "url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234"
+          },
+          "image_url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234/image.png"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-12-10T10:00:00.000Z",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "share_id",
+          "token",
+          "kind",
+          "ref_id",
+          "include",
+          "theme",
+          "url",
+          "image_url",
+          "created_at"
+        ]
+      },
+      "ShareListResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareListItemDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      }
+    }
+  }
+}

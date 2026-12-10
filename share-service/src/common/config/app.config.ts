@@ -1,0 +1,198 @@
+import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+const REQUIRED_VARS = [
+  'DATABASE_URL',
+  'RABBITMQ_URL',
+  'IDENTITY_JWKS_URL',
+  'INTERNAL_API_TOKEN',
+  'ACTIVITY_URL',
+  'ROOM_URL',
+] as const;
+
+const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
+  ['PORT', 3007, 1, 65535],
+  ['DB_POOL_MAX', 20, 1, 200],
+  ['CONSUMER_PREFETCH', 10, 1, 500],
+  ['OUTBOX_POLL_INTERVAL_MS', 1000, 50, 60000],
+  ['OUTBOX_BATCH_SIZE', 50, 1, 500],
+  ['PURGE_BATCH_SIZE', 100, 1, 5000],
+  ['JWKS_COOLDOWN_MS', 30000, 1000, 300000],
+  ['UPSTREAM_TIMEOUT_MS', 5000, 500, 30000],
+  ['S3_TIMEOUT_MS', 5000, 500, 30000],
+];
+
+export function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
+  const nodeEnv = String(config.NODE_ENV ?? 'development');
+
+  for (const key of REQUIRED_VARS) {
+    const val = config[key];
+    if (typeof val !== 'string' || val.trim().length === 0) {
+      throw new Error(`Missing required env var: ${key}`);
+    }
+  }
+
+  if (nodeEnv === 'production') {
+    const token = String(config.INTERNAL_API_TOKEN).trim();
+    const jwks = String(config.IDENTITY_JWKS_URL).trim();
+    const publicBase = String(config.PUBLIC_BASE_URL ?? '').trim();
+    const activityUrl = String(config.ACTIVITY_URL).trim();
+    const roomUrl = String(config.ROOM_URL).trim();
+
+    for (const [name, url] of [
+      ['IDENTITY_JWKS_URL', jwks],
+      ['PUBLIC_BASE_URL', publicBase],
+      ['ACTIVITY_URL', activityUrl],
+      ['ROOM_URL', roomUrl],
+    ]) {
+      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        throw new Error(`${name} must be a valid HTTP(S) URL in production.`);
+      }
+    }
+
+    if (token.startsWith('change-me') || token.length < 16) {
+      throw new Error('INTERNAL_API_TOKEN must be a strong non-default secret in production.');
+    }
+
+    for (const s3Key of ['S3_ACCESS_KEY', 'S3_SECRET_KEY'] as const) {
+      const val = config[s3Key];
+      if (typeof val !== 'string' || val.trim().length === 0) {
+        throw new Error(`Missing required env var in production: ${s3Key}`);
+      }
+    }
+  }
+
+  for (const [key, fallback, min, max] of NUMERIC_BOUNDS) {
+    const raw = config[key];
+    if (raw === undefined || raw === '') {
+      config[key] = String(fallback);
+      continue;
+    }
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+      throw new Error(`Invalid numeric env var ${key}: expected integer in [${min}, ${max}]`);
+    }
+  }
+
+  if (!config.PUBLIC_BASE_URL || String(config.PUBLIC_BASE_URL).trim().length === 0) {
+    config.PUBLIC_BASE_URL = 'http://localhost:3007';
+  }
+  if (!config.S3_BUCKET || String(config.S3_BUCKET).trim().length === 0) {
+    config.S3_BUCKET = 'chalobhaage-cards';
+  }
+  if (!config.S3_REGION || String(config.S3_REGION).trim().length === 0) {
+    config.S3_REGION = 'us-east-1';
+  }
+
+  return config;
+}
+
+@Injectable()
+export class AppConfig {
+  constructor(private readonly config: ConfigService) {}
+
+  get port(): number {
+    return Number(this.config.get<string>('PORT', '3007'));
+  }
+
+  get nodeEnv(): string {
+    return this.config.get<string>('NODE_ENV', 'development');
+  }
+
+  get logLevel(): string {
+    return this.config.get<string>('LOG_LEVEL', 'info');
+  }
+
+  get databaseUrl(): string {
+    return this.config.getOrThrow<string>('DATABASE_URL');
+  }
+
+  get dbPoolMax(): number {
+    return Number(this.config.get<string>('DB_POOL_MAX', '20'));
+  }
+
+  get rabbitmqUrl(): string {
+    return this.config.getOrThrow<string>('RABBITMQ_URL');
+  }
+
+  get identityJwksUrl(): string {
+    return this.config.getOrThrow<string>('IDENTITY_JWKS_URL');
+  }
+
+  get jwksCooldownMs(): number {
+    return Number(this.config.get<string>('JWKS_COOLDOWN_MS', '30000'));
+  }
+
+  get internalApiToken(): string {
+    return this.config.getOrThrow<string>('INTERNAL_API_TOKEN');
+  }
+
+  get activityUrl(): string {
+    return this.config.getOrThrow<string>('ACTIVITY_URL').replace(/\/+$/, '');
+  }
+
+  get roomUrl(): string {
+    return this.config.getOrThrow<string>('ROOM_URL').replace(/\/+$/, '');
+  }
+
+  get publicBaseUrl(): string {
+    return this.config.get<string>('PUBLIC_BASE_URL', 'http://localhost:3007').replace(/\/+$/, '');
+  }
+
+  get upstreamTimeoutMs(): number {
+    return Number(this.config.get<string>('UPSTREAM_TIMEOUT_MS', '5000'));
+  }
+
+  get s3Endpoint(): string | undefined {
+    const val = this.config.get<string>('S3_ENDPOINT');
+    return val && val.trim().length > 0 ? val.trim() : undefined;
+  }
+
+  get s3Region(): string {
+    return this.config.get<string>('S3_REGION', 'us-east-1');
+  }
+
+  get s3Bucket(): string {
+    return this.config.get<string>('S3_BUCKET', 'chalobhaage-cards');
+  }
+
+  get s3AccessKey(): string {
+    return this.config.get<string>('S3_ACCESS_KEY', 'minioadmin');
+  }
+
+  get s3SecretKey(): string {
+    return this.config.get<string>('S3_SECRET_KEY', 'minioadmin');
+  }
+
+  get s3TimeoutMs(): number {
+    return Number(this.config.get<string>('S3_TIMEOUT_MS', '5000'));
+  }
+
+  get consumerPrefetch(): number {
+    return Number(this.config.get<string>('CONSUMER_PREFETCH', '10'));
+  }
+
+  get outboxPollIntervalMs(): number {
+    return Number(this.config.get<string>('OUTBOX_POLL_INTERVAL_MS', '1000'));
+  }
+
+  get outboxBatchSize(): number {
+    return Number(this.config.get<string>('OUTBOX_BATCH_SIZE', '50'));
+  }
+
+  get purgeBatchSize(): number {
+    return Number(this.config.get<string>('PURGE_BATCH_SIZE', '100'));
+  }
+
+  get retryDelaysMs(): number[] {
+    const raw = this.config.get<string>('RETRY_DELAYS_MS');
+    if (!raw || raw.trim().length === 0) {
+      return [1_000, 5_000, 15_000, 60_000, 60_000];
+    }
+    const parsed = raw
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return parsed.length > 0 ? parsed : [1_000, 5_000, 15_000, 60_000, 60_000];
+  }
+}
