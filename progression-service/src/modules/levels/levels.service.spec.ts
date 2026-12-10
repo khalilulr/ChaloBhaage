@@ -7,6 +7,7 @@ import { ConfigCacheService } from '../../common/config/config-cache.service';
 import { ProgressionConfig } from '../../common/config/progression-config.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
+import { AccountMergeService } from '../events/account-merge.service';
 import { ContractValidatorService } from '../events/contract-validator.service';
 import { ProcessedEventsService } from '../events/processed-events.service';
 import {
@@ -14,6 +15,8 @@ import {
   ProgressionEventsHandler,
   RetryableEventError,
 } from '../events/progression-events.handler';
+import { SubjectPurgeService } from '../events/subject-purge.service';
+import { ProgressionService } from '../progression/progression.service';
 import { AccessCacheService } from './access-cache.service';
 import { LevelsService } from './levels.service';
 
@@ -344,12 +347,21 @@ describe('Step 1 ProgressionEventsHandler & AccessCacheService', () => {
       accessCache,
       contracts,
     );
+    const progressionStub = {
+      processActivityProgressionInTx: async () => undefined,
+      processRaceFinishedInTx: async () => undefined,
+      addStreakFreezeInTx: async () => undefined,
+    } as unknown as ProgressionService;
     const handler = new ProgressionEventsHandler(
+      appConfig,
       contracts,
       processedEvents,
       levelsService,
       accessCache,
       configCache,
+      progressionStub,
+      new AccountMergeService(contracts),
+      new SubjectPurgeService(db.txHelper as unknown as TransactionHelper),
     );
     return { db, configCache, handler };
   }

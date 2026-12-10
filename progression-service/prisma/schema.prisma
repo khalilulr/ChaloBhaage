@@ -172,3 +172,19 @@ model ProcessedEvent {
 
   @@map("processed_events")
 }
+
+model UserActivityDay {
+  user_id    String
+  day        String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([user_id, day])
+  @@map("user_activity_days")
+}
+
+model MergeAck {
+  merge_id String   @id
+  acked_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("merge_acks")
+}

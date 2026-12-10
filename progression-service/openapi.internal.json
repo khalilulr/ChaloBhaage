@@ -33,6 +33,38 @@
           "health"
         ]
       }
+    },
+    "/internal/users/{id}/progress": {
+      "get": {
+        "operationId": "InternalProgressionController_getUserProgress",
+        "summary": "Internal lookup of user progression summary",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -69,6 +101,38 @@
         "required": [
           "from_level",
           "levels"
+        ]
+      },
+      "PutFeaturedBadgesDto": {
+        "type": "object",
+        "properties": {
+          "badge_ids": {
+            "maxItems": 3,
+            "example": [
+              "first_run",
+              "ten_km_club"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "badge_ids"
+        ]
+      },
+      "StreakFreezeDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "example": "2026-12-09",
+            "description": "Missed UTC date in YYYY-MM-DD format"
+          }
+        },
+        "required": [
+          "date"
         ]
       }
     }

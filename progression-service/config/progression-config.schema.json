@@ -65,6 +65,34 @@
             }
           ]
         },
+        "reference_pace_bands": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "run": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["max_distance_m", "reference_pace"],
+                "properties": {
+                  "max_distance_m": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+                  "reference_pace": { "type": "number", "exclusiveMinimum": 0 }
+                }
+              }
+            },
+            "walk": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["max_distance_m", "reference_pace"],
+                "properties": {
+                  "max_distance_m": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+                  "reference_pace": { "type": "number", "exclusiveMinimum": 0 }
+                }
+              }
+            }
+          }
+        },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
         "max_drop": { "type": "number", "minimum": 0 },
         "max_gain": { "type": "number", "minimum": 0 },
@@ -98,29 +126,53 @@
           "name": { "type": "string" },
           "description": { "type": "string" },
           "rule": {
-            "type": "object",
-            "required": ["metric", "op", "value"],
-            "additionalProperties": true,
-            "properties": {
-              "metric": {
-                "type": "string",
-                "enum": [
-                  "runs",
-                  "walks",
-                  "total_km",
-                  "longest_run_m",
-                  "best_km_s",
-                  "races_finished",
-                  "race_wins",
-                  "levels_cleared",
-                  "current_level",
-                  "streak_days",
-                  "longest_streak_days"
-                ]
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["type", "value"],
+                "additionalProperties": true,
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "single_run_distance_gte",
+                      "total_km_gte",
+                      "runs_count_gte",
+                      "streak_days_gte",
+                      "levels_cleared_gte",
+                      "races_finished_gte",
+                      "race_wins_gte"
+                    ]
+                  },
+                  "value": { "type": "number" }
+                }
               },
-              "op": { "type": "string", "enum": ["gte", "lte"] },
-              "value": { "type": "number" }
-            }
+              {
+                "type": "object",
+                "required": ["metric", "op", "value"],
+                "additionalProperties": true,
+                "properties": {
+                  "metric": {
+                    "type": "string",
+                    "enum": [
+                      "runs",
+                      "walks",
+                      "total_km",
+                      "longest_run_m",
+                      "best_km_s",
+                      "races_finished",
+                      "race_wins",
+                      "levels_cleared",
+                      "current_level",
+                      "streak_days",
+                      "longest_streak_days"
+                    ]
+                  },
+                  "op": { "type": "string", "enum": ["gte", "lte"] },
+                  "value": { "type": "number" }
+                }
+              }
+            ]
           }
         }
       }

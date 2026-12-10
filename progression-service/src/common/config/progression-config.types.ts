@@ -12,10 +12,19 @@ export interface LevelConfig {
   skippable: boolean;
 }
 
+export interface ReferencePaceBand {
+  max_distance_m: number | null;
+  reference_pace: number;
+}
+
 export interface RatingConfig {
   start_rating: number;
   k: number;
   reference_pace: number | { run: number; walk: number };
+  reference_pace_bands?: {
+    run?: ReferencePaceBand[];
+    walk?: ReferencePaceBand[];
+  };
   alpha: number;
   max_drop: number;
   max_gain: number;
@@ -30,6 +39,15 @@ export interface TierConfig {
   min_levels_cleared: number;
 }
 
+export type BadgeRuleType =
+  | 'single_run_distance_gte'
+  | 'total_km_gte'
+  | 'runs_count_gte'
+  | 'streak_days_gte'
+  | 'levels_cleared_gte'
+  | 'races_finished_gte'
+  | 'race_wins_gte';
+
 export type BadgeMetric =
   | 'runs'
   | 'walks'
@@ -43,11 +61,16 @@ export type BadgeMetric =
   | 'streak_days'
   | 'longest_streak_days';
 
-export interface BadgeRuleConfig {
-  metric: BadgeMetric;
-  op: 'gte' | 'lte';
-  value: number;
-}
+export type BadgeRuleConfig =
+  | {
+      type: BadgeRuleType;
+      value: number;
+    }
+  | {
+      metric: BadgeMetric;
+      op: 'gte' | 'lte';
+      value: number;
+    };
 
 export interface BadgeConfig {
   id: string;

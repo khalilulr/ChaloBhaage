@@ -57,6 +57,17 @@
     "start_rating": 1200,
     "k": 250,
     "reference_pace": { "run": 360, "walk": 720 },
+    "reference_pace_bands": {
+      "run": [
+        { "max_distance_m": 3000, "reference_pace": 330 },
+        { "max_distance_m": 10000, "reference_pace": 360 },
+        { "max_distance_m": null, "reference_pace": 390 }
+      ],
+      "walk": [
+        { "max_distance_m": 3000, "reference_pace": 690 },
+        { "max_distance_m": null, "reference_pace": 720 }
+      ]
+    },
     "alpha": 0.25,
     "max_drop": 50,
     "max_gain": 75,
@@ -78,25 +89,43 @@
       "id": "first_run",
       "name": "First Run",
       "description": "Complete 1 verified run",
-      "rule": { "metric": "runs", "op": "gte", "value": 1 }
+      "rule": { "type": "runs_count_gte", "value": 1 }
+    },
+    {
+      "id": "long_run_5k",
+      "name": "5K Finisher",
+      "description": "Complete a single run of at least 5000 meters",
+      "rule": { "type": "single_run_distance_gte", "value": 5000 }
     },
     {
       "id": "ten_km_club",
       "name": "10K Club",
       "description": "Cover 10 total km",
-      "rule": { "metric": "total_km", "op": "gte", "value": 10 }
+      "rule": { "type": "total_km_gte", "value": 10 }
     },
     {
       "id": "streak_7",
       "name": "7-Day Streak",
       "description": "Maintain a 7-day active streak",
-      "rule": { "metric": "streak_days", "op": "gte", "value": 7 }
+      "rule": { "type": "streak_days_gte", "value": 7 }
+    },
+    {
+      "id": "level_5_cleared",
+      "name": "Level 5 Clear",
+      "description": "Clear 5 levels",
+      "rule": { "type": "levels_cleared_gte", "value": 5 }
+    },
+    {
+      "id": "first_race",
+      "name": "Race Finisher",
+      "description": "Finish a multiplayer race",
+      "rule": { "type": "races_finished_gte", "value": 1 }
     },
     {
       "id": "first_race_win",
       "name": "Race Winner",
       "description": "Win a multiplayer race",
-      "rule": { "metric": "race_wins", "op": "gte", "value": 1 }
+      "rule": { "type": "race_wins_gte", "value": 1 }
     }
   ]
 }

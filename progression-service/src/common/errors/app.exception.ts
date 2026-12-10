@@ -81,4 +81,15 @@ export class AppException extends HttpException {
   static serviceUnavailable(message = 'Upstream dependency unavailable.'): AppException {
     return new AppException(ErrorCode.SERVICE_UNAVAILABLE, message);
   }
+
+  static badgeNotEarned(badgeId: string): AppException {
+    return new AppException(
+      ErrorCode.BADGE_NOT_EARNED,
+      `Badge "${badgeId}" has not been earned by this user.`,
+    );
+  }
+
+  static noFreezesAvailable(): AppException {
+    return new AppException(ErrorCode.NO_FREEZES_AVAILABLE, 'No streak freezes available.');
+  }
 }
