@@ -57,3 +57,10 @@ export function decideLiveMode(activeMembers: readonly { subjectType: SubjectTyp
 export function computeGoAt(now: Date, countdownMs = COUNTDOWN_MS): Date {
   return new Date(now.getTime() + countdownMs);
 }
+
+export function deriveRoomStatus(status: RoomStatus, goAt: Date | null, now: Date): RoomStatus {
+  if (status === 'countdown' && goAt !== null && now.getTime() >= goAt.getTime()) {
+    return 'live';
+  }
+  return status;
+}

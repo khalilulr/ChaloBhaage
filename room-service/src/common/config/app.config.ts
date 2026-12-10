@@ -16,9 +16,15 @@ const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
   ['OUTBOX_POLL_INTERVAL_MS', 1000, 50, 60000],
   ['OUTBOX_BATCH_SIZE', 50, 1, 500],
   ['JWKS_COOLDOWN_MS', 30000, 1000, 300000],
+  ['IDENTITY_TIMEOUT_MS', 5000, 500, 30000],
   ['DISCONNECT_HOLD_S', 30, 5, 300],
   ['TIE_WINDOW_M', 10, 0, 1000],
   ['ROOM_RETENTION_DAYS', 30, 1, 365],
+];
+
+const DEFAULT_NOTICE_LINES = [
+  'Live rooms share your real-time progress with other participants.',
+  'Guest participants restrict the room to results-only mode.',
 ];
 
 export function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
@@ -64,9 +70,6 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
   if (!config.ROOM_NOTICE_VERSION || String(config.ROOM_NOTICE_VERSION).trim().length === 0) {
     config.ROOM_NOTICE_VERSION = '1';
   }
-  if (!config.ROOM_NOTICE_TEXT || String(config.ROOM_NOTICE_TEXT).trim().length === 0) {
-    config.ROOM_NOTICE_TEXT = 'Live rooms share your real-time progress with other participants.';
-  }
 
   return config;
 }
@@ -107,12 +110,17 @@ export class AppConfig {
     return this.config.getOrThrow<string>('IDENTITY_JWKS_URL');
   }
 
-  get identityBaseUrl(): string {
-    const explicit = this.config.get<string>('IDENTITY_BASE_URL');
+  get identityUrl(): string {
+    const explicit =
+      this.config.get<string>('IDENTITY_URL') ?? this.config.get<string>('IDENTITY_BASE_URL');
     if (explicit && explicit.trim().length > 0) {
       return explicit.trim().replace(/\/+$/, '');
     }
     return new URL(this.identityJwksUrl).origin;
+  }
+
+  get identityTimeoutMs(): number {
+    return Number(this.config.get<string>('IDENTITY_TIMEOUT_MS', '5000'));
   }
 
   get jwksCooldownMs(): number {
@@ -131,11 +139,27 @@ export class AppConfig {
     return this.config.get<string>('ROOM_NOTICE_VERSION', '1');
   }
 
-  get roomNoticeText(): string {
-    return this.config.get<string>(
-      'ROOM_NOTICE_TEXT',
-      'Live rooms share your real-time progress with other participants.',
-    );
+  get roomNoticeLines(): string[] {
+    const raw = this.config.get<string>('ROOM_NOTICE_LINES');
+    if (!raw || raw.trim().length === 0) {
+      return [...DEFAULT_NOTICE_LINES];
+    }
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string' && x.length > 0)) {
+          return parsed;
+        }
+      } catch {
+        // fall through to pipe-delimited parsing
+      }
+    }
+    const lines = trimmed
+      .split('|')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    return lines.length > 0 ? lines : [...DEFAULT_NOTICE_LINES];
   }
 
   get disconnectHoldS(): number {

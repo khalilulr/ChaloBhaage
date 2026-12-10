@@ -3,6 +3,7 @@ import {
   canStartRoom,
   computeGoAt,
   decideLiveMode,
+  deriveRoomStatus,
   selectNextHost,
   validateSlotUpdate,
 } from './lobby-rules';
@@ -99,5 +100,14 @@ describe('lobby-rules domain', () => {
     const goAt = computeGoAt(now);
     expect(goAt.getTime() - now.getTime()).toBe(COUNTDOWN_MS);
     expect(goAt.toISOString()).toBe('2026-12-10T10:00:05.000Z');
+  });
+
+  it('derives live status from clock when countdown go_at has elapsed', () => {
+    const goAt = new Date('2026-12-10T10:00:05.000Z');
+    expect(deriveRoomStatus('countdown', goAt, new Date('2026-12-10T10:00:04.999Z'))).toBe(
+      'countdown',
+    );
+    expect(deriveRoomStatus('countdown', goAt, new Date('2026-12-10T10:00:05.000Z'))).toBe('live');
+    expect(deriveRoomStatus('lobby', goAt, new Date('2026-12-10T10:00:10.000Z'))).toBe('lobby');
   });
 });

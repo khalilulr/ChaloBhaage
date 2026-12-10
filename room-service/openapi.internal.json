@@ -1,0 +1,137 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + Redis + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Room Service Internal API",
+    "description": "Internal room results and health endpoints.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {
+      "CreateRoomDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "timed",
+              "distance"
+            ],
+            "example": "distance"
+          },
+          "target_value": {
+            "type": "number",
+            "description": "Target meters (distance) or seconds (timed)",
+            "minimum": 1,
+            "example": 5000
+          },
+          "slots": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 20,
+            "example": 4
+          },
+          "host_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Aarav"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Aarav"
+          }
+        },
+        "required": [
+          "mode",
+          "target_value",
+          "slots"
+        ]
+      },
+      "JoinRoomDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Meera"
+          },
+          "accepted_notice_version": {
+            "type": "string",
+            "example": "1"
+          },
+          "device_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "name",
+          "accepted_notice_version"
+        ]
+      },
+      "UpdateRoomDto": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 20,
+            "example": 3
+          }
+        },
+        "required": [
+          "slots"
+        ]
+      }
+    }
+  }
+}

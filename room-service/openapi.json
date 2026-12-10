@@ -1,0 +1,419 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + Redis + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/v1/rooms": {
+      "post": {
+        "operationId": "RoomsController_createRoom",
+        "summary": "Create a race room (signed-in users only)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoomDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Room created with host as first member"
+          },
+          "403": {
+            "description": "Guests cannot create rooms (ACCOUNT_REQUIRED)"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/by-code/{code}": {
+      "get": {
+        "operationId": "RoomsController_getRoomByCode",
+        "summary": "Public room summary by share code (no member data)",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public room metadata and notice"
+          },
+          "404": {
+            "description": "Room not found"
+          }
+        },
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/v1/rooms/{code}/join": {
+      "post": {
+        "operationId": "RoomsController_joinRoom",
+        "summary": "Join a room as user, guest, or unauthenticated (mints guest_token)",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRoomDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Joined room"
+          },
+          "409": {
+            "description": "ROOM_FULL, ROOM_LOCKED, or NAME_TAKEN"
+          },
+          "422": {
+            "description": "NOTICE_NOT_ACCEPTED or validation error"
+          }
+        },
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/v1/rooms/{id}": {
+      "get": {
+        "operationId": "RoomsController_getRoom",
+        "summary": "Get room lobby/state details (members only, 404 for others)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Room state and member list"
+          },
+          "404": {
+            "description": "Room not found or caller is not a member"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "RoomsController_updateRoom",
+        "summary": "Update room slots in lobby (host only)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoomDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Room slots updated"
+          },
+          "403": {
+            "description": "Only host can update room"
+          },
+          "409": {
+            "description": "SLOTS_BELOW_JOINED or ROOM_LOCKED"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/{id}/members/{member_id}": {
+      "delete": {
+        "operationId": "RoomsController_removeMember",
+        "summary": "Remove a member in lobby (host only, not self)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "member_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Member removed"
+          },
+          "403": {
+            "description": "Only host can remove members"
+          },
+          "422": {
+            "description": "CANNOT_REMOVE_SELF"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/{id}/leave": {
+      "post": {
+        "operationId": "RoomsController_leaveRoom",
+        "summary": "Leave a room (hands over host if host leaves)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Left room"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/{id}/start": {
+      "post": {
+        "operationId": "RoomsController_startRoom",
+        "summary": "Start countdown (host only, when can_start is true)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Countdown started with go_at and live_mode"
+          },
+          "403": {
+            "description": "Only host can start room"
+          },
+          "409": {
+            "description": "ROOM_NOT_FULL or ROOM_LOCKED"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Room Service Public API",
+    "description": "Live and results-only race rooms, lobby management, and results.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {
+      "CreateRoomDto": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "timed",
+              "distance"
+            ],
+            "example": "distance"
+          },
+          "target_value": {
+            "type": "number",
+            "description": "Target meters (distance) or seconds (timed)",
+            "minimum": 1,
+            "example": 5000
+          },
+          "slots": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 20,
+            "example": 4
+          },
+          "host_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Aarav"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Aarav"
+          }
+        },
+        "required": [
+          "mode",
+          "target_value",
+          "slots"
+        ]
+      },
+      "JoinRoomDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Meera"
+          },
+          "accepted_notice_version": {
+            "type": "string",
+            "example": "1"
+          },
+          "device_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "name",
+          "accepted_notice_version"
+        ]
+      },
+      "UpdateRoomDto": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 20,
+            "example": 3
+          }
+        },
+        "required": [
+          "slots"
+        ]
+      }
+    }
+  }
+}

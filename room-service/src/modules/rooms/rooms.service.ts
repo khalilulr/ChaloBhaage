@@ -1,0 +1,786 @@
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Interval } from '@nestjs/schedule';
+import { Member, Prisma, Room } from '@prisma/client';
+import { AppConfig } from '../../common/config/app.config';
+import { RequestSubject } from '../../common/decorators/current-subject.decorator';
+import { AppException } from '../../common/errors/app.exception';
+import { JwtVerifierService } from '../../common/guards/jwt-verifier.service';
+import {
+  generateGuestDeviceId,
+  generateMemberId,
+  generateRoomId,
+} from '../../common/ids/generate-id';
+import {
+  COUNTDOWN_MS,
+  LiveMode,
+  ROOM_PALETTE,
+  RoomMode,
+  RoomStatus,
+  SubjectType,
+  buildRoomLink,
+  canStartRoom,
+  computeGoAt,
+  decideLiveMode,
+  deriveRoomStatus,
+  generateRoomCode,
+  isNameTaken,
+  isValidRoomCode,
+  normalizeRoomCode,
+  pickNextColor,
+  selectNextHost,
+  validateMemberName,
+  validateSlotUpdate,
+} from '../../domain';
+import { PrismaService } from '../../prisma/prisma.service';
+import { TransactionHelper } from '../../prisma/transaction.helper';
+import {
+  ROOM_REDIS_FINISH_TTL_S,
+  RedisRoomStateSnapshot,
+  RedisService,
+} from '../../redis/redis.service';
+import { CreateRoomDto, JoinRoomDto, UpdateRoomDto } from './dto/room.dto';
+import { IdentityClientService } from './identity-client.service';
+
+interface LockedRoomRow {
+  id: string;
+  code: string;
+  host_member_id: string | null;
+  mode: string;
+  target_value: number;
+  slots: number;
+  status: string;
+  live_mode: string | null;
+  go_at: Date | null;
+  created_by: string;
+  created_at: Date;
+  finished_at: Date | null;
+}
+
+const MAX_CODE_RETRIES = 5;
+
+function isPrismaUniqueError(err: unknown, constraintHint?: string): boolean {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') {
+    return false;
+  }
+  if (!constraintHint) return true;
+  const target = err.meta?.target;
+  if (Array.isArray(target)) {
+    return target.some((t) => String(t).includes(constraintHint));
+  }
+  if (typeof target === 'string') {
+    return target.includes(constraintHint);
+  }
+  return err.message.includes(constraintHint);
+}
+
+@Injectable()
+export class RoomsService implements OnModuleDestroy {
+  private readonly logger = new Logger(RoomsService.name);
+  private readonly countdownTimers = new Map<string, NodeJS.Timeout>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly txHelper: TransactionHelper,
+    private readonly redis: RedisService,
+    private readonly config: AppConfig,
+    private readonly jwtVerifier: JwtVerifierService,
+    private readonly identityClient: IdentityClientService,
+  ) {}
+
+  onModuleDestroy(): void {
+    for (const timer of this.countdownTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.countdownTimers.clear();
+  }
+
+  async createRoom(subject: RequestSubject, dto: CreateRoomDto) {
+    const rawHostName = dto.host_name ?? dto.name ?? 'Host';
+    const nameCheck = validateMemberName(rawHostName);
+    if (!nameCheck.valid) {
+      throw AppException.validationFailed(nameCheck.reason, [
+        { field: 'host_name', rule: 'LENGTH', message: nameCheck.reason },
+      ]);
+    }
+
+    for (let attempt = 0; attempt < MAX_CODE_RETRIES; attempt++) {
+      const roomId = generateRoomId();
+      const memberId = generateMemberId();
+      const code = generateRoomCode();
+
+      try {
+        const created = await this.txHelper.runInTransaction(async (tx) => {
+          const room = await tx.room.create({
+            data: {
+              id: roomId,
+              code,
+              host_member_id: memberId,
+              mode: dto.mode,
+              target_value: dto.target_value,
+              slots: dto.slots,
+              status: 'lobby',
+              live_mode: null,
+              go_at: null,
+              created_by: subject.sub,
+            },
+          });
+
+          const hostMember = await tx.member.create({
+            data: {
+              id: memberId,
+              room_id: roomId,
+              subject_id: subject.sub,
+              subject_type: subject.sub_type,
+              name: nameCheck.name,
+              color: ROOM_PALETTE[0],
+              premium: subject.premium,
+            },
+          });
+
+          return { room, members: [hostMember] };
+        });
+
+        await this.syncRedisState(created.room, created.members);
+
+        return {
+          room_id: created.room.id,
+          code: created.room.code,
+          link: buildRoomLink(this.config.publicBaseUrl, created.room.code),
+          status: created.room.status as RoomStatus,
+          member_id: memberId,
+        };
+      } catch (err) {
+        if (isPrismaUniqueError(err, 'code') && attempt < MAX_CODE_RETRIES - 1) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw new Error('Failed to generate a unique room code after retries.');
+  }
+
+  async getRoomByCode(rawCode: string) {
+    const code = normalizeRoomCode(rawCode);
+    if (!isValidRoomCode(code)) {
+      throw AppException.notFound('Room');
+    }
+
+    const room = await this.prisma.room.findUnique({
+      where: { code },
+      include: {
+        members: {
+          where: { left_at: null, removed: false },
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+
+    if (!room) {
+      throw AppException.notFound('Room');
+    }
+
+    const now = new Date();
+    const effectiveStatus = await this.reconcileClockStatus(room, room.members, now);
+    const hostMember = room.members.find((m) => m.id === room.host_member_id);
+
+    return {
+      mode: room.mode as RoomMode,
+      target_value: room.target_value,
+      slots: room.slots,
+      joined: room.members.length,
+      host_name: hostMember?.name ?? null,
+      status: effectiveStatus,
+      notice: {
+        version: this.config.roomNoticeVersion,
+        lines: this.config.roomNoticeLines,
+      },
+    };
+  }
+
+  async joinRoom(rawCode: string, rawAuthHeader: string | string[] | undefined, dto: JoinRoomDto) {
+    if (dto.accepted_notice_version !== this.config.roomNoticeVersion) {
+      throw AppException.noticeNotAccepted(this.config.roomNoticeVersion);
+    }
+
+    const nameCheck = validateMemberName(dto.name);
+    if (!nameCheck.valid) {
+      throw AppException.validationFailed(nameCheck.reason, [
+        { field: 'name', rule: 'LENGTH', message: nameCheck.reason },
+      ]);
+    }
+
+    const code = normalizeRoomCode(rawCode);
+    if (!isValidRoomCode(code)) {
+      throw AppException.notFound('Room');
+    }
+
+    let subject: RequestSubject;
+    let guestToken: string | undefined;
+
+    const bearerToken = this.jwtVerifier.extractBearerToken(rawAuthHeader);
+    if (bearerToken) {
+      subject = await this.jwtVerifier.verifyToken(bearerToken);
+    } else {
+      const deviceId = dto.device_id ?? generateGuestDeviceId();
+      const guest = await this.identityClient.createGuest(deviceId);
+      subject = {
+        sub: guest.guestId,
+        sub_type: 'guest',
+        premium: false,
+      };
+      guestToken = guest.accessToken;
+    }
+
+    try {
+      const result = await this.txHelper.runInTransaction(async (tx) => {
+        const room = await this.lockRoomByCode(tx, code);
+        if (!room) {
+          throw AppException.notFound('Room');
+        }
+
+        const now = new Date();
+        const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, now);
+        if (effectiveStatus !== 'lobby') {
+          throw AppException.roomLocked('Room is no longer in lobby.');
+        }
+
+        const allMembers = await tx.member.findMany({
+          where: { room_id: room.id },
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        });
+
+        const wasRemoved = allMembers.some((m) => m.subject_id === subject.sub && m.removed);
+        if (wasRemoved) {
+          throw AppException.forbidden('You were removed from this room.');
+        }
+
+        const activeMembers = allMembers.filter((m) => m.left_at === null && !m.removed);
+        const alreadyActive = activeMembers.find((m) => m.subject_id === subject.sub);
+        if (alreadyActive) {
+          return {
+            room,
+            member: alreadyActive,
+            activeMembers,
+          };
+        }
+
+        if (activeMembers.length >= room.slots) {
+          throw AppException.roomFull();
+        }
+
+        if (
+          isNameTaken(
+            nameCheck.name,
+            activeMembers.map((m) => m.name),
+          )
+        ) {
+          throw AppException.nameTaken();
+        }
+
+        const color = pickNextColor(
+          activeMembers.map((m) => m.color),
+          activeMembers.length,
+        );
+
+        const member = await tx.member.create({
+          data: {
+            id: generateMemberId(),
+            room_id: room.id,
+            subject_id: subject.sub,
+            subject_type: subject.sub_type,
+            name: nameCheck.name,
+            color,
+            premium: subject.premium,
+          },
+        });
+
+        return {
+          room,
+          member,
+          activeMembers: [...activeMembers, member],
+        };
+      });
+
+      await this.syncRedisState(result.room, result.activeMembers);
+
+      const joined = result.activeMembers.length;
+      return {
+        room_id: result.room.id,
+        code: result.room.code,
+        member_id: result.member.id,
+        name: result.member.name,
+        color: result.member.color,
+        is_host: result.member.id === result.room.host_member_id,
+        is_guest: result.member.subject_type === 'guest',
+        joined,
+        slots: result.room.slots,
+        can_start: canStartRoom(joined, result.room.slots, result.room.status as RoomStatus),
+        status: result.room.status as RoomStatus,
+        ...(guestToken ? { guest_token: guestToken } : {}),
+      };
+    } catch (err) {
+      if (isPrismaUniqueError(err, 'name')) {
+        throw AppException.nameTaken();
+      }
+      throw err;
+    }
+  }
+
+  async getRoom(roomId: string, subject: RequestSubject) {
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: {
+        members: {
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+
+    if (!room) {
+      throw AppException.notFound('Room');
+    }
+
+    const now = new Date();
+    const activeMembers = room.members.filter((m) => m.left_at === null && !m.removed);
+    const effectiveStatus = await this.reconcileClockStatus(room, activeMembers, now);
+
+    const callerCanRead = room.members.some((m) => {
+      if (m.subject_id !== subject.sub || m.removed) {
+        return false;
+      }
+      if (effectiveStatus === 'lobby' || effectiveStatus === 'cancelled') {
+        return m.left_at === null;
+      }
+      return m.left_at === null || (room.go_at !== null && m.left_at >= room.go_at);
+    });
+
+    if (!callerCanRead) {
+      throw AppException.notFound('Room');
+    }
+
+    const joined = activeMembers.length;
+    const waitingCount = Math.max(0, room.slots - joined);
+    const guestCount = activeMembers.filter((m) => m.subject_type === 'guest').length;
+
+    return {
+      room_id: room.id,
+      code: room.code,
+      link: buildRoomLink(this.config.publicBaseUrl, room.code),
+      mode: room.mode as RoomMode,
+      target_value: room.target_value,
+      status: effectiveStatus,
+      live_mode: room.live_mode as LiveMode | null,
+      go_at: room.go_at ? room.go_at.toISOString() : null,
+      server_time: now.toISOString(),
+      members: activeMembers.map((m) => ({
+        id: m.id,
+        name: m.name,
+        color: m.color,
+        is_host: m.id === room.host_member_id,
+        is_guest: m.subject_type === 'guest',
+      })),
+      waiting_slots: Array.from({ length: waitingCount }, () => ({ state: 'waiting' as const })),
+      joined,
+      slots: room.slots,
+      can_start: canStartRoom(joined, room.slots, effectiveStatus),
+      live_mode_if_started_now: decideLiveMode(
+        activeMembers.map((m) => ({ subjectType: m.subject_type as SubjectType })),
+      ),
+      guest_count: guestCount,
+    };
+  }
+
+  async updateRoom(roomId: string, subject: RequestSubject, dto: UpdateRoomDto) {
+    const result = await this.txHelper.runInTransaction(async (tx) => {
+      const room = await this.lockRoomById(tx, roomId);
+      if (!room) {
+        throw AppException.notFound('Room');
+      }
+
+      const activeMembers = await tx.member.findMany({
+        where: { room_id: room.id, left_at: null, removed: false },
+        orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+      });
+
+      const caller = activeMembers.find((m) => m.subject_id === subject.sub);
+      if (!caller) {
+        throw AppException.notFound('Room');
+      }
+      if (caller.id !== room.host_member_id) {
+        throw AppException.forbidden('Only the host can update room settings.');
+      }
+
+      const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, new Date());
+      if (effectiveStatus !== 'lobby') {
+        throw AppException.roomLocked('Room settings cannot be changed after start.');
+      }
+
+      const slotCheck = validateSlotUpdate(dto.slots, activeMembers.length);
+      if (!slotCheck.valid) {
+        if (slotCheck.code === 'SLOTS_BELOW_JOINED') {
+          throw AppException.slotsBelowJoined(activeMembers.length);
+        }
+        throw AppException.validationFailed(slotCheck.reason);
+      }
+
+      const updatedRoom = await tx.room.update({
+        where: { id: room.id },
+        data: { slots: dto.slots },
+      });
+
+      return { room: updatedRoom, activeMembers };
+    });
+
+    await this.syncRedisState(result.room, result.activeMembers);
+
+    const joined = result.activeMembers.length;
+    return {
+      room_id: result.room.id,
+      slots: result.room.slots,
+      joined,
+      can_start: canStartRoom(joined, result.room.slots, result.room.status as RoomStatus),
+      status: result.room.status as RoomStatus,
+    };
+  }
+
+  async removeMember(roomId: string, targetMemberId: string, subject: RequestSubject) {
+    const result = await this.txHelper.runInTransaction(async (tx) => {
+      const room = await this.lockRoomById(tx, roomId);
+      if (!room) {
+        throw AppException.notFound('Room');
+      }
+
+      const activeMembers = await tx.member.findMany({
+        where: { room_id: room.id, left_at: null, removed: false },
+        orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+      });
+
+      const caller = activeMembers.find((m) => m.subject_id === subject.sub);
+      if (!caller) {
+        throw AppException.notFound('Room');
+      }
+      if (caller.id !== room.host_member_id) {
+        throw AppException.forbidden('Only the host can remove members.');
+      }
+
+      const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, new Date());
+      if (effectiveStatus !== 'lobby') {
+        throw AppException.roomLocked('Members cannot be removed after start.');
+      }
+
+      if (targetMemberId === room.host_member_id) {
+        throw AppException.cannotRemoveSelf();
+      }
+
+      const target = activeMembers.find((m) => m.id === targetMemberId);
+      if (!target) {
+        throw AppException.notFound('Member');
+      }
+
+      await tx.member.update({
+        where: { id: target.id },
+        data: { removed: true, left_at: new Date() },
+      });
+
+      const remaining = activeMembers.filter((m) => m.id !== target.id);
+      return { room, remaining };
+    });
+
+    await this.syncRedisState(result.room, result.remaining);
+
+    const joined = result.remaining.length;
+    return {
+      room_id: result.room.id,
+      removed_member_id: targetMemberId,
+      joined,
+      slots: result.room.slots,
+      can_start: canStartRoom(joined, result.room.slots, result.room.status as RoomStatus),
+    };
+  }
+
+  async leaveRoom(roomId: string, subject: RequestSubject) {
+    const result = await this.txHelper.runInTransaction(async (tx) => {
+      const room = await this.lockRoomById(tx, roomId);
+      if (!room) {
+        throw AppException.notFound('Room');
+      }
+
+      const activeMembers = await tx.member.findMany({
+        where: { room_id: room.id, left_at: null, removed: false },
+        orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+      });
+
+      const caller = activeMembers.find((m) => m.subject_id === subject.sub);
+      if (!caller) {
+        throw AppException.notFound('Room');
+      }
+
+      const now = new Date();
+      const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, now);
+
+      await tx.member.update({
+        where: { id: caller.id },
+        data: { left_at: now },
+      });
+
+      const remaining = activeMembers.filter((m) => m.id !== caller.id);
+      let nextHostId = room.host_member_id;
+      let nextStatus: RoomStatus = effectiveStatus;
+      let finishedAt = room.finished_at;
+
+      if (room.host_member_id === caller.id) {
+        nextHostId = selectNextHost(
+          remaining.map((m) => ({
+            id: m.id,
+            subjectId: m.subject_id,
+            subjectType: m.subject_type as SubjectType,
+            joinedAt: m.joined_at,
+            leftAt: m.left_at,
+            removed: m.removed,
+          })),
+          caller.id,
+        );
+
+        if (!nextHostId && effectiveStatus === 'lobby') {
+          nextStatus = 'cancelled';
+          finishedAt = now;
+        }
+      }
+
+      const updatedRoom = await tx.room.update({
+        where: { id: room.id },
+        data: {
+          host_member_id: nextHostId,
+          status: nextStatus,
+          finished_at: finishedAt,
+        },
+      });
+
+      return { room: updatedRoom, remaining, leftMemberId: caller.id };
+    });
+
+    await this.syncRedisState(result.room, result.remaining);
+    if (result.room.status === 'cancelled') {
+      await this.redis.expireRoomKeysAfterFinish(
+        result.room.id,
+        result.remaining.map((m) => m.id),
+      );
+    }
+
+    return {
+      room_id: result.room.id,
+      left_member_id: result.leftMemberId,
+      host_member_id: result.room.host_member_id,
+      status: result.room.status as RoomStatus,
+    };
+  }
+
+  async startRoom(roomId: string, subject: RequestSubject) {
+    const result = await this.txHelper.runInTransaction(async (tx) => {
+      const room = await this.lockRoomById(tx, roomId);
+      if (!room) {
+        throw AppException.notFound('Room');
+      }
+
+      const activeMembers = await tx.member.findMany({
+        where: { room_id: room.id, left_at: null, removed: false },
+        orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+      });
+
+      const caller = activeMembers.find((m) => m.subject_id === subject.sub);
+      if (!caller) {
+        throw AppException.notFound('Room');
+      }
+      if (caller.id !== room.host_member_id) {
+        throw AppException.forbidden('Only the host can start the race.');
+      }
+
+      const now = new Date();
+      const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, now);
+      if (effectiveStatus !== 'lobby') {
+        throw AppException.roomLocked('Room has already started or ended.');
+      }
+
+      if (!canStartRoom(activeMembers.length, room.slots, 'lobby')) {
+        throw AppException.roomNotFull();
+      }
+
+      const goAt = computeGoAt(now, COUNTDOWN_MS);
+      const liveMode = decideLiveMode(
+        activeMembers.map((m) => ({ subjectType: m.subject_type as SubjectType })),
+      );
+
+      const updatedRoom = await tx.room.update({
+        where: { id: room.id },
+        data: {
+          status: 'countdown',
+          go_at: goAt,
+          live_mode: liveMode,
+        },
+      });
+
+      return { room: updatedRoom, activeMembers, serverTime: now, goAt, liveMode };
+    });
+
+    await this.syncRedisState(result.room, result.activeMembers);
+    this.scheduleCountdownTransition(result.room.id, result.goAt);
+
+    return {
+      room_id: result.room.id,
+      status: 'countdown' as const,
+      live_mode: result.liveMode,
+      go_at: result.goAt.toISOString(),
+      server_time: result.serverTime.toISOString(),
+    };
+  }
+
+  @Interval(5_000)
+  async promoteElapsedCountdowns(): Promise<number> {
+    if (process.env['SKIP_DB_CONNECT'] === 'true') {
+      return 0;
+    }
+    const now = new Date();
+    const dueRooms = await this.prisma.room.findMany({
+      where: {
+        status: 'countdown',
+        go_at: { lte: now },
+      },
+      include: {
+        members: {
+          where: { left_at: null, removed: false },
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        },
+      },
+      take: 100,
+    });
+
+    let promoted = 0;
+    for (const room of dueRooms) {
+      const updated = await this.prisma.room.updateMany({
+        where: { id: room.id, status: 'countdown' },
+        data: { status: 'live' },
+      });
+      if (updated.count > 0) {
+        promoted += 1;
+        await this.syncRedisState({ ...room, status: 'live' }, room.members);
+      }
+    }
+    return promoted;
+  }
+
+  private scheduleCountdownTransition(roomId: string, goAt: Date): void {
+    const existing = this.countdownTimers.get(roomId);
+    if (existing) {
+      clearTimeout(existing);
+    }
+
+    const delayMs = Math.max(0, goAt.getTime() - Date.now());
+    const timer = setTimeout(() => {
+      this.countdownTimers.delete(roomId);
+      this.promoteSingleRoom(roomId).catch((err) => {
+        this.logger.warn(
+          { room_id: roomId, err: err instanceof Error ? err.message : String(err) },
+          'Failed to promote countdown room to live',
+        );
+      });
+    }, delayMs);
+    timer.unref();
+    this.countdownTimers.set(roomId, timer);
+  }
+
+  private async promoteSingleRoom(roomId: string): Promise<void> {
+    const now = new Date();
+    const updated = await this.prisma.room.updateMany({
+      where: { id: roomId, status: 'countdown', go_at: { lte: now } },
+      data: { status: 'live' },
+    });
+    if (updated.count === 0) {
+      return;
+    }
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: {
+        members: {
+          where: { left_at: null, removed: false },
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+    if (room) {
+      await this.syncRedisState(room, room.members);
+    }
+  }
+
+  private async reconcileClockStatus(
+    room: Room,
+    activeMembers: Member[],
+    now: Date,
+  ): Promise<RoomStatus> {
+    const effective = deriveRoomStatus(room.status as RoomStatus, room.go_at, now);
+    if (room.status === 'countdown' && effective === 'live') {
+      const res = await this.prisma.room.updateMany({
+        where: { id: room.id, status: 'countdown' },
+        data: { status: 'live' },
+      });
+      if (res.count > 0) {
+        await this.syncRedisState({ ...room, status: 'live' }, activeMembers);
+      }
+    }
+    return effective;
+  }
+
+  private async lockRoomByCode(
+    tx: Prisma.TransactionClient,
+    code: string,
+  ): Promise<LockedRoomRow | null> {
+    const rows = await tx.$queryRaw<LockedRoomRow[]>`
+      SELECT "id", "code", "host_member_id", "mode", "target_value", "slots",
+             "status", "live_mode", "go_at", "created_by", "created_at", "finished_at"
+      FROM "rooms"
+      WHERE "code" = ${code}
+      FOR UPDATE
+    `;
+    return rows[0] ?? null;
+  }
+
+  private async lockRoomById(
+    tx: Prisma.TransactionClient,
+    roomId: string,
+  ): Promise<LockedRoomRow | null> {
+    const rows = await tx.$queryRaw<LockedRoomRow[]>`
+      SELECT "id", "code", "host_member_id", "mode", "target_value", "slots",
+             "status", "live_mode", "go_at", "created_by", "created_at", "finished_at"
+      FROM "rooms"
+      WHERE "id" = ${roomId}
+      FOR UPDATE
+    `;
+    return rows[0] ?? null;
+  }
+
+  private async syncRedisState(room: LockedRoomRow | Room, activeMembers: Member[]): Promise<void> {
+    const snapshot: RedisRoomStateSnapshot = {
+      id: room.id,
+      code: room.code,
+      host_member_id: room.host_member_id,
+      mode: room.mode as RoomMode,
+      target_value: room.target_value,
+      slots: room.slots,
+      status: room.status as RoomStatus,
+      live_mode: room.live_mode as LiveMode | null,
+      go_at: room.go_at ? room.go_at.toISOString() : null,
+      finished_at: room.finished_at ? room.finished_at.toISOString() : null,
+      members: activeMembers.map((m) => ({
+        id: m.id,
+        subject_id: m.subject_id,
+        subject_type: m.subject_type as SubjectType,
+        name: m.name,
+        color: m.color,
+        premium: m.premium,
+        is_host: m.id === room.host_member_id,
+        left_at: m.left_at ? m.left_at.toISOString() : null,
+      })),
+    };
+    await this.redis.setRoomState(room.id, snapshot, ROOM_REDIS_FINISH_TTL_S);
+  }
+}
