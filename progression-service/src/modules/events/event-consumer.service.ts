@@ -83,6 +83,10 @@ export class EventConsumerService implements OnModuleInit, OnModuleDestroy {
     this.connecting = true;
     try {
       const conn = await amqp.connect(this.config.rabbitmqUrl);
+      if (this.destroyed) {
+        await conn.close().catch(() => undefined);
+        return;
+      }
       this.connection = conn;
 
       conn.on('error', (err) => {

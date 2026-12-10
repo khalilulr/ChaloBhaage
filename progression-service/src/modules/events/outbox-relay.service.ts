@@ -80,6 +80,10 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
     this.connecting = true;
     try {
       const conn = await amqp.connect(this.config.rabbitmqUrl);
+      if (this.destroyed) {
+        await conn.close().catch(() => undefined);
+        return conn as unknown as amqp.ConfirmChannel;
+      }
       this.connection = conn;
 
       conn.on('error', (err) => {
