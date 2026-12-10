@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
 import { AppConfig, parseFcmServiceAccount, validateEnv } from './app.config';
 import { validateTemplatesConfig } from './templates-config.provider';
 
@@ -103,5 +104,32 @@ describe('Notification Environment & Config Validation', () => {
     const invalid = { ...raw, templates: { ...(raw.templates as Record<string, unknown>) } };
     delete invalid.templates['badge.awarded'];
     expect(() => validateTemplatesConfig(invalid)).toThrow(/Invalid templates config/);
+  });
+
+  it('refuses to start AppModule in production without FCM_SERVICE_ACCOUNT_JSON when PUSH_MODE=fcm', async () => {
+    const savedEnv = { ...process.env };
+    try {
+      process.env = {
+        ...savedEnv,
+        NODE_ENV: 'production',
+        PUSH_MODE: 'fcm',
+        PORT: '3010',
+        DATABASE_URL: String(validEnv.DATABASE_URL),
+        RABBITMQ_URL: String(validEnv.RABBITMQ_URL),
+        IDENTITY_JWKS_URL: String(validEnv.IDENTITY_JWKS_URL),
+        INTERNAL_API_TOKEN: String(validEnv.INTERNAL_API_TOKEN),
+        SKIP_DB_CONNECT: 'true',
+        DISABLE_RABBITMQ: 'true',
+        DISABLE_WORKERS: 'true',
+      };
+      delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+
+      const { AppModule } = await import('../../app.module');
+      await expect(Test.createTestingModule({ imports: [AppModule] }).compile()).rejects.toThrow(
+        /FCM_SERVICE_ACCOUNT_JSON/,
+      );
+    } finally {
+      process.env = savedEnv;
+    }
   });
 });

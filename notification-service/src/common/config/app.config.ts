@@ -25,9 +25,11 @@ const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
   ['OUTBOX_BATCH_SIZE', 50, 1, 500],
   ['MERGE_BATCH_SIZE', 100, 1, 5000],
   ['JWKS_COOLDOWN_MS', 30000, 1000, 300000],
-  ['WORKER_POLL_INTERVAL_MS', 1000, 50, 60000],
+  ['WORKER_POLL_INTERVAL_MS', 1000, 10, 60000],
   ['WORKER_BATCH_SIZE', 50, 1, 500],
   ['MAX_DELIVERY_ATTEMPTS', 5, 1, 20],
+  ['WORKER_RETRY_BASE_MS', 1000, 1, 60000],
+  ['WORKER_RETRY_MAX_MS', 60000, 1, 300000],
 ];
 
 export function parseFcmServiceAccount(raw: string): FcmServiceAccount {
@@ -218,6 +220,14 @@ export class AppConfig {
 
   get maxDeliveryAttempts(): number {
     return Number(this.config.get<string>('MAX_DELIVERY_ATTEMPTS', '5'));
+  }
+
+  get workerRetryBaseMs(): number {
+    return Number(this.config.get<string>('WORKER_RETRY_BASE_MS', '1000'));
+  }
+
+  get workerRetryMaxMs(): number {
+    return Number(this.config.get<string>('WORKER_RETRY_MAX_MS', '60000'));
   }
 
   get retryDelaysMs(): number[] {

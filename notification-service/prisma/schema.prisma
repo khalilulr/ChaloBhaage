@@ -1,0 +1,70 @@
+// ChaloBhaage – notification-service Prisma schema (notification_db)
+// DB: PostgreSQL 16  |  ORM: Prisma 5  |  Migrations: Prisma Migrate
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model DeviceToken {
+  id          String    @id
+  subject_id  String
+  platform    String
+  token       String    @unique
+  disabled_at DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([subject_id])
+  @@map("device_tokens")
+}
+
+model NotificationPref {
+  subject_id   String   @id
+  push_enabled Boolean  @default(true)
+  updated_at   DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("notification_prefs")
+}
+
+model Notification {
+  id              String    @id
+  subject_id      String
+  kind            String
+  event_id        String
+  payload         Json
+  state           String    @default("queued")
+  attempts        Int       @default(0)
+  last_error      String?
+  next_attempt_at DateTime  @default(now()) @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @db.Timestamptz(6)
+  sent_at         DateTime? @db.Timestamptz(6)
+
+  @@unique([subject_id, kind, event_id])
+  @@index([state, next_attempt_at, created_at])
+  @@index([subject_id])
+  @@map("notifications")
+}
+
+model Outbox {
+  id           String    @id
+  topic        String
+  payload      Json
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  published_at DateTime? @db.Timestamptz(6)
+
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  event_id     String   @id
+  processed_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("processed_events")
+}
