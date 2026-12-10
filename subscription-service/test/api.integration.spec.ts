@@ -142,9 +142,8 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
     expect(restoreRes.body.error.code).toBe(ErrorCode.ACCOUNT_REQUIRED);
   });
 
-  it('handles verify idempotency, invalid receipt, ownership conflict, GET, restore, and Apple 501', async () => {
+  it('supports idempotent verify (missing key 422, replay 200, conflict 409) and invalid receipt 422', async () => {
     const user1Jwt = await signToken('u_1', 'user');
-    const user2Jwt = await signToken('u_2', 'user');
 
     const emptyView = await request(app.getHttpServer())
       .get('/v1/subscription')
@@ -206,6 +205,18 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
       .send({ store: 'google', product_id: 'pro_yearly', purchase_token: 'fake:active:30' })
       .expect(409);
     expect(conflict.body.error.code).toBe(ErrorCode.IDEMPOTENCY_CONFLICT);
+  });
+
+  it('rejects token owned by another user with SUBSCRIPTION_OWNED_BY_OTHER (409) on verify and restore', async () => {
+    const user1Jwt = await signToken('u_1', 'user');
+    const user2Jwt = await signToken('u_2', 'user');
+
+    await request(app.getHttpServer())
+      .post('/v1/subscription/verify')
+      .set('Authorization', `Bearer ${user1Jwt}`)
+      .set('Idempotency-Key', 'k_owner')
+      .send({ store: 'google', product_id: 'pro', purchase_token: 'fake:active:30' })
+      .expect(200);
 
     const stolen = await request(app.getHttpServer())
       .post('/v1/subscription/verify')
@@ -233,8 +244,7 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
     expect(ownRestore.body.data.restored_count).toBe(1);
   });
 
-  it('enforces internal auth, admin role matrix, grant/revoke events, expiry job, and webhooks', async () => {
-    // Internal endpoint auth + read
+  it('enforces internal auth and admin role matrix (support and super_admin allowed, wrong role 403)', async () => {
     await request(app.getHttpServer()).get('/internal/users/u_adm/premium').expect(401);
     const internalEmpty = await request(app.getHttpServer())
       .get('/internal/users/u_adm/premium')
@@ -246,7 +256,6 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
       premium_until: null,
     });
 
-    // Admin role matrix & note validation
     const badRole = await request(app.getHttpServer())
       .post('/admin/subscriptions/grant')
       .set('X-Internal-Token', internalToken)
@@ -264,8 +273,9 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
       .send({ user_id: 'u_adm', days: 10, note: 'abc' })
       .expect(422);
     expect(shortNote.body.error.code).toBe(ErrorCode.VALIDATION_FAILED);
+  });
 
-    // Grant makes user premium and emits premium.changed
+  it('admin grant makes user premium and emits premium.changed; admin revoke makes user non-premium', async () => {
     const grantRes = await request(app.getHttpServer())
       .post('/admin/subscriptions/grant')
       .set('X-Internal-Token', internalToken)
@@ -285,7 +295,13 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
     expect(adminView.body.data.premium).toBe(true);
     expect(adminView.body.data.subscriptions).toHaveLength(1);
 
-    // Revoke makes user non-premium and emits premium.changed(false)
+    const outboxAfterGrant = await prisma.outbox.findMany();
+    expect(outboxAfterGrant).toHaveLength(1);
+    expect(outboxAfterGrant[0].payload).toMatchObject({
+      type: 'premium.changed',
+      payload: { user_id: 'u_adm', premium: true },
+    });
+
     const revokeRes = await request(app.getHttpServer())
       .post('/admin/subscriptions/revoke')
       .set('X-Internal-Token', internalToken)
@@ -295,8 +311,9 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
       .expect(200);
     expect(revokeRes.body.data.premium).toBe(false);
     expect(await prisma.outbox.count()).toBe(2);
+  });
 
-    // Expiry job emits once
+  it('expiry job expires past active/grace subscriptions and emits premium.changed once', async () => {
     await prisma.subscription.create({
       data: {
         id: 'sub_exp_1',
@@ -321,8 +338,9 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
     expect(job1).toEqual({ skipped: false, expiredCount: 1, affectedUsers: 1, eventsEmitted: 1 });
     const job2 = await jobsService.runExpiryJob(new Date());
     expect(job2).toEqual({ skipped: false, expiredCount: 0, affectedUsers: 0, eventsEmitted: 0 });
+  });
 
-    // Webhooks: secret rejection, Apple 501, Google idempotency
+  it('enforces Google webhook secret rejection (401), notification idempotency, Apple 501, and health/metrics', async () => {
     await request(app.getHttpServer()).post('/webhooks/google').send({}).expect(401);
     await request(app.getHttpServer())
       .post('/webhooks/google')
@@ -371,7 +389,6 @@ describe('Subscription Service HTTP API Integration (PostgreSQL + JWKS)', () => 
       .expect(200);
     expect(wh2.body.data).toEqual({ received: true, duplicate: true, applied: false });
 
-    // Health live & metrics
     await request(app.getHttpServer()).get('/health/live').expect(200);
     const metricsRes = await request(app.getHttpServer()).get('/metrics').expect(200);
     expect(metricsRes.text).toContain('subscription_http_requests_total');

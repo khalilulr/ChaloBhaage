@@ -166,6 +166,51 @@ describe('Subscription Events Integration (PostgreSQL + RabbitMQ)', () => {
     expect(await prisma.receipt.count({ where: { user_id: 'u_del' } })).toBe(0);
     expect(await prisma.userPremium.count({ where: { user_id: 'u_del' } })).toBe(0);
 
+    // Bind a probe queue to verify OutboxRelayService publishes premium.changed to RabbitMQ
+    const probeQueue = await ch.assertQueue('', { exclusive: true });
+    await ch.bindQueue(probeQueue.queue, 'chalobhaage.events', 'premium.changed');
+    const receivedMessages: Array<Record<string, unknown>> = [];
+    await ch.consume(
+      probeQueue.queue,
+      (msg) => {
+        if (msg) {
+          receivedMessages.push(
+            JSON.parse(msg.content.toString('utf8')) as Record<string, unknown>,
+          );
+          ch.ack(msg);
+        }
+      },
+      { noAck: false },
+    );
+
+    const outboxEnvelope = {
+      event_id: 'ev_prem_1',
+      type: 'premium.changed',
+      version: 1,
+      occurred_at: new Date().toISOString(),
+      producer: 'subscription-service',
+      trace_id: 'tr_prem_1',
+      payload: {
+        user_id: 'u_del',
+        premium: true,
+        premium_until: new Date(Date.now() + 10 * MS_PER_DAY).toISOString(),
+      },
+    };
+    await prisma.outbox.create({
+      data: {
+        id: 'ev_prem_1',
+        topic: 'premium.changed',
+        payload: outboxEnvelope,
+      },
+    });
+    const flushed = await outboxRelay.flushBatch();
+    expect(flushed).toBeGreaterThanOrEqual(1);
+    await waitFor(async () => receivedMessages.length >= 1);
+    expect(receivedMessages[0]).toMatchObject({ event_id: 'ev_prem_1', type: 'premium.changed' });
+
+    const outboxRow = await prisma.outbox.findUniqueOrThrow({ where: { id: 'ev_prem_1' } });
+    expect(outboxRow.published_at).not.toBeNull();
+
     // Second explicit purge call is safe and deletes 0 rows
     const secondPurge = await purgeService.purgeSubjectInBatches('u_del', 100);
     expect(secondPurge).toEqual({

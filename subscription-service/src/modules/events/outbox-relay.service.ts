@@ -24,7 +24,7 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
   private reconnectTimer: NodeJS.Timeout | null = null;
   private destroyed = false;
   private flushing = false;
-  private connecting = false;
+  private connectPromise: Promise<amqp.ConfirmChannel | null> | null = null;
   private consecutiveFailures = 0;
 
   constructor(
@@ -70,50 +70,72 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
     await this.closeHandles();
   }
 
-  async ensureConnected(): Promise<amqp.ConfirmChannel> {
+  ensureConnected(): Promise<amqp.ConfirmChannel | null> {
+    if (this.destroyed) {
+      return Promise.resolve(null);
+    }
     if (this.channel) {
-      return this.channel;
+      return Promise.resolve(this.channel);
     }
-    if (this.connecting) {
-      throw new Error('RabbitMQ relay connection is in progress');
+    if (this.connectPromise) {
+      return this.connectPromise;
     }
-    this.connecting = true;
-    try {
-      const conn = await amqp.connect(this.config.rabbitmqUrl);
-      this.connection = conn;
 
-      conn.on('error', (err) => {
-        if (!this.destroyed) {
-          this.logger.warn({ err: err.message }, 'RabbitMQ relay connection error');
-        }
-      });
-      conn.on('close', () => {
-        this.connection = null;
-        this.channel = null;
-        if (!this.destroyed) {
-          this.logger.warn('RabbitMQ relay connection closed; scheduling reconnect');
-          this.scheduleReconnect();
-        }
-      });
+    const attempt = this.doConnect().finally(() => {
+      if (this.connectPromise === attempt) {
+        this.connectPromise = null;
+      }
+    });
+    this.connectPromise = attempt;
+    return attempt;
+  }
 
-      const ch = await conn.createConfirmChannel();
-      this.channel = ch;
-      ch.on('error', (err) => {
-        if (!this.destroyed) {
-          this.logger.warn({ err: err.message }, 'RabbitMQ relay channel error');
-        }
-      });
-      ch.on('close', () => {
-        this.channel = null;
-      });
-
-      await ch.assertExchange(OUTBOX_EXCHANGE, 'topic', { durable: true });
-      this.consecutiveFailures = 0;
-      this.logger.log('OutboxRelayService connected to RabbitMQ');
-      return ch;
-    } finally {
-      this.connecting = false;
+  private async doConnect(): Promise<amqp.ConfirmChannel | null> {
+    if (this.destroyed) {
+      return null;
     }
+    const conn = await amqp.connect(this.config.rabbitmqUrl);
+    if (this.destroyed) {
+      await conn.close().catch(() => undefined);
+      return null;
+    }
+    this.connection = conn;
+
+    conn.on('error', (err) => {
+      if (!this.destroyed) {
+        this.logger.warn({ err: err.message }, 'RabbitMQ relay connection error');
+      }
+    });
+    conn.on('close', () => {
+      this.connection = null;
+      this.channel = null;
+      if (!this.destroyed) {
+        this.logger.warn('RabbitMQ relay connection closed; scheduling reconnect');
+        this.scheduleReconnect();
+      }
+    });
+
+    const ch = await conn.createConfirmChannel();
+    if (this.destroyed) {
+      await ch.close().catch(() => undefined);
+      await conn.close().catch(() => undefined);
+      this.connection = null;
+      return null;
+    }
+    this.channel = ch;
+    ch.on('error', (err) => {
+      if (!this.destroyed) {
+        this.logger.warn({ err: err.message }, 'RabbitMQ relay channel error');
+      }
+    });
+    ch.on('close', () => {
+      this.channel = null;
+    });
+
+    await ch.assertExchange(OUTBOX_EXCHANGE, 'topic', { durable: true });
+    this.consecutiveFailures = 0;
+    this.logger.log('OutboxRelayService connected to RabbitMQ');
+    return ch;
   }
 
   async flushBatch(): Promise<number> {
@@ -129,11 +151,14 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
         return 0;
       }
 
-      let channel: amqp.ConfirmChannel;
+      let channel: amqp.ConfirmChannel | null;
       try {
         channel = await this.ensureConnected();
       } catch {
         this.consecutiveFailures += 1;
+        return 0;
+      }
+      if (!channel) {
         return 0;
       }
 

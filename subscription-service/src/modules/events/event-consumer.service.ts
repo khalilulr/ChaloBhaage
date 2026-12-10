@@ -33,7 +33,7 @@ export class EventConsumerService implements OnModuleInit, OnModuleDestroy {
   private channel: amqp.ConfirmChannel | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private destroyed = false;
-  private connecting = false;
+  private connectPromise: Promise<void> | null = null;
   private reconnectAttempt = 0;
   readonly deadLetterCounts = new Map<string, number>();
 
@@ -74,87 +74,109 @@ export class EventConsumerService implements OnModuleInit, OnModuleDestroy {
     await this.closeHandles();
   }
 
-  async connectAndConsume(): Promise<void> {
-    if (this.channel || this.connecting || this.destroyed) {
+  connectAndConsume(): Promise<void> {
+    if (this.destroyed || this.channel) {
+      return Promise.resolve();
+    }
+    if (this.connectPromise) {
+      return this.connectPromise;
+    }
+
+    const attempt = this.doConnectAndConsume().finally(() => {
+      if (this.connectPromise === attempt) {
+        this.connectPromise = null;
+      }
+    });
+    this.connectPromise = attempt;
+    return attempt;
+  }
+
+  private async doConnectAndConsume(): Promise<void> {
+    if (this.destroyed) {
       return;
     }
-    this.connecting = true;
-    try {
-      const conn = await amqp.connect(this.config.rabbitmqUrl);
-      this.connection = conn;
+    const conn = await amqp.connect(this.config.rabbitmqUrl);
+    if (this.destroyed) {
+      await conn.close().catch(() => undefined);
+      return;
+    }
+    this.connection = conn;
 
-      conn.on('error', (err) => {
-        if (!this.destroyed) {
-          this.logger.warn({ err: err.message }, 'RabbitMQ consumer connection error');
-        }
-      });
-      conn.on('close', () => {
-        this.connection = null;
-        this.channel = null;
-        if (!this.destroyed) {
-          this.logger.warn('RabbitMQ consumer connection closed; scheduling reconnect');
-          this.scheduleReconnect();
-        }
-      });
+    conn.on('error', (err) => {
+      if (!this.destroyed) {
+        this.logger.warn({ err: err.message }, 'RabbitMQ consumer connection error');
+      }
+    });
+    conn.on('close', () => {
+      this.connection = null;
+      this.channel = null;
+      if (!this.destroyed) {
+        this.logger.warn('RabbitMQ consumer connection closed; scheduling reconnect');
+        this.scheduleReconnect();
+      }
+    });
 
-      const ch = await conn.createConfirmChannel();
-      this.channel = ch;
-      await ch.prefetch(this.config.consumerPrefetch);
+    const ch = await conn.createConfirmChannel();
+    if (this.destroyed) {
+      await ch.close().catch(() => undefined);
+      await conn.close().catch(() => undefined);
+      this.connection = null;
+      return;
+    }
+    this.channel = ch;
+    await ch.prefetch(this.config.consumerPrefetch);
 
-      ch.on('error', (err) => {
-        if (!this.destroyed) {
-          this.logger.warn({ err: err.message }, 'RabbitMQ consumer channel error');
-        }
-      });
-      ch.on('close', () => {
-        this.channel = null;
-      });
+    ch.on('error', (err) => {
+      if (!this.destroyed) {
+        this.logger.warn({ err: err.message }, 'RabbitMQ consumer channel error');
+      }
+    });
+    ch.on('close', () => {
+      this.channel = null;
+    });
 
-      await ch.assertExchange(OUTBOX_EXCHANGE, 'topic', { durable: true });
-      await ch.assertExchange(RETRY_EXCHANGE, 'direct', { durable: true });
-      await ch.assertExchange(DLX_EXCHANGE, 'direct', { durable: true });
+    await ch.assertExchange(OUTBOX_EXCHANGE, 'topic', { durable: true });
+    await ch.assertExchange(RETRY_EXCHANGE, 'direct', { durable: true });
+    await ch.assertExchange(DLX_EXCHANGE, 'direct', { durable: true });
 
-      const delays = this.config.retryDelaysMs;
+    const delays = this.config.retryDelaysMs;
 
-      for (const eventType of CONSUMED_EVENT_TYPES) {
-        const mainQueue = queueNameFor(eventType);
-        const dlq = dlqNameFor(eventType);
+    for (const eventType of CONSUMED_EVENT_TYPES) {
+      const mainQueue = queueNameFor(eventType);
+      const dlq = dlqNameFor(eventType);
 
-        await ch.assertQueue(dlq, { durable: true });
-        await ch.bindQueue(dlq, DLX_EXCHANGE, dlq);
+      await ch.assertQueue(dlq, { durable: true });
+      await ch.bindQueue(dlq, DLX_EXCHANGE, dlq);
 
-        await ch.assertQueue(mainQueue, { durable: true });
-        await ch.bindQueue(mainQueue, OUTBOX_EXCHANGE, eventType);
+      await ch.assertQueue(mainQueue, { durable: true });
+      await ch.bindQueue(mainQueue, OUTBOX_EXCHANGE, eventType);
 
-        for (let tier = 1; tier <= MAX_RETRY_ATTEMPTS; tier++) {
-          const retryQ = retryQueueNameFor(eventType, tier);
-          const ttlMs = delays[Math.min(tier - 1, delays.length - 1)];
-          await ch.assertQueue(retryQ, {
-            durable: true,
-            arguments: {
-              'x-message-ttl': ttlMs,
-              'x-dead-letter-exchange': '',
-              'x-dead-letter-routing-key': mainQueue,
-            },
-          });
-          await ch.bindQueue(retryQ, RETRY_EXCHANGE, retryQ);
-        }
-
-        await ch.consume(
-          mainQueue,
-          (msg) => {
-            if (!msg) return;
-            void this.processDelivery(ch, eventType, msg);
+      for (let tier = 1; tier <= MAX_RETRY_ATTEMPTS; tier++) {
+        const retryQ = retryQueueNameFor(eventType, tier);
+        const ttlMs = delays[Math.min(tier - 1, delays.length - 1)];
+        await ch.assertQueue(retryQ, {
+          durable: true,
+          arguments: {
+            'x-message-ttl': ttlMs,
+            'x-dead-letter-exchange': '',
+            'x-dead-letter-routing-key': mainQueue,
           },
-          { noAck: false },
-        );
+        });
+        await ch.bindQueue(retryQ, RETRY_EXCHANGE, retryQ);
       }
 
-      this.reconnectAttempt = 0;
-      this.logger.log(`Subscribed to ${CONSUMED_EVENT_TYPES.length} subscription event queues`);
-    } finally {
-      this.connecting = false;
+      await ch.consume(
+        mainQueue,
+        (msg) => {
+          if (!msg) return;
+          void this.processDelivery(ch, eventType, msg);
+        },
+        { noAck: false },
+      );
     }
+
+    this.reconnectAttempt = 0;
+    this.logger.log(`Subscribed to ${CONSUMED_EVENT_TYPES.length} subscription event queues`);
   }
 
   private async processDelivery(
