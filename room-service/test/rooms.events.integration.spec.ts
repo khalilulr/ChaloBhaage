@@ -93,9 +93,28 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
 
     console.log('[step3-integration] Starting PostgreSQL, Redis, and RabbitMQ containers...');
     [pgContainer, redisContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').withStartupTimeout(120_000).start(),
-      new RedisContainer('redis:7-alpine').withStartupTimeout(120_000).start(),
-      new RabbitMQContainer('rabbitmq:3-management-alpine').withStartupTimeout(120_000).start(),
+      (async () => {
+        console.log('[step3-integration] Starting Postgres (postgres:16-alpine)...');
+        const c = await new PostgreSqlContainer('postgres:16-alpine')
+          .withStartupTimeout(120_000)
+          .start();
+        console.log('[step3-integration] Postgres started.');
+        return c;
+      })(),
+      (async () => {
+        console.log('[step3-integration] Starting Redis (redis:7-alpine)...');
+        const c = await new RedisContainer('redis:7-alpine').withStartupTimeout(120_000).start();
+        console.log('[step3-integration] Redis started.');
+        return c;
+      })(),
+      (async () => {
+        console.log('[step3-integration] Starting RabbitMQ (rabbitmq:3-management-alpine)...');
+        const c = await new RabbitMQContainer('rabbitmq:3-management-alpine')
+          .withStartupTimeout(120_000)
+          .start();
+        console.log('[step3-integration] RabbitMQ started.');
+        return c;
+      })(),
     ]);
 
     const baseUri = pgContainer.getConnectionUri();
@@ -234,7 +253,8 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
       expect(finishHost.body.data.finish_s).toBeLessThanOrEqual(28);
       expect(finishHost.body.data.room_status).toBe('live');
 
-      // Runner finishes later -> room finishes now!
+      // Runner finishes >= 1.1s later -> distinct rank 2 (award: null)
+      await new Promise((r) => setTimeout(r, 1100));
       const finishRunner = await request(app.getHttpServer())
         .post(`/v1/rooms/${roomId}/finish`)
         .set('Authorization', `Bearer ${runnerJwt}`)
@@ -256,12 +276,15 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
       expect(resultsRes.body.data.results[0]).toMatchObject({
         member_id: hostMemberId,
         rank: 1,
+        tied: false,
         name: 'HostRunner',
         award: 'WINNER',
         left: false,
       });
       expect(resultsRes.body.data.results[1]).toMatchObject({
         member_id: runnerMemberId,
+        rank: 2,
+        tied: false,
         award: null,
       });
 
