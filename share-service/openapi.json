@@ -1,0 +1,354 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/v1/shares": {
+      "post": {
+        "operationId": "SharesController_createShare",
+        "summary": "Create and render a share card for a verified run or finished race",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShareDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateShareResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guests forbidden"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED or NOT_SHAREABLE"
+          },
+          "502": {
+            "description": "RENDER_FAILED"
+          }
+        },
+        "tags": [
+          "shares"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "SharesController_listOwnShares",
+        "summary": "List active share cards owned by the caller",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareListResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guests forbidden"
+          }
+        },
+        "tags": [
+          "shares"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/shares/{id}": {
+      "delete": {
+        "operationId": "SharesController_revokeShare",
+        "summary": "Revoke a share card and delete its stored PNG (idempotent)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked (or already revoked)"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guests forbidden"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          }
+        },
+        "tags": [
+          "shares"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/s/{token}": {
+      "get": {
+        "operationId": "PublicSharesController_getPublicPage",
+        "summary": "Public HTML page with Open Graph tags and card image",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "AbCdEf1234",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTML share page"
+          },
+          "404": {
+            "description": "NOT_FOUND (unknown or revoked)"
+          }
+        },
+        "tags": [
+          "public-shares"
+        ]
+      }
+    },
+    "/s/{token}/image.png": {
+      "get": {
+        "operationId": "PublicSharesController_getPublicImage",
+        "summary": "Public PNG card image stream",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "AbCdEf1234",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG image binary"
+          },
+          "404": {
+            "description": "NOT_FOUND (unknown or revoked)"
+          }
+        },
+        "tags": [
+          "public-shares"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Share Service Public API",
+    "description": "Share card creation, management, and public Open Graph / PNG endpoints.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {
+      "CreateShareDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "run",
+              "race"
+            ],
+            "example": "run"
+          },
+          "ref_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "include": {
+            "type": "array",
+            "example": [
+              "route",
+              "pace",
+              "coins"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "route",
+                "pace",
+                "coins",
+                "podium"
+              ]
+            }
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "default"
+            ],
+            "default": "default",
+            "example": "default"
+          }
+        },
+        "required": [
+          "kind",
+          "ref_id",
+          "include"
+        ]
+      },
+      "CreateShareResponseDto": {
+        "type": "object",
+        "properties": {
+          "share_id": {
+            "type": "string",
+            "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234"
+          },
+          "image_url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234/image.png"
+          }
+        },
+        "required": [
+          "share_id",
+          "url",
+          "image_url"
+        ]
+      },
+      "ShareListItemDto": {
+        "type": "object",
+        "properties": {
+          "share_id": {
+            "type": "string",
+            "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "token": {
+            "type": "string",
+            "example": "AbCdEf1234"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "run",
+              "race"
+            ],
+            "example": "run"
+          },
+          "ref_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "include": {
+            "type": "array",
+            "example": [
+              "route",
+              "pace"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "route",
+                "pace",
+                "coins",
+                "podium"
+              ]
+            }
+          },
+          "theme": {
+            "type": "string",
+            "example": "default"
+          },
+          "url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234"
+          },
+          "image_url": {
+            "type": "string",
+            "example": "http://localhost:3007/s/AbCdEf1234/image.png"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-12-10T10:00:00.000Z",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "share_id",
+          "token",
+          "kind",
+          "ref_id",
+          "include",
+          "theme",
+          "url",
+          "image_url",
+          "created_at"
+        ]
+      },
+      "ShareListResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareListItemDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      }
+    }
+  }
+}
