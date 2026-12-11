@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: notification-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-notification_db}
+      POSTGRES_USER: ${POSTGRES_USER:-notification}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-notification_pass}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5439}:5432"
+    volumes:
+      - notification_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-notification} -d ${POSTGRES_DB:-notification_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: notification-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
+    ports:
+      - "5677:5672"
+      - "15677:15672"
+    volumes:
+      - notification_rmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  notification:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: development
+    container_name: notification-service
+    restart: unless-stopped
+    environment:
+      PORT: ${PORT:-3010}
+      NODE_ENV: development
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-notification}:${POSTGRES_PASSWORD:-notification_pass}@postgres:5432/${POSTGRES_DB:-notification_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672
+      IDENTITY_JWKS_URL: ${IDENTITY_JWKS_URL:-http://host.docker.internal:3001/.well-known/jwks.json}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-notification-internal-token}
+      PUSH_MODE: ${PUSH_MODE:-log}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+      TEMPLATES_CONFIG_PATH: ./config/templates.json
+      CONSUMER_PREFETCH: ${CONSUMER_PREFETCH:-10}
+      DB_POOL_MAX: ${DB_POOL_MAX:-20}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
+      WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-50}
+      MAX_DELIVERY_ATTEMPTS: ${MAX_DELIVERY_ATTEMPTS:-5}
+    ports:
+      - "${PORT:-3010}:${PORT:-3010}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: >
+      sh -c "npx prisma migrate deploy && node dist/main"
+
+volumes:
+  notification_pgdata:
+  notification_rmqdata:

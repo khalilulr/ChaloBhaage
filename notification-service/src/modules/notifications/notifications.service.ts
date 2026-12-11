@@ -1,8 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { generateDeviceTokenId, generateNotificationId } from '../../common/ids/generate-id';
+import {
+  generateDeviceTokenId,
+  generateEventId,
+  generateNotificationId,
+} from '../../common/ids/generate-id';
 import { MappedNotification } from '../../domain';
 import { PrismaService } from '../../prisma/prisma.service';
+import { maskDeviceToken } from '../push/log-push.provider';
 import { PushPlatform } from '../push/push-provider.interface';
 
 export interface RegisterDeviceResult {
@@ -13,8 +18,17 @@ export interface RegisterDeviceResult {
   disabled_at: Date | null;
 }
 
+export interface AdminTestResult {
+  notification_id: string;
+  subject_id: string;
+  kind: 'admin_test';
+  state: 'queued';
+}
+
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async enqueueNotificationInTx(
@@ -92,7 +106,50 @@ export class NotificationsService {
           "updated_at" = now()
       RETURNING "id", "subject_id", "platform", "token", "disabled_at"
     `;
-    return rows[0]!;
+    const saved = rows[0]!;
+    this.logger.log({
+      device_token_id: saved.id,
+      subject_id: saved.subject_id,
+      platform: saved.platform,
+      token_suffix: maskDeviceToken(saved.token),
+    });
+    return saved;
+  }
+
+  async enqueueAdminTest(input: {
+    subject_id: string;
+    title: string;
+    body: string;
+    admin_id: string;
+  }): Promise<AdminTestResult> {
+    const id = generateNotificationId();
+    const eventId = generateEventId();
+    const payload = {
+      title: input.title,
+      body: input.body,
+      data: {
+        kind: 'admin_test',
+        admin_id: input.admin_id,
+      },
+    };
+    await this.prisma.notification.create({
+      data: {
+        id,
+        subject_id: input.subject_id,
+        kind: 'admin_test',
+        event_id: eventId,
+        payload,
+        state: 'queued',
+        attempts: 0,
+        next_attempt_at: new Date(),
+      },
+    });
+    return {
+      notification_id: id,
+      subject_id: input.subject_id,
+      kind: 'admin_test',
+      state: 'queued',
+    };
   }
 
   async removeDeviceToken(subjectId: string, token: string): Promise<{ deleted: boolean }> {

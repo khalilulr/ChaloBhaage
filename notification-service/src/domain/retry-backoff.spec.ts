@@ -7,6 +7,7 @@ describe('Retry Backoff & Error Sanitization', () => {
     expect(computeExponentialBackoffMs(3, 1000, 60_000)).toBe(4000);
     expect(computeExponentialBackoffMs(4, 1000, 60_000)).toBe(8000);
     expect(computeExponentialBackoffMs(10, 1000, 60_000)).toBe(60_000);
+    expect(computeExponentialBackoffMs(0)).toBe(1000);
 
     expect(computeExponentialBackoffMs(1, 1000, 60_000, 15_000)).toBe(15_000);
     expect(computeExponentialBackoffMs(1, 1000, 10_000, 30_000)).toBe(10_000);
@@ -19,6 +20,8 @@ describe('Retry Backoff & Error Sanitization', () => {
       title: 'ChaloBhaage',
       body: 'Run needs review',
     };
+
+    expect(sanitizeDeliveryError({ status: 'sent', messageId: 'm1' }, [msg])).toBe('');
 
     expect(
       sanitizeDeliveryError(
@@ -42,14 +45,18 @@ describe('Retry Backoff & Error Sanitization', () => {
     expect(retryErr).not.toContain('Run needs review');
     expect(retryErr).not.toContain('ChaloBhaage');
 
-    const leakedPrefix = sanitizeDeliveryError(
-      {
-        status: 'fatal_error',
-        error: `${secretToken}: bad request`,
-      },
-      [msg],
+    expect(
+      sanitizeDeliveryError({ status: 'fatal_error', error: `${secretToken}: bad request` }, [msg]),
+    ).toBe('fatal_error');
+
+    expect(sanitizeDeliveryError({ status: 'fatal_error', error: `ChaloBhaage` }, [msg])).toBe(
+      'fatal_error',
     );
-    expect(leakedPrefix).toBe('fatal_error');
-    expect(leakedPrefix).not.toContain(secretToken);
+
+    expect(sanitizeDeliveryError({ status: 'fatal_error', error: `Run needs review` }, [msg])).toBe(
+      'fatal_error',
+    );
+
+    expect(sanitizeDeliveryError({ status: 'fatal_error', error: '   ' })).toBe('fatal_error');
   });
 });

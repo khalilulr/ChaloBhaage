@@ -28,28 +28,30 @@ export function sanitizeDeliveryError(
     return '';
   }
 
-  let rawCode = 'delivery_error';
   if (result.status === 'invalid_token') {
-    rawCode = 'invalid_token';
-  } else {
-    const colonIdx = result.error.indexOf(':');
-    const prefix = colonIdx > 0 ? result.error.slice(0, colonIdx).trim() : result.error.trim();
-    const cleaned = prefix
+    return 'invalid_token';
+  }
+
+  const normalize = (s: string) =>
+    s
       .replace(/[^a-zA-Z0-9_.-]+/g, '_')
       .replace(/^_+|_+$/g, '')
       .toLowerCase();
-    rawCode = cleaned.length > 0 ? `${result.status}:${cleaned}` : result.status;
-  }
+
+  const colonIdx = result.error.indexOf(':');
+  const prefix = colonIdx > 0 ? result.error.slice(0, colonIdx).trim() : result.error.trim();
+  const cleaned = normalize(prefix);
+  let rawCode = cleaned.length > 0 ? `${result.status}:${cleaned}` : result.status;
 
   for (const msg of messages) {
-    if (msg.token && rawCode.includes(msg.token.toLowerCase())) {
-      rawCode = result.status;
-    }
-    if (msg.title && rawCode.includes(msg.title.toLowerCase())) {
-      rawCode = result.status;
-    }
-    if (msg.body && rawCode.includes(msg.body.toLowerCase())) {
-      rawCode = result.status;
+    for (const sensitive of [msg.token, msg.title, msg.body]) {
+      const norm = normalize(sensitive);
+      if (
+        norm.length > 0 &&
+        (rawCode.includes(norm) || prefix.toLowerCase().includes(sensitive.toLowerCase()))
+      ) {
+        rawCode = result.status;
+      }
     }
   }
 
