@@ -1,0 +1,517 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/internal/debit": {
+      "post": {
+        "operationId": "InternalWalletController_debit",
+        "summary": "Atomic internal coin debit (level_skip only; users only)",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalDebitDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/refund": {
+      "post": {
+        "operationId": "InternalWalletController_refund",
+        "summary": "Refund a previously debited internal reference once only",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalRefundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/wallets/{owner_id}": {
+      "get": {
+        "operationId": "InternalWalletController_getWallet",
+        "summary": "Read wallet summary and balances for an owner (internal)",
+        "parameters": [
+          {
+            "name": "owner_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/estimate": {
+      "post": {
+        "operationId": "InternalWalletController_estimate",
+        "summary": "Dry-run coin calculation without writing to DB",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InternalEstimateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/wallets/{owner_id}": {
+      "get": {
+        "operationId": "AdminWalletController_getWallet",
+        "summary": "Inspect wallet balances, holds, baselines, tiers, and recent ledger",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/wallets/{owner_id}/adjust": {
+      "post": {
+        "operationId": "AdminWalletController_adjustWallet",
+        "summary": "Manual wallet balance adjustment (support capped, super_admin uncapped)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAdjustDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/reconciliation": {
+      "get": {
+        "operationId": "AdminWalletController_getReconciliationRuns",
+        "summary": "List latest nightly reconciliation runs",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Wallet Service Internal & Admin API",
+    "description": "Internal service debits/refunds/estimates and admin adjustment endpoints.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {
+      "InternalDebitDto": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string"
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "user"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "level_skip"
+            ]
+          },
+          "ref_id": {
+            "type": "object"
+          },
+          "idempotency_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner_id",
+          "owner_type",
+          "amount",
+          "reason"
+        ]
+      },
+      "InternalRefundDto": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string"
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "user"
+            ],
+            "default": "user"
+          },
+          "ref_id": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner_id",
+          "ref_id"
+        ]
+      },
+      "InternalEstimateDto": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string"
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "user"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "run",
+              "walk",
+              "treadmill"
+            ]
+          },
+          "distance_m": {
+            "type": "number"
+          },
+          "duration_s": {
+            "type": "number"
+          },
+          "avg_pace_s_per_km": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "owner_id",
+          "type",
+          "distance_m",
+          "duration_s"
+        ]
+      },
+      "AdminAdjustDto": {
+        "type": "object",
+        "properties": {
+          "delta": {
+            "type": "number",
+            "description": "Non-zero integer adjustment delta"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "user"
+            ],
+            "default": "user"
+          }
+        },
+        "required": [
+          "delta",
+          "note"
+        ]
+      },
+      "PurchaseItemDto": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      }
+    }
+  }
+}

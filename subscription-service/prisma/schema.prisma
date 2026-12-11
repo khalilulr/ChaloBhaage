@@ -1,0 +1,85 @@
+// ChaloBhaage – subscription-service Prisma schema (subscription_db)
+// DB: PostgreSQL 16  |  ORM: Prisma 5  |  Migrations: Prisma Migrate
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Subscription {
+  id                 String   @id
+  user_id            String
+  store              String
+  product_id         String
+  original_txn_id    String   @unique
+  status             String
+  current_period_end DateTime @db.Timestamptz(6)
+  auto_renew         Boolean  @default(false)
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  receipts Receipt[]
+
+  @@index([user_id], map: "subscriptions_user_id_idx")
+  @@index([status, current_period_end], map: "subscriptions_status_period_end_idx")
+  @@map("subscriptions")
+}
+
+model Receipt {
+  id              String   @id
+  subscription_id String?
+  user_id         String
+  store           String
+  product_id      String?
+  original_txn_id String?
+  raw             Json
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  subscription Subscription? @relation(fields: [subscription_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([user_id, created_at(sort: Desc)], map: "receipts_user_created_idx")
+  @@map("receipts")
+}
+
+model UserPremium {
+  user_id       String    @id
+  premium       Boolean   @default(false)
+  premium_until DateTime? @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@map("user_premium")
+}
+
+model IdempotencyKey {
+  idempotency_key String   @id
+  user_id         String
+  fingerprint     String
+  response        Json
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id], map: "idempotency_keys_user_id_idx")
+  @@map("idempotency_keys")
+}
+
+model Outbox {
+  id           String    @id
+  topic        String
+  payload      Json
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  published_at DateTime? @db.Timestamptz(6)
+
+  @@index([published_at, created_at, id], map: "outbox_unpublished_idx")
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  event_id     String   @id
+  processed_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("processed_events")
+}

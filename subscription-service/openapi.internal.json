@@ -1,0 +1,427 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/internal/users/{id}/premium": {
+      "get": {
+        "operationId": "InternalSubscriptionController_getUserPremium",
+        "summary": "Read premium status for a user (internal)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/subscriptions/grant": {
+      "post": {
+        "operationId": "AdminSubscriptionController_grant",
+        "summary": "Grant admin premium subscription days to a user",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminGrantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/subscriptions/revoke": {
+      "post": {
+        "operationId": "AdminSubscriptionController_revoke",
+        "summary": "Revoke all active/grace subscriptions for a user",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRevokeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/subscriptions/{user_id}": {
+      "get": {
+        "operationId": "AdminSubscriptionController_getUserSubscriptions",
+        "summary": "Inspect user premium status, subscriptions, and receipts",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/webhooks/google": {
+      "post": {
+        "operationId": "WebhooksController_handleGoogle",
+        "summary": "Handle Google Play Real-time Developer Notification webhook",
+        "parameters": [
+          {
+            "name": "x-webhook-secret",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Webhook-Secret",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/webhooks/apple": {
+      "post": {
+        "operationId": "WebhooksController_handleApple",
+        "summary": "Apple App Store Server Notification webhook (not implemented)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "webhooks"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Subscription Service Internal & Admin API",
+    "description": "Internal premium lookup, admin grants/revokes, and store webhook endpoints.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {
+      "VerifySubscriptionDto": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "enum": [
+              "apple",
+              "google"
+            ],
+            "example": "google"
+          },
+          "product_id": {
+            "type": "string",
+            "example": "pro_monthly"
+          },
+          "purchase_token": {
+            "type": "string",
+            "example": "fake:active:30"
+          }
+        },
+        "required": [
+          "store",
+          "product_id",
+          "purchase_token"
+        ]
+      },
+      "RestorePurchaseItemDto": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "enum": [
+              "apple",
+              "google"
+            ],
+            "example": "google"
+          },
+          "product_id": {
+            "type": "string",
+            "example": "pro_monthly"
+          },
+          "purchase_token": {
+            "type": "string",
+            "example": "fake:active:30"
+          }
+        },
+        "required": [
+          "store",
+          "product_id",
+          "purchase_token"
+        ]
+      },
+      "RestoreSubscriptionsDto": {
+        "type": "object",
+        "properties": {
+          "purchases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RestorePurchaseItemDto"
+            }
+          }
+        }
+      },
+      "AdminGrantDto": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "example": "u_01HY..."
+          },
+          "days": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 3650,
+            "example": 30
+          },
+          "note": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500,
+            "example": "Promotional support grant"
+          }
+        },
+        "required": [
+          "user_id",
+          "days",
+          "note"
+        ]
+      },
+      "AdminRevokeDto": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "example": "u_01HY..."
+          },
+          "note": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500,
+            "example": "Chargeback fraud revocation"
+          }
+        },
+        "required": [
+          "user_id",
+          "note"
+        ]
+      }
+    }
+  }
+}

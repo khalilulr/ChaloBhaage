@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: wallet-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-wallet_db}
+      POSTGRES_USER: ${POSTGRES_USER:-wallet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wallet_pass}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5437}:5432"
+    volumes:
+      - wallet_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wallet} -d ${POSTGRES_DB:-wallet_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: wallet-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
+    ports:
+      - "5675:5672"
+      - "15675:15672"
+    volumes:
+      - wallet_rmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  wallet:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: development
+    container_name: wallet-service
+    restart: unless-stopped
+    environment:
+      PORT: ${PORT:-3004}
+      NODE_ENV: development
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wallet}:${POSTGRES_PASSWORD:-wallet_pass}@postgres:5432/${POSTGRES_DB:-wallet_db}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-guest}:${RABBITMQ_DEFAULT_PASS:-guest}@rabbitmq:5672
+      IDENTITY_JWKS_URL: ${IDENTITY_JWKS_URL:-http://host.docker.internal:3001/.well-known/jwks.json}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-wallet-internal-token}
+      COIN_CONFIG_PATH: ./config/coin-config.json
+      SHOP_CONFIG_PATH: ./config/shop-config.json
+      HOLD_EXPIRY_DAYS: ${HOLD_EXPIRY_DAYS:-45}
+      CONSUMER_PREFETCH: ${CONSUMER_PREFETCH:-10}
+      DB_POOL_MAX: ${DB_POOL_MAX:-20}
+      ADJUST_SUPPORT_MAX: ${ADJUST_SUPPORT_MAX:-500}
+    ports:
+      - "${PORT:-3004}:${PORT:-3004}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: >
+      sh -c "npx prisma migrate deploy && node dist/main"
+
+volumes:
+  wallet_pgdata:
+  wallet_rmqdata:

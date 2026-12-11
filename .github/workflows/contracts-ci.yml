@@ -1,0 +1,27 @@
+name: Contracts Check
+
+on:
+  push:
+    paths:
+      - 'contracts/**'
+      - '*/contracts/**'
+      - 'scripts/check-contracts.ts'
+      - '.github/workflows/contracts-ci.yml'
+  pull_request:
+    paths:
+      - 'contracts/**'
+      - '*/contracts/**'
+      - 'scripts/check-contracts.ts'
+      - '.github/workflows/contracts-ci.yml'
+
+jobs:
+  check-contracts:
+    name: Verify service contracts match root contracts/
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run check-contracts.ts
+        run: node scripts/check-contracts.ts
