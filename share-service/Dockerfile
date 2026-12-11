@@ -8,7 +8,7 @@ FROM node:20-alpine AS deps
 WORKDIR /app
 RUN apk add --no-cache openssl libc6-compat fontconfig ttf-dejavu
 COPY package*.json ./
-RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm install --no-audit --no-fund
+RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm ci --no-audit --no-fund
 
 FROM node:20-alpine AS builder
 WORKDIR /app
@@ -44,7 +44,7 @@ FROM node:20-alpine AS development
 WORKDIR /app
 RUN apk add --no-cache openssl libc6-compat fontconfig ttf-dejavu
 COPY package*.json ./
-RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm install --no-audit --no-fund
+RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm ci --no-audit --no-fund
 COPY . .
 RUN npx prisma generate
 RUN npm run build
