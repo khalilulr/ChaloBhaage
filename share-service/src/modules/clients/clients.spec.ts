@@ -60,12 +60,14 @@ describe('Internal HTTP clients', () => {
       }
 
       if (req.url === '/internal/activities/a_slow') {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           if (!res.writableEnded) {
             res.writeHead(200);
             res.end('{}');
           }
-        }, 500);
+        }, 1000);
+        timer.unref();
+        res.on('close', () => clearTimeout(timer));
         return;
       }
 
@@ -79,6 +81,7 @@ describe('Internal HTTP clients', () => {
   });
 
   afterAll(async () => {
+    server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
@@ -87,7 +90,7 @@ describe('Internal HTTP clients', () => {
       activityUrl: baseUrl,
       roomUrl: baseUrl,
       internalApiToken: 'tok_secret',
-      upstreamTimeoutMs: 150,
+      upstreamTimeoutMs: 2000,
     } as AppConfig;
     const client = new ActivityClient(config);
 
@@ -97,7 +100,12 @@ describe('Internal HTTP clients', () => {
 
     expect(await client.getActivity('a_missing')).toBeNull();
     await expect(client.getActivity('a_err')).rejects.toThrow(UpstreamUnavailableError);
-    await expect(client.getActivity('a_slow')).rejects.toThrow(UpstreamUnavailableError);
+
+    const fastTimeoutClient = new ActivityClient({
+      ...config,
+      upstreamTimeoutMs: 100,
+    } as AppConfig);
+    await expect(fastTimeoutClient.getActivity('a_slow')).rejects.toThrow(UpstreamUnavailableError);
   });
 
   it('RoomClient fetches results, unwraps flat JSON, handles 404 and 500', async () => {
@@ -105,7 +113,7 @@ describe('Internal HTTP clients', () => {
       activityUrl: baseUrl,
       roomUrl: baseUrl,
       internalApiToken: 'tok_secret',
-      upstreamTimeoutMs: 150,
+      upstreamTimeoutMs: 2000,
     } as AppConfig;
     const client = new RoomClient(config);
 

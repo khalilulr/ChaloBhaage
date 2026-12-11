@@ -5,7 +5,7 @@ if (process.platform === 'win32' && !process.env.TESTCONTAINERS_RYUK_DISABLED) {
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
 import * as path from 'node:path';
-import { Readable } from 'node:stream';
+import { CreateBucketCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PostgreSqlContainer, StartedPostgreSqlContainer } from '@testcontainers/postgresql';
@@ -13,17 +13,13 @@ import { RabbitMQContainer, StartedRabbitMQContainer } from '@testcontainers/rab
 import * as amqp from 'amqplib';
 import * as jose from 'jose';
 import request from 'supertest';
+import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import { ErrorCode } from '../src/common/errors/error-codes';
 import { CardRenderError, encodePolyline } from '../src/domain';
 import { CardRendererService } from '../src/modules/shares/card-renderer.service';
-import {
-  CARD_STORAGE,
-  CardStorage,
-  StorageObjectNotFoundError,
-} from '../src/modules/storage/card-storage.interface';
 import { PrismaService } from '../src/prisma/prisma.service';
 
-jest.setTimeout(120_000);
+jest.setTimeout(180_000);
 
 const SAMPLE_POLYLINE = encodePolyline([
   { lat: 28.6139, lng: 77.209 },
@@ -31,9 +27,13 @@ const SAMPLE_POLYLINE = encodePolyline([
   { lat: 28.6202, lng: 77.2153 },
 ]);
 
-describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () => {
+const BUCKET = 'chalobhaage-cards';
+
+describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)', () => {
   let pgContainer: StartedPostgreSqlContainer;
+  let minioContainer: StartedTestContainer;
   let rmqContainer: StartedRabbitMQContainer;
+  let s3Client: S3Client;
   let jwksServer: http.Server;
   let activityServer: http.Server;
   let roomServer: http.Server;
@@ -44,23 +44,11 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
 
   const originalEnv = { ...process.env };
   const internalToken = 'share-integration-internal-token-12345';
-  const objectStore = new Map<string, Buffer>();
 
-  const stubStorage: CardStorage = {
-    async put(key: string, pngBuffer: Buffer): Promise<void> {
-      objectStore.set(key, pngBuffer);
-    },
-    async getStream(key: string): Promise<Readable> {
-      const buf = objectStore.get(key);
-      if (!buf) {
-        throw new StorageObjectNotFoundError(key);
-      }
-      return Readable.from([buf]);
-    },
-    async delete(key: string): Promise<void> {
-      objectStore.delete(key);
-    },
-  };
+  async function listBucketKeys(): Promise<string[]> {
+    const res = await s3Client.send(new ListObjectsV2Command({ Bucket: BUCKET }));
+    return (res.Contents ?? []).map((o) => o.Key ?? '').filter(Boolean);
+  }
 
   async function signJwt(sub: string, subType: 'guest' | 'user', premium = false): Promise<string> {
     return new jose.SignJWT({ sub_type: subType, premium })
@@ -221,10 +209,39 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     const activityPort = (activityServer.address() as { port: number }).port;
     const roomPort = (roomServer.address() as { port: number }).port;
 
-    [pgContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
-    ]);
+    console.log('[integration] Starting Postgres container...');
+    pgContainer = await new PostgreSqlContainer('postgres:16-alpine')
+      .withStartupTimeout(120_000)
+      .start();
+    console.log('[integration] Postgres container ready.');
+
+    console.log('[integration] Starting MinIO container...');
+    minioContainer = await new GenericContainer('cgr.dev/chainguard/minio:latest')
+      .withCommand(['server', '/tmp/data'])
+      .withEnvironment({
+        MINIO_ROOT_USER: 'minioadmin',
+        MINIO_ROOT_PASSWORD: 'minioadmin',
+      })
+      .withExposedPorts(9000)
+      .withWaitStrategy(Wait.forHttp('/minio/health/live', 9000))
+      .withStartupTimeout(120_000)
+      .start();
+    console.log('[integration] MinIO container ready.');
+
+    console.log('[integration] Starting RabbitMQ container...');
+    rmqContainer = await new RabbitMQContainer('rabbitmq:3.13-management-alpine')
+      .withStartupTimeout(120_000)
+      .start();
+    console.log('[integration] RabbitMQ container ready.');
+
+    const s3Endpoint = `http://${minioContainer.getHost()}:${minioContainer.getMappedPort(9000)}`;
+    s3Client = new S3Client({
+      region: 'us-east-1',
+      endpoint: s3Endpoint,
+      forcePathStyle: true,
+      credentials: { accessKeyId: 'minioadmin', secretAccessKey: 'minioadmin' },
+    });
+    await s3Client.send(new CreateBucketCommand({ Bucket: BUCKET }));
 
     const baseUri = pgContainer.getConnectionUri();
     const dbUrl = `${baseUri}${baseUri.includes('?') ? '&' : '?'}pool_timeout=30`;
@@ -238,16 +255,15 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     process.env.ACTIVITY_URL = `http://127.0.0.1:${activityPort}`;
     process.env.ROOM_URL = `http://127.0.0.1:${roomPort}`;
     process.env.PUBLIC_BASE_URL = 'http://localhost:3007';
-    process.env.S3_BUCKET = 'chalobhaage-cards';
+    process.env.S3_ENDPOINT = s3Endpoint;
+    process.env.S3_REGION = 'us-east-1';
+    process.env.S3_BUCKET = BUCKET;
+    process.env.S3_ACCESS_KEY = 'minioadmin';
+    process.env.S3_SECRET_KEY = 'minioadmin';
     process.env.PURGE_BATCH_SIZE = '2';
 
-    const prismaCli = path.join(
-      serviceRoot,
-      'node_modules',
-      '.bin',
-      process.platform === 'win32' ? 'prisma.cmd' : 'prisma',
-    );
-    execFileSync(prismaCli, ['migrate', 'deploy'], {
+    const prismaEntrypoint = path.join(serviceRoot, 'node_modules/prisma/build/index.js');
+    execFileSync(process.execPath, [prismaEntrypoint, 'migrate', 'deploy'], {
       cwd: serviceRoot,
       env: { ...process.env, DATABASE_URL: dbUrl },
       stdio: 'pipe',
@@ -258,10 +274,7 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
-    })
-      .overrideProvider(CARD_STORAGE)
-      .useValue(stubStorage)
-      .compile();
+    }).compile();
 
     app = moduleRef.createNestApplication({ logger: false });
     configureApp(app);
@@ -275,8 +288,12 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     if (app) {
       await app.close();
     }
+    if (s3Client) {
+      s3Client.destroy();
+    }
     await Promise.all([
       pgContainer?.stop(),
+      minioContainer?.stop(),
       rmqContainer?.stop(),
       new Promise<void>((resolve) => jwksServer?.close(() => resolve())),
       new Promise<void>((resolve) => activityServer?.close(() => resolve())),
@@ -286,7 +303,16 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
   });
 
   beforeEach(async () => {
-    objectStore.clear();
+    const { DeleteObjectsCommand } = await import('@aws-sdk/client-s3');
+    const keys = await listBucketKeys();
+    if (keys.length > 0) {
+      await s3Client.send(
+        new DeleteObjectsCommand({
+          Bucket: BUCKET,
+          Delete: { Objects: keys.map((Key) => ({ Key })) },
+        }),
+      );
+    }
     await prisma.share.deleteMany();
     await prisma.processedEvent.deleteMany();
     await prisma.outbox.deleteMany();
@@ -319,14 +345,12 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     const aliceJwt = await signJwt('u_alice', 'user');
     const charlieJwt = await signJwt('u_charlie', 'user');
 
-    // Not owner
     const notOwner = await request(app.getHttpServer())
       .post('/v1/shares')
       .set('Authorization', `Bearer ${aliceJwt}`)
       .send({ kind: 'run', ref_id: 'a_other_owner', include: ['route'] });
     expect(notOwner.status).toBe(404);
 
-    // Unverified
     const unverified = await request(app.getHttpServer())
       .post('/v1/shares')
       .set('Authorization', `Bearer ${aliceJwt}`)
@@ -334,25 +358,23 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     expect(unverified.status).toBe(422);
     expect(unverified.body.error.code).toBe(ErrorCode.NOT_SHAREABLE);
 
-    // Deleted
     const deleted = await request(app.getHttpServer())
       .post('/v1/shares')
       .set('Authorization', `Bearer ${aliceJwt}`)
       .send({ kind: 'run', ref_id: 'a_deleted', include: ['route'] });
     expect(deleted.status).toBe(404);
 
-    // Not a member of race
     const notMember = await request(app.getHttpServer())
       .post('/v1/shares')
       .set('Authorization', `Bearer ${charlieJwt}`)
       .send({ kind: 'race', ref_id: 'r_finished', include: ['podium'] });
     expect(notMember.status).toBe(404);
 
-    expect(objectStore.size).toBe(0);
+    expect(await listBucketKeys()).toHaveLength(0);
     expect(await prisma.share.count()).toBe(0);
   });
 
-  it('render failure returns 502 RENDER_FAILED and leaves nothing', async () => {
+  it('render-failure-leaves-nothing: returns 502 RENDER_FAILED and leaves no DB row or MinIO object', async () => {
     const aliceJwt = await signJwt('u_alice', 'user');
     const spy = jest
       .spyOn(cardRenderer, 'render')
@@ -366,11 +388,11 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     spy.mockRestore();
     expect(res.status).toBe(502);
     expect(res.body.error.code).toBe(ErrorCode.RENDER_FAILED);
-    expect(objectStore.size).toBe(0);
+    expect(await listBucketKeys()).toHaveLength(0);
     expect(await prisma.share.count()).toBe(0);
   });
 
-  it('deletes uploaded image object when database insert fails', async () => {
+  it('db-failure-removes-the-object: deletes uploaded MinIO object when DB insert fails', async () => {
     const aliceJwt = await signJwt('u_alice', 'user');
     const spy = jest
       .spyOn(prisma.share, 'create')
@@ -383,11 +405,11 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
 
     spy.mockRestore();
     expect(res.status).toBe(500);
-    expect(objectStore.size).toBe(0);
+    expect(await listBucketKeys()).toHaveLength(0);
     expect(await prisma.share.count()).toBe(0);
   });
 
-  it('serves public HTML (OG tags, no coordinates) and PNG, then returns 404 after revoke', async () => {
+  it('public-HTML-has-no-coordinates: serves OG HTML without lat/lng and streams PNG from MinIO', async () => {
     const aliceJwt = await signJwt('u_alice', 'user');
 
     const created = await request(app.getHttpServer())
@@ -396,7 +418,7 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
       .send({ kind: 'run', ref_id: 'a_verified', include: ['route', 'pace', 'coins'] });
 
     expect(created.status).toBe(201);
-    const { share_id, url, image_url } = created.body.data as {
+    const { url, image_url } = created.body.data as {
       share_id: string;
       url: string;
       image_url: string;
@@ -404,7 +426,7 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     const token = url.split('/s/')[1];
     expect(token).toMatch(/^[A-Za-z0-9_-]{10}$/);
     expect(image_url).toBe(`http://localhost:3007/s/${token}/image.png`);
-    expect(objectStore.size).toBe(1);
+    expect(await listBucketKeys()).toHaveLength(1);
 
     const htmlRes = await request(app.getHttpServer()).get(`/s/${token}`);
     expect(htmlRes.status).toBe(200);
@@ -420,8 +442,21 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     expect(imgRes.headers['content-type']).toContain('image/png');
     expect(Buffer.isBuffer(imgRes.body)).toBe(true);
     expect((imgRes.body as Buffer).subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  });
 
-    // Revoke (and repeat)
+  it('revoke-returns-404: deletes MinIO object, is repeatable, and page/image return 404 with no-store', async () => {
+    const aliceJwt = await signJwt('u_alice', 'user');
+
+    const created = await request(app.getHttpServer())
+      .post('/v1/shares')
+      .set('Authorization', `Bearer ${aliceJwt}`)
+      .send({ kind: 'run', ref_id: 'a_verified', include: ['route'] });
+
+    expect(created.status).toBe(201);
+    const { share_id, url } = created.body.data as { share_id: string; url: string };
+    const token = url.split('/s/')[1];
+    expect(await listBucketKeys()).toHaveLength(1);
+
     const del1 = await request(app.getHttpServer())
       .delete(`/v1/shares/${share_id}`)
       .set('Authorization', `Bearer ${aliceJwt}`);
@@ -432,7 +467,7 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
       .set('Authorization', `Bearer ${aliceJwt}`);
     expect(del2.status).toBe(204);
 
-    expect(objectStore.size).toBe(0);
+    expect(await listBucketKeys()).toHaveLength(0);
 
     const htmlAfter = await request(app.getHttpServer()).get(`/s/${token}`);
     expect(htmlAfter.status).toBe(404);
@@ -466,7 +501,7 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     expect(listRes.body.data.items).toHaveLength(5);
   });
 
-  it('consumes subject.deleted via RabbitMQ and purges shares and images safely on repeat', async () => {
+  it('purge-twice: consumes subject.deleted via RabbitMQ and purges shares and MinIO objects safely on repeat', async () => {
     const aliceJwt = await signJwt('u_alice', 'user');
     for (let i = 0; i < 3; i++) {
       const res = await request(app.getHttpServer())
@@ -476,7 +511,7 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
       expect(res.status).toBe(201);
     }
     expect(await prisma.share.count({ where: { owner_id: 'u_alice' } })).toBe(3);
-    expect(objectStore.size).toBe(3);
+    expect(await listBucketKeys()).toHaveLength(3);
 
     const conn = await amqp.connect(rmqContainer.getAmqpUrl());
     const ch = await conn.createConfirmChannel();
@@ -492,7 +527,6 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
       payload: { subject_id: 'u_alice', subject_type: 'user' },
     };
 
-    // Publish twice (duplicate event_id)
     for (let i = 0; i < 2; i++) {
       await new Promise<void>((resolve, reject) => {
         ch.publish(
@@ -505,7 +539,6 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
       });
     }
 
-    // Publish a second distinct subject.deleted event for the same user (purge twice)
     await new Promise<void>((resolve, reject) => {
       ch.publish(
         'chalobhaage.events',
@@ -532,7 +565,7 @@ describe('Share Service API & Events Integration (PostgreSQL + RabbitMQ)', () =>
     await conn.close();
 
     expect(await prisma.share.count({ where: { owner_id: 'u_alice' } })).toBe(0);
-    expect(objectStore.size).toBe(0);
+    expect(await listBucketKeys()).toHaveLength(0);
     expect(
       await prisma.processedEvent.findUnique({ where: { event_id: 'ev_purge_alice_1' } }),
     ).not.toBeNull();
