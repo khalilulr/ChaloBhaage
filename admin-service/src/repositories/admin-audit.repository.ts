@@ -15,8 +15,11 @@ export interface CreateAuditEntry {
 
 export interface AuditListFilter {
   adminId?: string;
+  route?: string;
   target?: string;
   method?: string;
+  from?: Date;
+  to?: Date;
   limit: number;
   offset: number;
 }
@@ -42,10 +45,16 @@ export class AdminAuditRepository {
   }
 
   async findMany(filter: AuditListFilter): Promise<{ items: AdminAudit[]; total: number }> {
+    const atFilter: Prisma.DateTimeFilter = {};
+    if (filter.from) atFilter.gte = filter.from;
+    if (filter.to) atFilter.lte = filter.to;
+
     const where: Prisma.AdminAuditWhereInput = {
       ...(filter.adminId ? { admin_id: filter.adminId } : {}),
+      ...(filter.route ? { route: filter.route } : {}),
       ...(filter.target ? { target: filter.target } : {}),
       ...(filter.method ? { method: filter.method.toUpperCase() } : {}),
+      ...(filter.from || filter.to ? { at: atFilter } : {}),
     };
 
     const [items, total] = await this.prisma.$transaction([

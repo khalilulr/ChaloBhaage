@@ -23,6 +23,8 @@ export function validateEnv(env: Record<string, unknown>): Record<string, unknow
     ['OUTBOX_POLL_INTERVAL_MS', 50, 60000],
     ['OUTBOX_BATCH_SIZE', 1, 500],
     ['SUPPORT_MAX_COIN_ADJUST', 1, 1_000_000],
+    ['MAX_TRACK_DOWNLOAD_BYTES', 1024, 52_428_800],
+    ['MAX_TRACK_UNCOMPRESSED_BYTES', 1024, 104_857_600],
   ];
 
   for (const [key, min, max] of numericChecks) {
@@ -180,6 +182,14 @@ export class AppConfig {
 
   get supportMaxCoinAdjust(): number {
     return this.num('SUPPORT_MAX_COIN_ADJUST', 500);
+  }
+
+  get maxTrackDownloadBytes(): number {
+    return this.num('MAX_TRACK_DOWNLOAD_BYTES', 5_242_880);
+  }
+
+  get maxTrackUncompressedBytes(): number {
+    return this.num('MAX_TRACK_UNCOMPRESSED_BYTES', 20_971_520);
   }
 
   private firstNonEmpty(...keys: string[]): string {

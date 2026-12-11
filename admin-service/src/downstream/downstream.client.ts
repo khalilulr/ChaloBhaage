@@ -1,6 +1,9 @@
+import * as http from 'http';
+import * as https from 'https';
 import { Injectable } from '@nestjs/common';
 import { AppConfig } from '../common/config/app.config';
 import { AppException } from '../common/errors/app.exception';
+import { ErrorCode } from '../common/errors/error-codes';
 import { AuthenticatedAdmin } from '../common/types/admin.types';
 
 export type DownstreamServiceName =
@@ -16,6 +19,15 @@ export interface DownstreamRequestOptions {
   traceId?: string;
   idempotencyKey?: string;
   timeoutMs?: number;
+}
+
+export interface DownstreamBufferOptions {
+  service: DownstreamServiceName;
+  path: string;
+  admin: AuthenticatedAdmin;
+  traceId?: string;
+  timeoutMs?: number;
+  maxBytes: number;
 }
 
 @Injectable()
@@ -91,6 +103,121 @@ export class DownstreamClient {
     }
 
     return parsed as T;
+  }
+
+  /**
+   * Streams a binary/gzipped response while enforcing a strict compressed download byte cap
+   * without Node fetch's transparent decompression masking the wire byte size.
+   */
+  async requestBuffer(options: DownstreamBufferOptions): Promise<Buffer> {
+    const { baseUrl, token } = this.resolveTarget(options.service);
+    if (!baseUrl || !token) {
+      throw AppException.upstreamUnavailable(
+        options.service,
+        `${options.service} downstream URL or token is not configured`,
+      );
+    }
+
+    const targetUrl = new URL(buildUrl(baseUrl, options.path));
+    const timeoutMs = options.timeoutMs ?? this.config.downstreamTimeoutMs;
+    const headers = this.buildHeaders(token, options.admin, { traceId: options.traceId });
+    headers['Accept-Encoding'] = 'identity';
+
+    const transport = targetUrl.protocol === 'https:' ? https : http;
+
+    return new Promise<Buffer>((resolve, reject) => {
+      let settled = false;
+      const done = (err: Error | null, buf?: Buffer) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(buf ?? Buffer.alloc(0));
+      };
+
+      const req = transport.request(
+        targetUrl,
+        {
+          method: 'GET',
+          headers,
+        },
+        (res) => {
+          const status = res.statusCode ?? 500;
+          const contentLengthHeader = res.headers['content-length'];
+          const declaredLen =
+            typeof contentLengthHeader === 'string' ? Number(contentLengthHeader) : NaN;
+          if (
+            status >= 200 &&
+            status < 300 &&
+            Number.isFinite(declaredLen) &&
+            declaredLen > options.maxBytes
+          ) {
+            res.destroy();
+            req.destroy();
+            done(
+              new AppException(
+                ErrorCode.TRACK_TOO_LARGE,
+                `Downloaded track exceeds limit of ${options.maxBytes} bytes`,
+              ),
+            );
+            return;
+          }
+
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+
+          res.on('data', (chunk: Buffer) => {
+            totalBytes += chunk.length;
+            if (status >= 200 && status < 300 && totalBytes > options.maxBytes) {
+              res.destroy();
+              req.destroy();
+              done(
+                new AppException(
+                  ErrorCode.TRACK_TOO_LARGE,
+                  `Downloaded track exceeds limit of ${options.maxBytes} bytes`,
+                ),
+              );
+              return;
+            }
+            if (status < 200 || status >= 300) {
+              if (totalBytes <= 64 * 1024) {
+                chunks.push(chunk);
+              }
+              return;
+            }
+            chunks.push(chunk);
+          });
+
+          res.on('end', () => {
+            const body = Buffer.concat(chunks);
+            if (status < 200 || status >= 300) {
+              done(buildPassthroughException(options.service, status, body.toString('utf8')));
+              return;
+            }
+            done(null, body);
+          });
+
+          res.on('error', () => {
+            done(AppException.upstreamUnavailable(options.service));
+          });
+        },
+      );
+
+      req.setTimeout(timeoutMs, () => {
+        req.destroy();
+        done(
+          AppException.upstreamUnavailable(
+            options.service,
+            `${options.service} request timed out after ${timeoutMs}ms`,
+          ),
+        );
+      });
+
+      req.on('error', () => {
+        done(AppException.upstreamUnavailable(options.service));
+      });
+
+      req.end();
+    });
   }
 
   buildHeaders(

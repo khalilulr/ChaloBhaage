@@ -139,13 +139,9 @@ export class TokenService {
       const spkiPem = this.cachedPublicKeyObj.export({ type: 'spki', format: 'pem' }) as string;
       const publicKey = await jose.importSPKI(spkiPem, 'RS256');
 
-      const { payload, protectedHeader } = await jose.jwtVerify(token, publicKey, {
+      const { payload } = await jose.jwtVerify(token, publicKey, {
         algorithms: ['RS256'],
       });
-
-      if (protectedHeader.alg !== 'RS256') {
-        throw new AppException(ErrorCode.UNAUTHENTICATED, 'Unsupported algorithm');
-      }
 
       if (payload['type'] !== 'admin' || 'sub_type' in payload) {
         throw new AppException(ErrorCode.UNAUTHENTICATED, 'Invalid token type for admin API');

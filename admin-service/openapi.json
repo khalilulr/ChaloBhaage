@@ -5,7 +5,79 @@
       "get": {
         "operationId": "AuditController_listAudit",
         "summary": "List admin audit log entries (super_admin only)",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "admin_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "route",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "method",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "default": 0,
+              "type": "number"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -290,6 +362,43 @@
         ]
       }
     },
+    "/admin-api/reviews/{assessment_id}/route": {
+      "get": {
+        "operationId": "ReviewsController_getReviewRoute",
+        "summary": "Fetch raw track from activity-service for a review assessment and return <= 500 simplified points",
+        "parameters": [
+          {
+            "name": "assessment_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Reviews & Appeals"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/admin-api/reviews/{assessment_id}/decision": {
       "post": {
         "operationId": "ReviewsController_decideReview",
@@ -437,6 +546,72 @@
         },
         "tags": [
           "Reviews & Appeals"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin-api/overview": {
+      "get": {
+        "operationId": "OverviewController_getOverview",
+        "summary": "Best-effort admin overview across verification, wallet, and config",
+        "parameters": [
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Overview"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/admin-api/users/{id}": {
+      "get": {
+        "operationId": "UsersController_getUserAggregate",
+        "summary": "Aggregate user risk profile, wallet, progression, and subscription (best-effort)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Users"
         ],
         "security": [
           {

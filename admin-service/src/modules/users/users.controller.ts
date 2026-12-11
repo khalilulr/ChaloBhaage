@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   Headers,
   HttpCode,
   HttpStatus,
@@ -9,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AuditRead } from '../../common/decorators/audit.decorator';
 import { CurrentAdmin } from '../../common/decorators/current-admin.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { AdminJwtAuthGuard } from '../../common/guards/admin-jwt-auth.guard';
@@ -28,6 +30,20 @@ import { UsersService } from './users.service';
 @UseGuards(AdminJwtAuthGuard, RolesGuard)
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
+
+  @Get(':id')
+  @RequirePermission('users:read')
+  @AuditRead('id')
+  @ApiOperation({
+    summary: 'Aggregate user risk profile, wallet, progression, and subscription (best-effort)',
+  })
+  async getUserAggregate(
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Param('id') id: string,
+    @Headers('x-trace-id') traceId?: string,
+  ) {
+    return this.usersService.getUserAggregate(admin, id, traceId);
+  }
 
   @Post(':id/unblock-levels')
   @RequirePermission('users:unblock-levels')

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AdminAudit } from '@prisma/client';
 import { Request } from 'express';
+import { AppException } from '../../common/errors/app.exception';
 import { generateId } from '../../common/ids/generate-id';
 import { AuthenticatedAdmin } from '../../common/types/admin.types';
 import { sanitizeRequestSummary } from '../../domain/audit/audit-sanitizer';
@@ -81,12 +82,30 @@ export class AuditService {
 
   async list(filter: {
     adminId?: string;
+    route?: string;
     target?: string;
     method?: string;
+    from?: string;
+    to?: string;
     limit: number;
     offset: number;
   }): Promise<{ items: AdminAudit[]; total: number }> {
-    return this.auditRepo.findMany(filter);
+    const fromDate = filter.from ? new Date(filter.from) : undefined;
+    const toDate = filter.to ? new Date(filter.to) : undefined;
+    if (fromDate && toDate && fromDate.getTime() > toDate.getTime()) {
+      throw AppException.validationFailed('Query parameter "from" must be <= "to"');
+    }
+
+    return this.auditRepo.findMany({
+      adminId: filter.adminId,
+      route: filter.route,
+      target: filter.target,
+      method: filter.method,
+      from: fromDate,
+      to: toDate,
+      limit: filter.limit,
+      offset: filter.offset,
+    });
   }
 }
 

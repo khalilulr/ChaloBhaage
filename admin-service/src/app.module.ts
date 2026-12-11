@@ -13,6 +13,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { ConfigProxyModule } from './modules/config-proxy/config-proxy.module';
 import { HealthModule } from './modules/health/health.module';
 import { JwksModule } from './modules/jwks/jwks.module';
+import { OverviewModule } from './modules/overview/overview.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { StaffModule } from './modules/staff/staff.module';
 import { UsersModule } from './modules/users/users.module';
@@ -39,6 +40,7 @@ import { RepositoriesModule } from './repositories/repositories.module';
     AuthModule,
     StaffModule,
     ReviewsModule,
+    OverviewModule,
     UsersModule,
     ConfigProxyModule,
     JwksModule,

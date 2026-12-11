@@ -21,8 +21,11 @@ export class AuditController {
     const offset = query.offset ?? 0;
     const result = await this.auditService.list({
       adminId: query.admin_id,
+      route: query.route,
       target: query.target,
       method: query.method,
+      from: query.from,
+      to: query.to,
       limit,
       offset,
     });

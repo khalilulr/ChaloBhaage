@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AuditRead } from '../../common/decorators/audit.decorator';
 import { CurrentAdmin } from '../../common/decorators/current-admin.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { AdminJwtAuthGuard } from '../../common/guards/admin-jwt-auth.guard';
@@ -46,6 +47,21 @@ export class ReviewsController {
     @Headers('x-trace-id') traceId?: string,
   ) {
     return this.reviewsService.getReview(admin, assessmentId, traceId);
+  }
+
+  @Get('reviews/:assessment_id/route')
+  @RequirePermission('reviews:route:read')
+  @AuditRead('assessment_id')
+  @ApiOperation({
+    summary:
+      'Fetch raw track from activity-service for a review assessment and return <= 500 simplified points',
+  })
+  async getReviewRoute(
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Param('assessment_id') assessmentId: string,
+    @Headers('x-trace-id') traceId?: string,
+  ) {
+    return this.reviewsService.getReviewRoute(admin, assessmentId, traceId);
   }
 
   @Post('reviews/:assessment_id/decision')

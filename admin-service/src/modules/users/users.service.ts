@@ -8,9 +8,65 @@ import {
   UnblockLevelsDto,
 } from './dto/users.dto';
 
+export type AggregatedSection<T = unknown> = { status: 'ok'; data: T } | { status: 'unavailable' };
+
+export interface UserAggregateResult {
+  user_id: string;
+  risk_profile: AggregatedSection;
+  wallet: AggregatedSection;
+  progression: AggregatedSection;
+  subscription: AggregatedSection;
+}
+
 @Injectable()
 export class UsersService {
   constructor(private readonly downstream: DownstreamClient) {}
+
+  async getUserAggregate(
+    admin: AuthenticatedAdmin,
+    userId: string,
+    traceId?: string,
+  ): Promise<UserAggregateResult> {
+    const encodedId = encodeURIComponent(userId);
+    const [riskRes, walletRes, progressionRes, subscriptionRes] = await Promise.allSettled([
+      this.downstream.request({
+        service: 'verification',
+        method: 'GET',
+        path: `/admin/users/${encodedId}/risk-profile`,
+        admin,
+        traceId,
+      }),
+      this.downstream.request({
+        service: 'wallet',
+        method: 'GET',
+        path: `/admin/wallets/${encodedId}`,
+        admin,
+        traceId,
+      }),
+      this.downstream.request({
+        service: 'progression',
+        method: 'GET',
+        path: `/internal/users/${encodedId}/progress`,
+        admin,
+        traceId,
+      }),
+      this.downstream.request({
+        service: 'subscription',
+        method: 'GET',
+        path: `/admin/subscriptions/${encodedId}`,
+        admin,
+        traceId,
+      }),
+    ]);
+
+    return {
+      user_id: userId,
+      risk_profile: toSection(riskRes),
+      wallet: toSection(walletRes),
+      progression: toSection(progressionRes),
+      subscription: toSection(subscriptionRes),
+    };
+  }
 
   async unblockLevels(
     admin: AuthenticatedAdmin,
@@ -81,4 +137,11 @@ export class UsersService {
       traceId,
     });
   }
+}
+
+function toSection<T>(settled: PromiseSettledResult<T>): AggregatedSection<T> {
+  if (settled.status === 'fulfilled') {
+    return { status: 'ok', data: settled.value };
+  }
+  return { status: 'unavailable' };
 }
