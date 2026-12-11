@@ -76,7 +76,7 @@ docker compose -f docker-compose.dev.yml --env-file .env.dev exec rabbitmq rabbi
 
 ## Known Mismatches
 
-1. **`share-service` internal caller token mismatch**: `share-service` (`src/modules/clients/activity.client.ts`, `room.client.ts`) sends its own `INTERNAL_API_TOKEN` as `X-Internal-Token` when calling `activity-service` (`ACTIVITY_URL`) and `room-service` (`ROOM_URL`), and has no separate `ACTIVITY_TOKEN`/`ACTIVITY_SERVICE_TOKEN` or `ROOM_TOKEN` env var in `.env.example` or `app.config.ts`. With distinct per-service `INTERNAL_API_TOKEN` values, `share-service` -> `activity-service` and `share-service` -> `room-service` internal calls fail with `401`.
+1. **`share-service` internal caller token mismatch**: share-service needs its own ACTIVITY_TOKEN and ROOM_TOKEN (code fix later); in dev, activity, room and share share one token (`dev-activity-internal-token`). (`share-service` `src/modules/clients/activity.client.ts` and `room.client.ts` currently send `INTERNAL_API_TOKEN` as `X-Internal-Token`.)
 2. **`progression-service/.env.example` omitted token vars**: `progression-service/src/common/config/app.config.ts` reads `CONFIG_SERVICE_TOKEN`, `VERIFICATION_TOKEN`, and `WALLET_TOKEN` (falling back to `INTERNAL_API_TOKEN`), but `progression-service/.env.example` omits all three variables.
 3. **`.env.example` downstream port mismatches**:
    - `progression-service/.env.example` sets `CONFIG_SERVICE_URL=http://localhost:3007` (`3007` is `share-service`; `config-service` is `3009`).
