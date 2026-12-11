@@ -33,6 +33,41 @@
           "health"
         ]
       }
+    },
+    "/internal/rooms/{id}/results": {
+      "get": {
+        "operationId": "InternalRoomsController_getInternalResults",
+        "summary": "Internal room results lookup for share-service",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Final room results with subject IDs"
+          },
+          "404": {
+            "description": "Room not found"
+          },
+          "409": {
+            "description": "Room has not finished yet"
+          }
+        },
+        "tags": [
+          "internal-rooms"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -130,6 +165,32 @@
         },
         "required": [
           "slots"
+        ]
+      },
+      "FinishRoomDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "example": "act_01J..."
+          },
+          "distance_m": {
+            "type": "number",
+            "minimum": 0,
+            "example": 5000
+          },
+          "duration_s": {
+            "type": "number",
+            "minimum": 0,
+            "example": 1420
+          }
+        },
+        "required": [
+          "activity_id",
+          "distance_m",
+          "duration_s"
         ]
       }
     }

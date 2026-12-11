@@ -15,7 +15,7 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import { CurrentSubject, RequestSubject } from '../../common/decorators/current-subject.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { UserOnlyGuard } from '../../common/guards/user-only.guard';
-import { CreateRoomDto, JoinRoomDto, UpdateRoomDto } from './dto/room.dto';
+import { CreateRoomDto, FinishRoomDto, JoinRoomDto, UpdateRoomDto } from './dto/room.dto';
 import { RoomsService } from './rooms.service';
 
 @ApiTags('rooms')
@@ -115,5 +115,43 @@ export class RoomsController {
   @ApiResponse({ status: 409, description: 'ROOM_NOT_FULL or ROOM_LOCKED' })
   startRoom(@Param('id') id: string, @CurrentSubject() subject: RequestSubject) {
     return this.roomsService.startRoom(id, subject);
+  }
+
+  @Post(':id/finish')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Record member finish and finalize room when all finished or left' })
+  @ApiResponse({ status: 200, description: 'Member finish recorded' })
+  @ApiResponse({ status: 409, description: 'ROOM_LOCKED if race has not started' })
+  finishRoom(
+    @Param('id') id: string,
+    @CurrentSubject() subject: RequestSubject,
+    @Body() dto: FinishRoomDto,
+    @Headers('x-trace-id') traceId?: string,
+  ) {
+    return this.roomsService.finishMember(id, subject, dto, traceId ?? '');
+  }
+
+  @Get(':id/results')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get final race results (members only)' })
+  @ApiResponse({ status: 200, description: 'Ranked room results with WINNER award' })
+  @ApiResponse({ status: 404, description: 'Room not found or caller is not a member' })
+  @ApiResponse({ status: 409, description: 'ROOM_NOT_FINISHED' })
+  getResults(@Param('id') id: string, @CurrentSubject() subject: RequestSubject) {
+    return this.roomsService.getResults(id, subject);
+  }
+
+  @Post(':id/rematch')
+  @UseGuards(JwtAuthGuard, UserOnlyGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Create a new room with the same settings (host, finished room only)' })
+  @ApiResponse({ status: 201, description: 'Rematch room created' })
+  @ApiResponse({ status: 403, description: 'Only host can create a rematch' })
+  @ApiResponse({ status: 409, description: 'ROOM_LOCKED if room is not finished' })
+  rematchRoom(@Param('id') id: string, @CurrentSubject() subject: RequestSubject) {
+    return this.roomsService.rematchRoom(id, subject);
   }
 }

@@ -71,6 +71,10 @@ export class AppException extends HttpException {
     );
   }
 
+  static roomNotFinished(): AppException {
+    return new AppException(ErrorCode.ROOM_NOT_FINISHED, 'Room has not finished yet.');
+  }
+
   static cannotRemoveSelf(): AppException {
     return new AppException(
       ErrorCode.CANNOT_REMOVE_SELF,

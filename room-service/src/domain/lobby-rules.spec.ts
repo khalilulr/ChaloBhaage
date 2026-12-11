@@ -2,9 +2,12 @@ import {
   COUNTDOWN_MS,
   canStartRoom,
   computeGoAt,
+  computeTimedEndAt,
   decideLiveMode,
   deriveRoomStatus,
+  isTimedRaceExpired,
   selectNextHost,
+  shouldRoomFinish,
   validateSlotUpdate,
 } from './lobby-rules';
 import { LobbyMemberRef } from './types';
@@ -109,5 +112,43 @@ describe('lobby-rules domain', () => {
     );
     expect(deriveRoomStatus('countdown', goAt, new Date('2026-12-10T10:00:05.000Z'))).toBe('live');
     expect(deriveRoomStatus('lobby', goAt, new Date('2026-12-10T10:00:10.000Z'))).toBe('lobby');
+  });
+
+  it('derives timed race end at go_at + target_value seconds and checks finish condition', () => {
+    const goAt = new Date('2026-12-10T10:00:05.000Z');
+    expect(computeTimedEndAt(goAt, 600).toISOString()).toBe('2026-12-10T10:10:05.000Z');
+    expect(isTimedRaceExpired('timed', goAt, 600, new Date('2026-12-10T10:10:04.999Z'))).toBe(
+      false,
+    );
+    expect(isTimedRaceExpired('timed', goAt, 600, new Date('2026-12-10T10:10:05.000Z'))).toBe(true);
+    expect(deriveRoomStatus('live', goAt, new Date('2026-12-10T10:10:05.000Z'), 'timed', 600)).toBe(
+      'finished',
+    );
+
+    expect(
+      shouldRoomFinish({
+        mode: 'distance',
+        goAt,
+        targetValue: 5000,
+        now: new Date('2026-12-10T10:05:00.000Z'),
+        members: [
+          { leftAt: null, removed: false, finished: true },
+          { leftAt: new Date(), removed: false, finished: false },
+        ],
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldRoomFinish({
+        mode: 'distance',
+        goAt,
+        targetValue: 5000,
+        now: new Date('2026-12-10T10:05:00.000Z'),
+        members: [
+          { leftAt: null, removed: false, finished: true },
+          { leftAt: null, removed: false, finished: false },
+        ],
+      }),
+    ).toBe(false);
   });
 });

@@ -315,6 +315,126 @@
           }
         ]
       }
+    },
+    "/v1/rooms/{id}/finish": {
+      "post": {
+        "operationId": "RoomsController_finishRoom",
+        "summary": "Record member finish and finalize room when all finished or left",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishRoomDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Member finish recorded"
+          },
+          "409": {
+            "description": "ROOM_LOCKED if race has not started"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/{id}/results": {
+      "get": {
+        "operationId": "RoomsController_getResults",
+        "summary": "Get final race results (members only)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ranked room results with WINNER award"
+          },
+          "404": {
+            "description": "Room not found or caller is not a member"
+          },
+          "409": {
+            "description": "ROOM_NOT_FINISHED"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/{id}/rematch": {
+      "post": {
+        "operationId": "RoomsController_rematchRoom",
+        "summary": "Create a new room with the same settings (host, finished room only)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Rematch room created"
+          },
+          "403": {
+            "description": "Only host can create a rematch"
+          },
+          "409": {
+            "description": "ROOM_LOCKED if room is not finished"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -412,6 +532,32 @@
         },
         "required": [
           "slots"
+        ]
+      },
+      "FinishRoomDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "example": "act_01J..."
+          },
+          "distance_m": {
+            "type": "number",
+            "minimum": 0,
+            "example": 5000
+          },
+          "duration_s": {
+            "type": "number",
+            "minimum": 0,
+            "example": 1420
+          }
+        },
+        "required": [
+          "activity_id",
+          "distance_m",
+          "duration_s"
         ]
       }
     }

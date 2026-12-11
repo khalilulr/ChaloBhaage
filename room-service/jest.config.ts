@@ -15,6 +15,7 @@ const config: Config = {
     'src/modules/ws/**/*.ts',
     'src/modules/events/**/*.ts',
     'src/modules/jobs/**/*.ts',
+    'src/modules/jobs/**/*.ts',
     '!src/**/*.spec.ts',
     '!src/**/*.module.ts',
   ],

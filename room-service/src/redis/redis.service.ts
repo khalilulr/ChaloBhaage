@@ -37,6 +37,7 @@ export interface RedisMemberProgress {
   updated_at_ms: number;
   finish_s: number | null;
   rejected_jumps: number;
+  finished?: boolean;
 }
 
 export interface RedisMemberPresence {

@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Length,
@@ -70,4 +71,22 @@ export class UpdateRoomDto {
   @Min(MIN_SLOTS)
   @Max(MAX_SLOTS)
   slots!: number;
+}
+
+export class FinishRoomDto {
+  @ApiProperty({ minLength: 1, maxLength: 128, example: 'act_01J...' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  activity_id!: string;
+
+  @ApiProperty({ minimum: 0, example: 5000 })
+  @IsNumber()
+  @Min(0)
+  distance_m!: number;
+
+  @ApiProperty({ minimum: 0, example: 1420 })
+  @IsNumber()
+  @Min(0)
+  duration_s!: number;
 }

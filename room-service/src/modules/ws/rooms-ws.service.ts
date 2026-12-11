@@ -18,6 +18,7 @@ import {
   WS_CLOSE_UNAUTHENTICATED,
   canAccessPathsChannel,
   canStartRoom,
+  computeDistanceFinishSeconds,
   computeStandings,
   decideLiveMode,
   deriveRoomStatus,
@@ -37,6 +38,7 @@ import {
   RedisService,
   RoomFanoutEvent,
 } from '../../redis/redis.service';
+import { RoomsService } from '../rooms/rooms.service';
 
 interface ConnectedClient {
   socket: WebSocket;
@@ -69,6 +71,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     private readonly config: AppConfig,
     private readonly jwtVerifier: JwtVerifierService,
     private readonly metrics: MetricsService,
+    private readonly roomsService: RoomsService,
   ) {}
 
   onModuleInit(): void {
@@ -169,7 +172,13 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const now = new Date();
-    const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, now);
+    const effectiveStatus = deriveRoomStatus(
+      room.status as RoomStatus,
+      room.go_at,
+      now,
+      room.mode as RoomMode,
+      room.target_value,
+    );
 
     // Members who left in lobby before start cannot connect without rejoining
     if (
@@ -211,6 +220,9 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
 
     if (effectiveStatus === 'finished') {
       detachEarlyListeners();
+      if (room.status !== 'finished') {
+        await this.roomsService.tryFinalizeRoom(room.id);
+      }
       this.sendJson(socket, {
         type: 'finished',
         room_id: room.id,
@@ -509,7 +521,14 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       state.status,
       state.go_at ? new Date(state.go_at) : null,
       nowDate,
+      state.mode,
+      state.target_value,
     );
+
+    if (effectiveStatus === 'finished' && state.status !== 'finished') {
+      await this.roomsService.tryFinalizeRoom(state.id);
+      return;
+    }
 
     if (state.status === 'countdown' && effectiveStatus === 'live') {
       state.status = 'live';
@@ -532,7 +551,8 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       observedAtMs: nowMs,
       goAtMs,
       roomFinished: effectiveStatus === 'finished' || effectiveStatus === 'cancelled',
-      memberFinished: prev?.finish_s !== null && prev?.finish_s !== undefined,
+      memberFinished:
+        Boolean(prev?.finished) || (prev?.finish_s !== null && prev?.finish_s !== undefined),
     });
 
     if (!evaluation.accepted) {
@@ -557,13 +577,42 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    let finishS = prev?.finish_s ?? null;
+    let reachedTargetNow = false;
+    if (
+      state.mode === 'distance' &&
+      finishS === null &&
+      evaluation.distanceM >= state.target_value
+    ) {
+      finishS = computeDistanceFinishSeconds(nowMs, goAtMs);
+      reachedTargetNow = true;
+    }
+
     const updatedProgress: RedisMemberProgress = {
       distance_m: evaluation.distanceM,
       updated_at_ms: evaluation.observedAtMs,
-      finish_s: prev?.finish_s ?? null,
+      finish_s: finishS,
       rejected_jumps: rejectedJumps,
+      finished: prev?.finished || reachedTargetNow,
     };
     await this.redis.setMemberProgress(state.id, client.memberId, updatedProgress);
+
+    if (reachedTargetNow) {
+      await this.prisma.result.upsert({
+        where: { room_id_member_id: { room_id: state.id, member_id: client.memberId } },
+        create: {
+          room_id: state.id,
+          member_id: client.memberId,
+          distance_m: evaluation.distanceM,
+          finish_s: finishS,
+          left_early: false,
+        },
+        update: {
+          distance_m: evaluation.distanceM,
+          finish_s: finishS,
+        },
+      });
+    }
 
     // Send runner's own distance echo
     this.sendJson(client.socket, {
@@ -595,6 +644,10 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       if (points.length > 0) {
         await this.handleIncomingPathPoints(state, client.memberId, points);
       }
+    }
+
+    if (reachedTargetNow) {
+      await this.roomsService.tryFinalizeRoom(state.id);
     }
   }
 
@@ -674,6 +727,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
             server_time: nowDate.toISOString(),
           },
         });
+        await this.roomsService.tryFinalizeRoom(roomId);
       }
     }
 
