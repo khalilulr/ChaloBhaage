@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Notification Templates Config",
+  "type": "object",
+  "required": ["version", "default_title", "templates"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "default_title": { "type": "string", "minLength": 1 },
+    "templates": {
+      "type": "object",
+      "required": [
+        "activity.verified",
+        "activity.flagged",
+        "appeal.resolved",
+        "level.cleared",
+        "rank.changed",
+        "badge.awarded",
+        "user.levels_blocked.changed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "activity.verified": { "$ref": "#/definitions/templateEntry" },
+        "activity.flagged": { "$ref": "#/definitions/templateEntry" },
+        "appeal.resolved": { "$ref": "#/definitions/templateEntry" },
+        "level.cleared": { "$ref": "#/definitions/templateEntry" },
+        "rank.changed": { "$ref": "#/definitions/templateEntry" },
+        "badge.awarded": { "$ref": "#/definitions/templateEntry" },
+        "user.levels_blocked.changed": {
+          "type": "object",
+          "required": ["true", "false"],
+          "additionalProperties": false,
+          "properties": {
+            "true": { "$ref": "#/definitions/templateEntry" },
+            "false": { "$ref": "#/definitions/templateEntry" }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "templateEntry": {
+      "type": "object",
+      "required": ["title", "body"],
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "body": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

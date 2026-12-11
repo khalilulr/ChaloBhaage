@@ -1,0 +1,21 @@
+import { HttpStatus } from '@nestjs/common';
+
+export enum ErrorCode {
+  VALIDATION_FAILED = 'VALIDATION_FAILED',
+  UNAUTHENTICATED = 'UNAUTHENTICATED',
+  FORBIDDEN = 'FORBIDDEN',
+  ACCOUNT_REQUIRED = 'ACCOUNT_REQUIRED',
+  NOT_FOUND = 'NOT_FOUND',
+  ADMIN_ROLE_REQUIRED = 'ADMIN_ROLE_REQUIRED',
+  INTERNAL = 'INTERNAL',
+}
+
+export const ErrorHttpStatus: Record<ErrorCode, number> = {
+  [ErrorCode.VALIDATION_FAILED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.UNAUTHENTICATED]: HttpStatus.UNAUTHORIZED,
+  [ErrorCode.FORBIDDEN]: HttpStatus.FORBIDDEN,
+  [ErrorCode.ACCOUNT_REQUIRED]: HttpStatus.FORBIDDEN,
+  [ErrorCode.NOT_FOUND]: HttpStatus.NOT_FOUND,
+  [ErrorCode.ADMIN_ROLE_REQUIRED]: HttpStatus.FORBIDDEN,
+  [ErrorCode.INTERNAL]: HttpStatus.INTERNAL_SERVER_ERROR,
+};

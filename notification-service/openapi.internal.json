@@ -1,0 +1,177 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe (Postgres + RabbitMQ)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Dependencies are healthy"
+          },
+          "503": {
+            "description": "One or more dependencies are unhealthy"
+          }
+        },
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/admin/notifications/test": {
+      "post": {
+        "operationId": "AdminNotificationsController_sendTestNotification",
+        "summary": "Queue an admin_test push notification for a subject (super_admin)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminTestNotificationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Test notification queued (no tokens returned)"
+          },
+          "401": {
+            "description": "Missing or invalid X-Internal-Token"
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED"
+          },
+          "422": {
+            "description": "Validation failed"
+          }
+        },
+        "tags": [
+          "admin-notifications"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage Notification Service Admin & Ops API",
+    "description": "Admin notification test and health endpoints.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "internal-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Internal-Token"
+      }
+    },
+    "schemas": {
+      "RegisterDeviceDto": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "ios",
+              "android"
+            ],
+            "example": "android"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 512,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "example": "fcm_token_example_1234567890"
+          }
+        },
+        "required": [
+          "platform",
+          "token"
+        ]
+      },
+      "UpdateNotificationPrefsDto": {
+        "type": "object",
+        "properties": {
+          "push_enabled": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "push_enabled"
+        ]
+      },
+      "AdminTestNotificationDto": {
+        "type": "object",
+        "properties": {
+          "subject_id": {
+            "type": "string",
+            "maxLength": 128,
+            "example": "usr_01JXYZ"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "example": "ChaloBhaage Test"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "Push delivery smoke test"
+          }
+        },
+        "required": [
+          "subject_id",
+          "title",
+          "body"
+        ]
+      }
+    }
+  }
+}

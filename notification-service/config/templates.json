@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "default_title": "ChaloBhaage",
+  "templates": {
+    "activity.verified": {
+      "title": "ChaloBhaage",
+      "body": "Run verified"
+    },
+    "activity.flagged": {
+      "title": "ChaloBhaage",
+      "body": "Run needs review"
+    },
+    "appeal.resolved": {
+      "title": "ChaloBhaage",
+      "body": "Your appeal has been reviewed. Open the app to see the result."
+    },
+    "level.cleared": {
+      "title": "ChaloBhaage",
+      "body": "Level {level} cleared"
+    },
+    "rank.changed": {
+      "title": "ChaloBhaage",
+      "body": "You reached {tier}"
+    },
+    "badge.awarded": {
+      "title": "ChaloBhaage",
+      "body": "New badge"
+    },
+    "user.levels_blocked.changed": {
+      "true": {
+        "title": "ChaloBhaage",
+        "body": "Levels are unavailable for your account"
+      },
+      "false": {
+        "title": "ChaloBhaage",
+        "body": "Levels are available again"
+      }
+    }
+  }
+}
