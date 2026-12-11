@@ -10,7 +10,6 @@ const config: Config = {
       {
         tsconfig: {
           strict: true,
-          esModuleInterop: true,
           emitDecoratorMetadata: true,
           experimentalDecorators: true,
         },

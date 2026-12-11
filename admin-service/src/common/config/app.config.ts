@@ -16,7 +16,7 @@ export function validateEnv(env: Record<string, unknown>): Record<string, unknow
     ['PORT', 1, 65535],
     ['ADMIN_ACCESS_TOKEN_TTL_S', 60, 86400],
     ['ADMIN_REFRESH_TOKEN_TTL_DAYS', 1, 365],
-    ['DOWNSTREAM_TIMEOUT_MS', 100, 120000],
+    ['DOWNSTREAM_TIMEOUT_MS', 50, 120000],
     ['ARGON2_MEMORY_KIB', 1024, 1048576],
     ['ARGON2_TIME_COST', 1, 20],
     ['ARGON2_PARALLELISM', 1, 16],
@@ -130,56 +130,66 @@ export class AppConfig {
     return this.num('DOWNSTREAM_TIMEOUT_MS', 10000);
   }
 
-  get verificationServiceUrl(): string {
-    return this.config.get<string>('VERIFICATION_SERVICE_URL', '');
+  get verificationUrl(): string {
+    return this.firstNonEmpty('VERIFICATION_URL', 'VERIFICATION_SERVICE_URL');
   }
 
-  get verificationInternalToken(): string {
-    return this.config.get<string>('VERIFICATION_INTERNAL_TOKEN', '');
+  get verificationToken(): string {
+    return this.firstNonEmpty('VERIFICATION_TOKEN', 'VERIFICATION_INTERNAL_TOKEN');
   }
 
-  get activityServiceUrl(): string {
-    return this.config.get<string>('ACTIVITY_SERVICE_URL', '');
+  get activityUrl(): string {
+    return this.firstNonEmpty('ACTIVITY_URL', 'ACTIVITY_SERVICE_URL');
   }
 
-  get activityInternalToken(): string {
-    return this.config.get<string>('ACTIVITY_INTERNAL_TOKEN', '');
+  get activityToken(): string {
+    return this.firstNonEmpty('ACTIVITY_TOKEN', 'ACTIVITY_INTERNAL_TOKEN');
   }
 
-  get walletServiceUrl(): string {
-    return this.config.get<string>('WALLET_SERVICE_URL', '');
+  get walletUrl(): string {
+    return this.firstNonEmpty('WALLET_URL', 'WALLET_SERVICE_URL');
   }
 
-  get walletInternalToken(): string {
-    return this.config.get<string>('WALLET_INTERNAL_TOKEN', '');
+  get walletToken(): string {
+    return this.firstNonEmpty('WALLET_TOKEN', 'WALLET_INTERNAL_TOKEN');
   }
 
-  get progressionServiceUrl(): string {
-    return this.config.get<string>('PROGRESSION_SERVICE_URL', '');
+  get progressionUrl(): string {
+    return this.firstNonEmpty('PROGRESSION_URL', 'PROGRESSION_SERVICE_URL');
   }
 
-  get progressionInternalToken(): string {
-    return this.config.get<string>('PROGRESSION_INTERNAL_TOKEN', '');
+  get progressionToken(): string {
+    return this.firstNonEmpty('PROGRESSION_TOKEN', 'PROGRESSION_INTERNAL_TOKEN');
   }
 
-  get subscriptionServiceUrl(): string {
-    return this.config.get<string>('SUBSCRIPTION_SERVICE_URL', '');
+  get subscriptionUrl(): string {
+    return this.firstNonEmpty('SUBSCRIPTION_URL', 'SUBSCRIPTION_SERVICE_URL');
   }
 
-  get subscriptionInternalToken(): string {
-    return this.config.get<string>('SUBSCRIPTION_INTERNAL_TOKEN', '');
+  get subscriptionToken(): string {
+    return this.firstNonEmpty('SUBSCRIPTION_TOKEN', 'SUBSCRIPTION_INTERNAL_TOKEN');
   }
 
-  get configServiceUrl(): string {
-    return this.config.get<string>('CONFIG_SERVICE_URL', '');
+  get configUrl(): string {
+    return this.firstNonEmpty('CONFIG_URL', 'CONFIG_SERVICE_URL');
   }
 
-  get configInternalToken(): string {
-    return this.config.get<string>('CONFIG_INTERNAL_TOKEN', '');
+  get configToken(): string {
+    return this.firstNonEmpty('CONFIG_TOKEN', 'CONFIG_INTERNAL_TOKEN');
   }
 
   get supportMaxCoinAdjust(): number {
     return this.num('SUPPORT_MAX_COIN_ADJUST', 500);
+  }
+
+  private firstNonEmpty(...keys: string[]): string {
+    for (const key of keys) {
+      const val = this.config.get<string>(key, '');
+      if (val && val.trim().length > 0) {
+        return val.trim();
+      }
+    }
+    return '';
   }
 
   private num(key: string, fallback: number): number {

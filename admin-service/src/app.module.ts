@@ -7,11 +7,15 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { LoggerModule } from './common/logger/logger.module';
 import { PasswordModule } from './domain/password/password.module';
 import { TokenModule } from './domain/token/token.module';
+import { DownstreamModule } from './downstream/downstream.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { ConfigProxyModule } from './modules/config-proxy/config-proxy.module';
 import { HealthModule } from './modules/health/health.module';
 import { JwksModule } from './modules/jwks/jwks.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
 import { StaffModule } from './modules/staff/staff.module';
+import { UsersModule } from './modules/users/users.module';
 import { OutboxModule } from './outbox/outbox.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RepositoriesModule } from './repositories/repositories.module';
@@ -28,11 +32,15 @@ import { RepositoriesModule } from './repositories/repositories.module';
     PrismaModule,
     RepositoriesModule,
     OutboxModule,
+    DownstreamModule,
     PasswordModule,
     TokenModule,
     AuditModule,
     AuthModule,
     StaffModule,
+    ReviewsModule,
+    UsersModule,
+    ConfigProxyModule,
     JwksModule,
     HealthModule,
   ],

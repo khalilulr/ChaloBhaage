@@ -1,11 +1,11 @@
-import { Injectable, LoggerService } from '@nestjs/common';
-import { AppLogger, createLogger } from './logger.factory';
+import { Inject, Injectable, LoggerService, Optional } from '@nestjs/common';
+import { APP_LOGGER, AppLogger, createLogger } from './logger.factory';
 
 @Injectable()
 export class AppLoggerService implements LoggerService {
   private readonly pino: AppLogger;
 
-  constructor(pinoInstance?: AppLogger) {
+  constructor(@Optional() @Inject(APP_LOGGER) pinoInstance?: AppLogger) {
     this.pino = pinoInstance ?? createLogger();
   }
 

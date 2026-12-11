@@ -6,12 +6,12 @@ import { ErrorCode, HttpStatusForCode } from './error-codes';
  */
 export class AppException extends HttpException {
   public readonly code: string;
-  public readonly details: Record<string, unknown>;
+  public readonly details: unknown;
 
   constructor(
     code: ErrorCode | string,
     message: string,
-    details: Record<string, unknown> = {},
+    details: unknown = null,
     httpStatus?: number,
   ) {
     const status =
@@ -21,7 +21,7 @@ export class AppException extends HttpException {
     this.details = details;
   }
 
-  static validationFailed(message: string, details: Record<string, unknown> = {}): AppException {
+  static validationFailed(message: string, details: unknown = null): AppException {
     return new AppException(ErrorCode.VALIDATION_FAILED, message, details);
   }
 
@@ -35,5 +35,13 @@ export class AppException extends HttpException {
 
   static notFound(resource: string): AppException {
     return new AppException(ErrorCode.NOT_FOUND, `${resource} not found`);
+  }
+
+  static upstreamUnavailable(service: string, message?: string): AppException {
+    return new AppException(
+      ErrorCode.UPSTREAM_UNAVAILABLE,
+      message ?? `${service} service is unavailable`,
+      { service },
+    );
   }
 }

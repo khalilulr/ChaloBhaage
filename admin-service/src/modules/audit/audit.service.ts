@@ -57,6 +57,7 @@ export class AuditService {
       params[targetParam] ??
       params['id'] ??
       params['assessment_id'] ??
+      params['section'] ??
       (typeof body['email'] === 'string' ? body['email'].trim().toLowerCase() : null) ??
       null;
 

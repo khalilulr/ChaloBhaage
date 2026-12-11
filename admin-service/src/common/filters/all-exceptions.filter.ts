@@ -33,7 +33,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = exception.getStatus();
       code = exception.code;
       message = exception.message;
-      details = Object.keys(exception.details).length > 0 ? exception.details : null;
+      if (
+        exception.details !== null &&
+        exception.details !== undefined &&
+        (typeof exception.details !== 'object' ||
+          Array.isArray(exception.details) ||
+          Object.keys(exception.details).length > 0)
+      ) {
+        details = exception.details;
+      }
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse() as Record<string, unknown> | string;

@@ -21,6 +21,8 @@
     "test:integration": "jest --config jest.integration.config.ts --runInBand",
     "test:api": "jest --config jest.api.config.ts --runInBand",
     "test:cov": "jest --coverage",
+    "openapi:generate": "ts-node scripts/generate-openapi.ts",
+    "openapi:check": "ts-node scripts/generate-openapi.ts --check",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:generate": "prisma generate",
