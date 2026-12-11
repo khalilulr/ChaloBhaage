@@ -1,0 +1,102 @@
+name: admin-service CI
+
+on:
+  push:
+    branches: [main, development, feat/admin-service]
+    paths:
+      - "admin-service/**"
+      - ".github/workflows/admin-service-ci.yml"
+  pull_request:
+    branches: [main, development]
+    paths:
+      - "admin-service/**"
+      - ".github/workflows/admin-service-ci.yml"
+
+defaults:
+  run:
+    working-directory: admin-service
+
+jobs:
+  lint:
+    name: Lint & type-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: admin-service/package-lock.json
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run typecheck
+      - run: npm run lint
+
+  migrations:
+    name: Prisma Migrate check
+    runs-on: ubuntu-latest
+    needs: lint
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: admin_db
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: admin_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U admin -d admin_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://admin:admin_pass@localhost:5432/admin_db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: admin-service/package-lock.json
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - run: npx prisma migrate status
+      - run: npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: admin-service/package-lock.json
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run test:unit
+
+  integration:
+    name: Integration & API tests
+    runs-on: ubuntu-latest
+    needs: [unit, migrations]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: admin-service/package-lock.json
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run test:integration
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          RABBITMQ_URL: amqp://guest:guest@localhost:5672
+      - run: npm run test:api
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          RABBITMQ_URL: amqp://guest:guest@localhost:5672

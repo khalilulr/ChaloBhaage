@@ -1,0 +1,86 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  reviewer
+  support
+  config_admin
+  super_admin
+}
+
+model Admin {
+  id            String         @id
+  email         String         @unique @db.Citext
+  password_hash String
+  role          AdminRole
+  active        Boolean        @default(true)
+  last_login_at DateTime?      @db.Timestamptz(6)
+  created_at    DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
+  sessions      AdminSession[]
+
+  @@map("admins")
+}
+
+model AdminSession {
+  id           String    @id
+  admin_id     String
+  refresh_hash String
+  family_id    String
+  expires_at   DateTime  @db.Timestamptz(6)
+  used_at      DateTime? @db.Timestamptz(6)
+  revoked_at   DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+
+  admin Admin @relation(fields: [admin_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([admin_id], map: "idx_admin_sessions_admin_id")
+  @@index([family_id], map: "idx_admin_sessions_family_id")
+  @@index([refresh_hash], map: "idx_admin_sessions_refresh_hash")
+  @@map("admin_sessions")
+}
+
+model AdminAudit {
+  id              String   @id
+  admin_id        String?
+  role            String?
+  method          String
+  route           String
+  target          String?
+  request_summary Json
+  status          Int
+  at              DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([admin_id, at], map: "idx_admin_audit_admin_at")
+  @@index([target, at], map: "idx_admin_audit_target_at")
+  @@index([at], map: "idx_admin_audit_at")
+  @@map("admin_audit")
+}
+
+model Outbox {
+  id           String    @id
+  event_type   String    @db.VarChar(100)
+  routing_key  String    @db.VarChar(200)
+  payload      Json
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  published_at DateTime? @db.Timestamptz(6)
+  error        String?   @db.Text
+  attempts     Int       @default(0)
+
+  @@index([published_at, created_at], map: "idx_outbox_published_created")
+  @@map("outbox")
+}
+
+model ProcessedEvent {
+  event_id     String   @id
+  processed_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("processed_events")
+}
