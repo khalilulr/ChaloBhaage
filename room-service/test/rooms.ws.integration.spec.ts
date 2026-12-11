@@ -202,7 +202,7 @@ describe('Rooms WebSocket Live Race Integration (PostgreSQL + Redis + ws)', () =
     process.env.INTERNAL_API_TOKEN = 'ws-integration-internal-token-12345';
     process.env.PUBLIC_BASE_URL = 'https://chalobhaage.test';
     process.env.ROOM_NOTICE_VERSION = '1';
-    process.env.DISCONNECT_HOLD_S = '2';
+    process.env.DISCONNECT_HOLD_S = '5';
 
     console.log('[ws-integration] Booting NestJS AppModule instances 1 & 2...');
     const { AppModule } = await import('../src/app.module');
@@ -395,19 +395,42 @@ describe('Rooms WebSocket Live Race Integration (PostgreSQL + Redis + ws)', () =
     const guestWs = connectBufferedWs(`${wsBase1}/rooms/${roomId}?token=${guestJwt}`);
     await Promise.all([hostWs.waitForOpen(), guestWs.waitForOpen()]);
 
+    // Wait for initial progress_ack(0), then send progress over a >= 2s active observation window
+    await guestWs.waitForMessage((m) => m.type === 'progress_ack' && m.distance_m === 0);
+
     guestWs.ws.send(
       JSON.stringify({ type: 'progress', distance_m: 30, t: Date.now(), lat: 12.97, lng: 77.59 }),
     );
-
-    const echo = await guestWs.waitForMessage(
+    const echo1 = await guestWs.waitForMessage(
       (m) => m.type === 'progress_ack' && m.distance_m === 30,
     );
-    expect(echo.accepted).toBe(true);
+    expect(echo1.accepted).toBe(true);
 
-    await new Promise((r) => setTimeout(r, 200));
+    // Keep both clients active during a >= 2s observation window and send another progress update
+    await new Promise((r) => setTimeout(r, 1100));
+    hostWs.ws.send(JSON.stringify({ type: 'heartbeat' }));
+    guestWs.ws.send(
+      JSON.stringify({ type: 'progress', distance_m: 38, t: Date.now(), lat: 12.98, lng: 77.6 }),
+    );
+    const echo2 = await guestWs.waitForMessage(
+      (m) => m.type === 'progress_ack' && m.distance_m === 38,
+    );
+    expect(echo2.accepted).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 1100));
+    hostWs.ws.send(JSON.stringify({ type: 'heartbeat' }));
+    guestWs.ws.send(
+      JSON.stringify({ type: 'progress', distance_m: 45, t: Date.now(), lat: 12.99, lng: 77.61 }),
+    );
+    const echo3 = await guestWs.waitForMessage(
+      (m) => m.type === 'progress_ack' && m.distance_m === 45,
+    );
+    expect(echo3.accepted).toBe(true);
+
     expect(hostWs.messages.some((m) => m.type === 'standings')).toBe(false);
     expect(hostWs.messages.some((m) => m.type === 'path')).toBe(false);
     expect(guestWs.messages.some((m) => m.type === 'standings')).toBe(false);
+    expect(guestWs.messages.some((m) => m.type === 'path')).toBe(false);
 
     // Paths channel refused for premium user in results_only room
     const pathsWs = connectBufferedWs(`${wsBase1}/rooms/${roomId}/paths?token=${hostJwt}`);
@@ -532,7 +555,7 @@ describe('Rooms WebSocket Live Race Integration (PostgreSQL + Redis + ws)', () =
     const storedRaw = await redisService.getClient().hget(roomProgressKey(roomId), runnerMemberId);
     expect(JSON.parse(storedRaw!).rejected_jumps).toBe(1);
 
-    // Reconnect inside hold window (< 2s) stays active (no left member_state)
+    // Reconnect inside hold window (< 5s) stays active (no left member_state)
     await runnerWs.close();
     await new Promise((r) => setTimeout(r, 400));
     const runnerReconnFast = connectBufferedWs(`${wsBase1}/rooms/${roomId}?token=${runnerJwt}`);
@@ -544,13 +567,22 @@ describe('Rooms WebSocket Live Race Integration (PostgreSQL + Redis + ws)', () =
       ),
     ).toBe(false);
 
-    // Disconnect and stay silent past DISCONNECT_HOLD_S (2s) -> marked left with last distance 20
+    // Disconnect and stay silent past DISCONNECT_HOLD_S (5s) -> marked left with last distance 20
     await runnerReconnFast.close();
-    const leftMsg = await hostWs.waitForMessage(
-      (m) => m.type === 'member_state' && m.member_id === runnerMemberId && m.state === 'left',
-      6_000,
-    );
-    expect(leftMsg.distance_m).toBe(20);
+    const keepHostAlive = setInterval(() => {
+      if (hostWs.ws.readyState === WebSocket.OPEN) {
+        hostWs.ws.send(JSON.stringify({ type: 'heartbeat' }));
+      }
+    }, 1500);
+    try {
+      const leftMsg = await hostWs.waitForMessage(
+        (m) => m.type === 'member_state' && m.member_id === runnerMemberId && m.state === 'left',
+        10_000,
+      );
+      expect(leftMsg.distance_m).toBe(20);
+    } finally {
+      clearInterval(keepHostAlive);
+    }
 
     // Reconnect before room finishes -> returns to active
     const runnerReconnAfterDrop = connectBufferedWs(

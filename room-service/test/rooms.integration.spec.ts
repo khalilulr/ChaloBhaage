@@ -13,6 +13,7 @@ import * as jose from 'jose';
 import * as request from 'supertest';
 import { configureApp } from '../src/app.setup';
 import { ErrorCode } from '../src/common/errors/error-codes';
+import { RoomWsAdapter } from '../src/modules/ws/room-ws.adapter';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { RedisService, roomStateKey } from '../src/redis/redis.service';
 
@@ -146,6 +147,7 @@ describe('Rooms REST API Integration (PostgreSQL + Redis)', () => {
 
     app = moduleRef.createNestApplication();
     configureApp(app);
+    app.useWebSocketAdapter(new RoomWsAdapter(app));
     await app.init();
 
     prisma = app.get(PrismaServiceClass);

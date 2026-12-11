@@ -89,14 +89,35 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async handleConnection(socket: WebSocket, req: http.IncomingMessage): Promise<void> {
+    // Capture frames and close events synchronously before async auth/DB checks complete.
+    const pendingFrames: Array<Buffer | ArrayBuffer | Buffer[]> = [];
+    let closedDuringHandshake = false;
+    const onEarlyMessage = (raw: Buffer | ArrayBuffer | Buffer[]) => {
+      if (pendingFrames.length < 32) {
+        pendingFrames.push(raw);
+      }
+    };
+    const onEarlyClose = () => {
+      closedDuringHandshake = true;
+    };
+    socket.on('message', onEarlyMessage);
+    socket.on('close', onEarlyClose);
+
+    const detachEarlyListeners = () => {
+      socket.off('message', onEarlyMessage);
+      socket.off('close', onEarlyClose);
+    };
+
     const parsed = parseRoomWsUrl(req.url ?? '');
     if (!parsed) {
+      detachEarlyListeners();
       this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'INVALID_PATH', 'Invalid WebSocket path.');
       return;
     }
 
     const token = this.extractToken(parsed.token, req.headers.authorization);
     if (!token) {
+      detachEarlyListeners();
       this.closeWithError(
         socket,
         WS_CLOSE_UNAUTHENTICATED,
@@ -110,6 +131,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     try {
       subject = await this.jwtVerifier.verifyToken(token);
     } catch {
+      detachEarlyListeners();
       this.closeWithError(
         socket,
         WS_CLOSE_UNAUTHENTICATED,
@@ -129,12 +151,14 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     });
 
     if (!room) {
+      detachEarlyListeners();
       this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'FORBIDDEN', 'Room not found.');
       return;
     }
 
     const member = room.members.find((m) => m.subject_id === subject.sub && !m.removed);
     if (!member) {
+      detachEarlyListeners();
       this.closeWithError(
         socket,
         WS_CLOSE_FORBIDDEN,
@@ -152,6 +176,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       (effectiveStatus === 'lobby' || effectiveStatus === 'cancelled') &&
       member.left_at !== null
     ) {
+      detachEarlyListeners();
       this.closeWithError(
         socket,
         WS_CLOSE_FORBIDDEN,
@@ -172,23 +197,31 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         hasGuestMember,
       });
       if (!gate.allowed) {
+        detachEarlyListeners();
         this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'FORBIDDEN', gate.reason);
         return;
       }
     }
 
     if (effectiveStatus === 'cancelled') {
+      detachEarlyListeners();
       this.closeWithError(socket, WS_CLOSE_FORBIDDEN, 'ROOM_CANCELLED', 'Room was cancelled.');
       return;
     }
 
     if (effectiveStatus === 'finished') {
+      detachEarlyListeners();
       this.sendJson(socket, {
         type: 'finished',
         room_id: room.id,
         finished_at: room.finished_at ? room.finished_at.toISOString() : now.toISOString(),
       });
       socket.close(1000, 'Room finished');
+      return;
+    }
+
+    if (closedDuringHandshake || socket.readyState !== WebSocket.OPEN) {
+      detachEarlyListeners();
       return;
     }
 
@@ -216,6 +249,8 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     };
     this.clients.add(client);
 
+    detachEarlyListeners();
+
     socket.on('close', () => {
       this.handleDisconnect(client).catch((err) => {
         this.logger.warn(
@@ -233,6 +268,11 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         );
       });
     });
+
+    if (closedDuringHandshake) {
+      await this.handleDisconnect(client);
+      return;
+    }
 
     if (parsed.channel === 'main') {
       await this.redis.setMemberPresence(room.id, member.id, {
@@ -335,6 +375,12 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
           });
         }
       }
+    }
+
+    // Process any frames that arrived while async connection setup was completing.
+    for (const frame of pendingFrames) {
+      if (socket.readyState !== WebSocket.OPEN) break;
+      await this.handleMessage(client, frame);
     }
   }
 
