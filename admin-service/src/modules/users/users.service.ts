@@ -21,7 +21,7 @@ export class UsersService {
     return this.downstream.request({
       service: 'verification',
       method: 'POST',
-      path: `/internal/users/${encodeURIComponent(userId)}/unblock-levels`,
+      path: `/admin/users/${encodeURIComponent(userId)}/unblock-levels`,
       admin,
       body: { note: dto.note },
       traceId,
@@ -59,9 +59,9 @@ export class UsersService {
     return this.downstream.request({
       service: 'subscription',
       method: 'POST',
-      path: `/internal/users/${encodeURIComponent(userId)}/grant-premium`,
+      path: '/admin/subscriptions/grant',
       admin,
-      body: { days: dto.days, note: dto.note },
+      body: { user_id: userId, days: dto.days, note: dto.note },
       traceId,
     });
   }
@@ -75,9 +75,9 @@ export class UsersService {
     return this.downstream.request({
       service: 'subscription',
       method: 'POST',
-      path: `/internal/users/${encodeURIComponent(userId)}/revoke-premium`,
+      path: '/admin/subscriptions/revoke',
       admin,
-      body: { note: dto.note },
+      body: { user_id: userId, note: dto.note },
       traceId,
     });
   }

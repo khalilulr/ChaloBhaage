@@ -226,11 +226,11 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
 
   it('forwards review and appeal endpoints with token headers and ignores spoofed body admin_id', async () => {
     await request(app.getHttpServer())
-      .get('/admin-api/reviews?status=pending&limit=10')
+      .get('/admin-api/reviews?status=open&limit=10')
       .set('Authorization', `Bearer ${tokens.reviewer}`)
       .expect(200);
 
-    expect(verificationStub.calls[0].url).toBe('/internal/reviews?status=pending&limit=10');
+    expect(verificationStub.calls[0].url).toBe('/admin/reviews?status=open&limit=10');
     expect(verificationStub.calls[0].headers['x-internal-token']).toBe('ver-tok');
     expect(verificationStub.calls[0].headers['x-admin-id']).toBe('adm_reviewer');
     expect(verificationStub.calls[0].headers['x-admin-role']).toBe('reviewer');
@@ -239,12 +239,13 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
       .get('/admin-api/reviews/asmt_1')
       .set('Authorization', `Bearer ${tokens.reviewer}`)
       .expect(200);
+    expect(verificationStub.calls[1].url).toBe('/admin/reviews/asmt_1');
 
     await request(app.getHttpServer())
       .post('/admin-api/reviews/asmt_1/decision')
       .set('Authorization', `Bearer ${tokens.reviewer}`)
       .send({
-        outcome: 'approve',
+        outcome: 'cleared',
         note: 'Verified split telemetry looks clean',
         admin_id: 'adm_spoofed',
         role: 'super_admin',
@@ -252,11 +253,11 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
       .expect(200);
 
     const decisionCall = verificationStub.calls[2];
-    expect(decisionCall.url).toBe('/internal/reviews/asmt_1/decision');
+    expect(decisionCall.url).toBe('/admin/reviews/asmt_1/decision');
     expect(decisionCall.headers['x-admin-id']).toBe('adm_reviewer');
     expect(decisionCall.headers['x-admin-role']).toBe('reviewer');
     expect(decisionCall.body).toEqual({
-      outcome: 'approve',
+      outcome: 'cleared',
       note: 'Verified split telemetry looks clean',
     });
 
@@ -264,12 +265,14 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
       .get('/admin-api/appeals')
       .set('Authorization', `Bearer ${tokens.reviewer}`)
       .expect(200);
+    expect(verificationStub.calls[3].url).toBe('/admin/appeals');
 
     await request(app.getHttpServer())
       .post('/admin-api/appeals/ap_1/decision')
       .set('Authorization', `Bearer ${tokens.reviewer}`)
       .send({ outcome: 'overturned', note: 'GPS drift confirmed on hill route' })
       .expect(200);
+    expect(verificationStub.calls[4].url).toBe('/admin/appeals/ap_1/decision');
 
     expect(auditRows.some((a) => a.target === 'asmt_1' && a.status === 200)).toBe(true);
     expect(auditRows.some((a) => a.target === 'ap_1' && a.status === 200)).toBe(true);
@@ -281,7 +284,7 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
       .set('Authorization', `Bearer ${tokens.support}`)
       .send({ note: 'Manual support unblock approved' })
       .expect(200);
-    expect(verificationStub.calls[0].url).toBe('/internal/users/u_42/unblock-levels');
+    expect(verificationStub.calls[0].url).toBe('/admin/users/u_42/unblock-levels');
     expect(verificationStub.calls[0].headers['x-admin-role']).toBe('support');
 
     walletStub.setHandler((req, res, body) => {
@@ -335,14 +338,23 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
       .set('Authorization', `Bearer ${tokens.super_admin}`)
       .send({ days: 30, note: 'Promo grant for runner' })
       .expect(200);
-    expect(subscriptionStub.calls[0].url).toBe('/internal/users/u_42/grant-premium');
+    expect(subscriptionStub.calls[0].url).toBe('/admin/subscriptions/grant');
+    expect(subscriptionStub.calls[0].body).toEqual({
+      user_id: 'u_42',
+      days: 30,
+      note: 'Promo grant for runner',
+    });
 
     await request(app.getHttpServer())
       .post('/admin-api/users/u_42/revoke-premium')
       .set('Authorization', `Bearer ${tokens.super_admin}`)
       .send({ note: 'Chargeback revocation' })
       .expect(200);
-    expect(subscriptionStub.calls[1].url).toBe('/internal/users/u_42/revoke-premium');
+    expect(subscriptionStub.calls[1].url).toBe('/admin/subscriptions/revoke');
+    expect(subscriptionStub.calls[1].body).toEqual({
+      user_id: 'u_42',
+      note: 'Chargeback revocation',
+    });
   });
 
   it('proxies all config endpoints to config-service with config_admin and super_admin', async () => {
@@ -350,6 +362,7 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
       .get('/admin-api/config/draft')
       .set('Authorization', `Bearer ${tokens.config_admin}`)
       .expect(200);
+    expect(configStub.calls[0].url).toBe('/admin/config/draft');
     expect(configStub.calls[0].headers['x-internal-token']).toBe('cfg-tok');
 
     await request(app.getHttpServer())
@@ -357,41 +370,53 @@ describe('Admin Proxy Endpoints against stub downstream servers', () => {
       .set('Authorization', `Bearer ${tokens.config_admin}`)
       .send({ coins_per_km: 12 })
       .expect(200);
-    expect(configStub.calls[1].url).toBe('/internal/config/coin_rates');
+    expect(configStub.calls[1].url).toBe('/admin/config/coin_rates');
 
     await request(app.getHttpServer())
       .post('/admin-api/config/validate')
       .set('Authorization', `Bearer ${tokens.config_admin}`)
       .send({})
       .expect(200);
+    expect(configStub.calls[2].url).toBe('/admin/config/validate');
 
     await request(app.getHttpServer())
       .post('/admin-api/config/publish')
       .set('Authorization', `Bearer ${tokens.config_admin}`)
       .send({ summary: 'Raise coins per km', effective_at: '2026-12-20T00:00:00Z' })
       .expect(200);
+    expect(configStub.calls[3].url).toBe('/admin/config/publish');
 
     await request(app.getHttpServer())
       .get('/admin-api/config/versions')
       .set('Authorization', `Bearer ${tokens.config_admin}`)
       .expect(200);
+    expect(configStub.calls[4].url).toBe('/admin/config/versions');
 
     await request(app.getHttpServer())
       .post('/admin-api/config/rollback')
       .set('Authorization', `Bearer ${tokens.config_admin}`)
       .send({ version: 2, summary: 'Rollback bad rate change' })
       .expect(200);
+    expect(configStub.calls[5].url).toBe('/admin/config/rollback');
 
     await request(app.getHttpServer())
-      .get('/admin-api/config/audit')
+      .get('/admin-api/config/audit?limit=25&offset=0')
       .set('Authorization', `Bearer ${tokens.config_admin}`)
       .expect(200);
+    expect(configStub.calls[6].url).toBe('/admin/audit?limit=25&offset=0');
 
     expect(auditRows.some((a) => a.target === 'coin_rates' && a.status === 200)).toBe(true);
   });
 
   it('enforces role matrix per endpoint and rejects user JWTs', async () => {
-    // reviewer cannot touch config or premium
+    // reviewer cannot touch wallet, config, or premium (stub never receives reviewer call)
+    await request(app.getHttpServer())
+      .post('/admin-api/users/u_1/adjust-coins')
+      .set('Authorization', `Bearer ${tokens.reviewer}`)
+      .send({ delta: 10, note: 'Reviewer cannot touch wallet' })
+      .expect(403);
+    expect(walletStub.calls).toHaveLength(0);
+
     await request(app.getHttpServer())
       .get('/admin-api/config/draft')
       .set('Authorization', `Bearer ${tokens.reviewer}`)

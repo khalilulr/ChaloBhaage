@@ -18,12 +18,7 @@ import { AdminJwtAuthGuard } from '../../common/guards/admin-jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { AuthenticatedAdmin } from '../../common/types/admin.types';
 import { ConfigProxyService } from './config-proxy.service';
-import {
-  ConfigListQueryDto,
-  PublishConfigDto,
-  RollbackConfigDto,
-  ValidateConfigDto,
-} from './dto/config-proxy.dto';
+import { ConfigAuditQueryDto, PublishConfigDto, RollbackConfigDto } from './dto/config-proxy.dto';
 
 @ApiTags('Config')
 @ApiBearerAuth()
@@ -61,10 +56,9 @@ export class ConfigProxyController {
   @ApiOperation({ summary: 'Validate draft config on config-service' })
   async validate(
     @CurrentAdmin() admin: AuthenticatedAdmin,
-    @Body() dto: ValidateConfigDto,
     @Headers('x-trace-id') traceId?: string,
   ) {
-    return this.configProxy.validate(admin, dto, traceId);
+    return this.configProxy.validate(admin, traceId);
   }
 
   @Post('publish')
@@ -84,10 +78,9 @@ export class ConfigProxyController {
   @ApiOperation({ summary: 'List published config versions from config-service' })
   async getVersions(
     @CurrentAdmin() admin: AuthenticatedAdmin,
-    @Query() query: ConfigListQueryDto,
     @Headers('x-trace-id') traceId?: string,
   ) {
-    return this.configProxy.getVersions(admin, query, traceId);
+    return this.configProxy.getVersions(admin, traceId);
   }
 
   @Post('rollback')
@@ -107,7 +100,7 @@ export class ConfigProxyController {
   @ApiOperation({ summary: 'List config audit entries from config-service' })
   async getAudit(
     @CurrentAdmin() admin: AuthenticatedAdmin,
-    @Query() query: ConfigListQueryDto,
+    @Query() query: ConfigAuditQueryDto,
     @Headers('x-trace-id') traceId?: string,
   ) {
     return this.configProxy.getAudit(admin, query, traceId);

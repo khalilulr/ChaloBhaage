@@ -11,11 +11,10 @@ export class ReviewsService {
     return this.downstream.request({
       service: 'verification',
       method: 'GET',
-      path: '/internal/reviews',
+      path: '/admin/reviews',
       admin,
       query: {
         status: query.status,
-        risk_level: query.risk_level,
         limit: query.limit,
         cursor: query.cursor,
       },
@@ -27,7 +26,7 @@ export class ReviewsService {
     return this.downstream.request({
       service: 'verification',
       method: 'GET',
-      path: `/internal/reviews/${encodeURIComponent(assessmentId)}`,
+      path: `/admin/reviews/${encodeURIComponent(assessmentId)}`,
       admin,
       traceId,
     });
@@ -42,7 +41,7 @@ export class ReviewsService {
     return this.downstream.request({
       service: 'verification',
       method: 'POST',
-      path: `/internal/reviews/${encodeURIComponent(assessmentId)}/decision`,
+      path: `/admin/reviews/${encodeURIComponent(assessmentId)}/decision`,
       admin,
       body: { outcome: dto.outcome, note: dto.note },
       traceId,
@@ -53,7 +52,7 @@ export class ReviewsService {
     return this.downstream.request({
       service: 'verification',
       method: 'GET',
-      path: '/internal/appeals',
+      path: '/admin/appeals',
       admin,
       query: {
         status: query.status,
@@ -68,7 +67,7 @@ export class ReviewsService {
     return this.downstream.request({
       service: 'verification',
       method: 'POST',
-      path: `/internal/appeals/${encodeURIComponent(id)}/decision`,
+      path: `/admin/appeals/${encodeURIComponent(id)}/decision`,
       admin,
       body: { outcome: dto.outcome, note: dto.note },
       traceId,

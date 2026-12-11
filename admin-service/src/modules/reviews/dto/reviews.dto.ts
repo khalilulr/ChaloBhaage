@@ -12,17 +12,11 @@ import {
 } from 'class-validator';
 
 export class ListReviewsQueryDto {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ enum: ['open', 'decided', 'all'] })
   @IsOptional()
   @IsString()
   @MaxLength(64)
   status?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  risk_level?: string;
 
   @ApiPropertyOptional({ minimum: 1, maximum: 100 })
   @IsOptional()
@@ -40,7 +34,7 @@ export class ListReviewsQueryDto {
 }
 
 export class ListAppealsQueryDto {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ enum: ['open', 'upheld', 'overturned', 'all'] })
   @IsOptional()
   @IsString()
   @MaxLength(64)

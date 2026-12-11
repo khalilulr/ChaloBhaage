@@ -1,16 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import {
-  IsISO8601,
-  IsInt,
-  IsObject,
-  IsOptional,
-  IsString,
-  Max,
-  MaxLength,
-  Min,
-  MinLength,
-} from 'class-validator';
+import { IsISO8601, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 import { AppException } from '../../../common/errors/app.exception';
 
 const SECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -23,41 +13,28 @@ const FORBIDDEN_SECTION_KEYS = new Set([
   'admin_role',
 ]);
 
-export class ConfigListQueryDto {
-  @ApiPropertyOptional({ minimum: 1, maximum: 100 })
+export class ConfigAuditQueryDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 50 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(200)
   limit?: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ minimum: 0, default: 0 })
   @IsOptional()
-  @IsString()
-  @MaxLength(128)
-  cursor?: string;
-}
-
-export class ValidateConfigDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  section?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsObject()
-  data?: Record<string, unknown>;
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
 }
 
 export class PublishConfigDto {
-  @ApiProperty({ minLength: 5, maxLength: 500 })
+  @ApiProperty({ minLength: 5, maxLength: 200 })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(5)
-  @MaxLength(500)
+  @Length(5, 200)
   summary!: string;
 
   @ApiPropertyOptional()
@@ -73,11 +50,10 @@ export class RollbackConfigDto {
   @Min(1)
   version!: number;
 
-  @ApiProperty({ minLength: 5, maxLength: 500 })
+  @ApiProperty({ minLength: 5, maxLength: 200 })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(5)
-  @MaxLength(500)
+  @Length(5, 200)
   summary!: string;
 }
 

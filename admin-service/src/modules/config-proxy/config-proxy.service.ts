@@ -2,10 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { AuthenticatedAdmin } from '../../common/types/admin.types';
 import { DownstreamClient } from '../../downstream/downstream.client';
 import {
-  ConfigListQueryDto,
+  ConfigAuditQueryDto,
   PublishConfigDto,
   RollbackConfigDto,
-  ValidateConfigDto,
   validateConfigSectionPayload,
 } from './dto/config-proxy.dto';
 
@@ -17,7 +16,7 @@ export class ConfigProxyService {
     return this.downstream.request({
       service: 'config',
       method: 'GET',
-      path: '/internal/config/draft',
+      path: '/admin/config/draft',
       admin,
       traceId,
     });
@@ -28,23 +27,19 @@ export class ConfigProxyService {
     return this.downstream.request({
       service: 'config',
       method: 'PUT',
-      path: `/internal/config/${encodeURIComponent(section)}`,
+      path: `/admin/config/${encodeURIComponent(section)}`,
       admin,
       body: sanitized,
       traceId,
     });
   }
 
-  async validate(admin: AuthenticatedAdmin, dto: ValidateConfigDto, traceId?: string) {
+  async validate(admin: AuthenticatedAdmin, traceId?: string) {
     return this.downstream.request({
       service: 'config',
       method: 'POST',
-      path: '/internal/config/validate',
+      path: '/admin/config/validate',
       admin,
-      body: {
-        ...(dto.section !== undefined ? { section: dto.section } : {}),
-        ...(dto.data !== undefined ? { data: dto.data } : {}),
-      },
       traceId,
     });
   }
@@ -53,7 +48,7 @@ export class ConfigProxyService {
     return this.downstream.request({
       service: 'config',
       method: 'POST',
-      path: '/internal/config/publish',
+      path: '/admin/config/publish',
       admin,
       body: {
         summary: dto.summary,
@@ -63,13 +58,12 @@ export class ConfigProxyService {
     });
   }
 
-  async getVersions(admin: AuthenticatedAdmin, query: ConfigListQueryDto, traceId?: string) {
+  async getVersions(admin: AuthenticatedAdmin, traceId?: string) {
     return this.downstream.request({
       service: 'config',
       method: 'GET',
-      path: '/internal/config/versions',
+      path: '/admin/config/versions',
       admin,
-      query: { limit: query.limit, cursor: query.cursor },
       traceId,
     });
   }
@@ -78,20 +72,20 @@ export class ConfigProxyService {
     return this.downstream.request({
       service: 'config',
       method: 'POST',
-      path: '/internal/config/rollback',
+      path: '/admin/config/rollback',
       admin,
       body: { version: dto.version, summary: dto.summary },
       traceId,
     });
   }
 
-  async getAudit(admin: AuthenticatedAdmin, query: ConfigListQueryDto, traceId?: string) {
+  async getAudit(admin: AuthenticatedAdmin, query: ConfigAuditQueryDto, traceId?: string) {
     return this.downstream.request({
       service: 'config',
       method: 'GET',
-      path: '/internal/config/audit',
+      path: '/admin/audit',
       admin,
-      query: { limit: query.limit, cursor: query.cursor },
+      query: { limit: query.limit, offset: query.offset },
       traceId,
     });
   }

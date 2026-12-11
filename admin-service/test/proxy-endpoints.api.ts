@@ -136,9 +136,10 @@ describe('Admin Service – Step 2 Proxy Endpoints against Stub Servers (API)', 
     await request(app.getHttpServer())
       .post('/admin-api/reviews/asmt_9/decision')
       .set('Authorization', `Bearer ${superToken}`)
-      .send({ outcome: 'approve', note: 'Clean telemetry' })
+      .send({ outcome: 'cleared', note: 'Clean telemetry' })
       .expect(200);
 
+    expect(recordedCalls[0].url).toBe('/admin/reviews/asmt_9/decision');
     expect(recordedCalls[0].headers['x-internal-token']).toBe('ver-secret');
     expect(recordedCalls[0].headers['x-admin-id']).toBe(superId);
     expect(recordedCalls[0].headers['x-admin-role']).toBe('super_admin');
