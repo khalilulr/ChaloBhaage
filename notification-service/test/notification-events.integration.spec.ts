@@ -153,9 +153,22 @@ describe('Notification Persistence, Consumers, Worker & Outbox Integration (Post
   }
 
   beforeAll(async () => {
+    console.log('[integration] Starting PostgreSQL and RabbitMQ containers...');
     [pgContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').withStartupTimeout(120_000).start(),
-      new RabbitMQContainer('rabbitmq:3-management-alpine').withStartupTimeout(120_000).start(),
+      new PostgreSqlContainer('postgres:16-alpine')
+        .withStartupTimeout(120_000)
+        .start()
+        .then((c) => {
+          console.log('[integration] PostgreSQL container started');
+          return c;
+        }),
+      new RabbitMQContainer('rabbitmq:3-management-alpine')
+        .withStartupTimeout(120_000)
+        .start()
+        .then((c) => {
+          console.log('[integration] RabbitMQ container started');
+          return c;
+        }),
     ]);
 
     const baseUri = pgContainer.getConnectionUri();
@@ -164,11 +177,13 @@ describe('Notification Persistence, Consumers, Worker & Outbox Integration (Post
 
     const serviceRoot = path.resolve(__dirname, '..');
     const prismaCli = path.join(serviceRoot, 'node_modules/prisma/build/index.js');
+    console.log('[integration] Running prisma migrate deploy...');
     execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
       cwd: serviceRoot,
       env: { ...process.env, DATABASE_URL: dbUrl },
       stdio: 'pipe',
     });
+    console.log('[integration] Prisma migrations deployed');
 
     process.env.NODE_ENV = 'test';
     process.env.PUSH_MODE = 'log';
