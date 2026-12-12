@@ -189,6 +189,11 @@ export class ProxyService implements OnModuleDestroy {
     ctx: ProxyRequestContext,
   ): void {
     (req as RequestWithContext)[CONTEXT_KEY] = ctx;
+    const originalUrl = (req as IncomingMessage & { originalUrl?: string })
+      .originalUrl;
+    if (originalUrl) {
+      req.url = originalUrl;
+    }
     applyGatewayHeadersToIncoming(req.headers, ctx);
     const target = this.config.getUpstreamUrl(ctx.route.upstream);
     const timeoutMs =

@@ -519,4 +519,20 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
     expect(identityStub.captured).toHaveLength(0);
     expect(configStub.captured).toHaveLength(3);
   });
+
+  it('forwards exact path and query string to stub upstream for GET /v1/config and POST /v1/guests', async () => {
+    const configRes = await request(app.getHttpServer()).get(
+      '/v1/config?platform=android&v=2',
+    );
+    expect(configRes.status).toBe(200);
+    expect(configStub.captured).toHaveLength(1);
+    expect(configStub.captured[0].url).toBe('/v1/config?platform=android&v=2');
+
+    const guestsRes = await request(app.getHttpServer())
+      .post('/v1/guests?source=onboarding')
+      .send({ device_id: 'dev_1' });
+    expect(guestsRes.status).toBe(200);
+    expect(identityStub.captured).toHaveLength(1);
+    expect(identityStub.captured[0].url).toBe('/v1/guests?source=onboarding');
+  });
 });
