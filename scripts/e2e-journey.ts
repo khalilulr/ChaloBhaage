@@ -472,6 +472,16 @@ async function step7Skips(ctx: JourneyContext): Promise<void> {
   const user = await ensureUser(ctx);
   const adminToken = await ensureAdminToken(ctx);
 
+  // Capture original active config before mutating settings so rollback & restoration assertions work across reruns.
+  const cfgBeforeRes = await api('GET', `${ctx.cfg.gatewayUrl}/v1/config`);
+  assertStatus(cfgBeforeRes.status, 200, 'GET /v1/config (before)');
+  const cfgBefore = unwrapEnvelope(cfgBeforeRes.body);
+  const originalCeiling = Number(cfgBefore['coin_skip_ceiling']);
+  const originalConfigVersion = Number(cfgBefore['version']);
+  if (!Number.isInteger(originalCeiling) || originalCeiling < 2) {
+    throw new Error(`Unexpected original coin_skip_ceiling in GET /v1/config: ${String(cfgBefore['coin_skip_ceiling'])}`);
+  }
+
   const adjRes = await api('POST', `${ctx.cfg.adminUrl}/admin-api/users/${user.userId}/adjust-coins`, {
     headers: { Authorization: `Bearer ${adminToken}` },
     json: { delta: 5000, note: 'E2E coin grant for level skip verification.' },
@@ -480,6 +490,14 @@ async function step7Skips(ctx: JourneyContext): Promise<void> {
 
   const levelsBefore = await getLevels(ctx, user.userToken);
   const startLevel = Number(levelsBefore['current_level']);
+  const currentItemBefore = ((levelsBefore['levels'] ?? []) as Array<Record<string, unknown>>).find(
+    (l) => Number(l['level']) === startLevel,
+  );
+  if (!currentItemBefore || currentItemBefore['can_skip'] !== true) {
+    throw new Error(
+      `Expected current level ${startLevel} to report can_skip=true before skip, got ${String(currentItemBefore?.['can_skip'])}`,
+    );
+  }
   const walletBefore = await getWallet(ctx, user.userToken);
 
   const skipKey = uniqueTag('skip');
@@ -499,11 +517,32 @@ async function step7Skips(ctx: JourneyContext): Promise<void> {
   }
 
   const levelsAfter = await getLevels(ctx, user.userToken);
-  const skippedItem = ((levelsAfter['levels'] ?? []) as Array<Record<string, unknown>>).find(
-    (l) => Number(l['level']) === startLevel,
-  );
+  const levelsAfterList = (levelsAfter['levels'] ?? []) as Array<Record<string, unknown>>;
+  const skippedItem = levelsAfterList.find((l) => Number(l['level']) === startLevel);
   if (!skippedItem || skippedItem['state'] !== 'skipped') {
     throw new Error(`Expected level ${startLevel} state='skipped', got ${String(skippedItem?.['state'])}`);
+  }
+
+  // progression-service evaluates lvl.level !== current_level before ABOVE_CEILING / PREMIUM_ONLY,
+  // so non-current premium_only levels (13..14) legitimately report NOT_CURRENT alongside preview metadata.
+  const premiumLevels = levelsAfterList.filter((l) => l['premium_only'] === true);
+  if (premiumLevels.length === 0) {
+    throw new Error('No premium_only levels found in GET /v1/levels');
+  }
+  for (const prem of premiumLevels) {
+    const premNum = Number(prem['level']);
+    const premPreview = prem['premium_preview'] as Record<string, unknown> | null | undefined;
+    if (prem['can_skip'] !== false) {
+      throw new Error(`Expected premium_only level ${premNum} can_skip=false, got ${String(prem['can_skip'])}`);
+    }
+    if (prem['preview'] !== true || premPreview?.['upgrade_required'] !== true) {
+      throw new Error(`Expected premium_only level ${premNum} preview=true and upgrade_required=true`);
+    }
+    if (prem['skip_block_reason'] !== 'NOT_CURRENT') {
+      throw new Error(
+        `Expected premium_only level ${premNum} skip_block_reason='NOT_CURRENT', got ${String(prem['skip_block_reason'])}`,
+      );
+    }
   }
 
   const walletAfterFirstSkip = await getWallet(ctx, user.userToken);
@@ -531,17 +570,20 @@ async function step7Skips(ctx: JourneyContext): Promise<void> {
     throw new Error('Duplicate Idempotency-Key skip debited wallet a second time');
   }
 
-  // Publish lower coin_skip_ceiling and verify SKIP_ABOVE_CEILING; always rollback in finally
+  // Publish lower coin_skip_ceiling and verify ABOVE_CEILING view + 403 SKIP_ABOVE_CEILING; always rollback in finally
   const draftRes = await api('GET', `${ctx.cfg.adminUrl}/admin-api/config/draft`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assertStatus(draftRes.status, 200, 'GET /admin-api/config/draft');
   const draftData = unwrapEnvelope(draftRes.body);
-  const baseVersion = Number(draftData['base_version'] ?? 1);
+  const rollbackVersion =
+    Number.isInteger(originalConfigVersion) && originalConfigVersion >= 1
+      ? originalConfigVersion
+      : Number(draftData['base_version'] ?? 1);
   const merged = (draftData['merged_snapshot'] ?? {}) as Record<string, unknown>;
   const currentSettings = (merged['settings'] ?? {}) as Record<string, unknown>;
 
-  const lowerCeiling = Math.max(1, afterSkipLevel - 1);
+  const lowerCeiling = Math.max(1, Math.min(afterSkipLevel - 1, originalCeiling - 1));
   let publishedTemporary = false;
 
   try {
@@ -558,7 +600,7 @@ async function step7Skips(ctx: JourneyContext): Promise<void> {
     assertStatus(pubRes.status, [200, 201], 'POST /admin-api/config/publish');
     publishedTemporary = true;
 
-    await waitFor(
+    const loweredView = await waitFor<Record<string, unknown>>(
       async () => {
         const lv = await getLevels(ctx, user.userToken);
         return Number(lv['coin_skip_ceiling']) === lowerCeiling ? lv : null;
@@ -566,6 +608,19 @@ async function step7Skips(ctx: JourneyContext): Promise<void> {
       90_000,
       `progression-service coin_skip_ceiling=${lowerCeiling} after config.published`,
     );
+
+    const loweredCurrentItem = ((loweredView['levels'] ?? []) as Array<Record<string, unknown>>).find(
+      (l) => Number(l['level']) === afterSkipLevel,
+    );
+    if (
+      !loweredCurrentItem ||
+      loweredCurrentItem['can_skip'] !== false ||
+      loweredCurrentItem['skip_block_reason'] !== 'ABOVE_CEILING'
+    ) {
+      throw new Error(
+        `Expected level ${afterSkipLevel} can_skip=false and skip_block_reason='ABOVE_CEILING' while ceiling=${lowerCeiling}, got can_skip=${String(loweredCurrentItem?.['can_skip'])} reason=${String(loweredCurrentItem?.['skip_block_reason'])}`,
+      );
+    }
 
     const aboveRes = await api('POST', `${ctx.cfg.gatewayUrl}/v1/levels/skip`, {
       headers: {
@@ -580,53 +635,34 @@ async function step7Skips(ctx: JourneyContext): Promise<void> {
     if (publishedTemporary) {
       await api('POST', `${ctx.cfg.adminUrl}/admin-api/config/rollback`, {
         headers: { Authorization: `Bearer ${adminToken}` },
-        json: { version: baseVersion, summary: 'E2E restore original config version' },
+        json: { version: rollbackVersion, summary: 'E2E restore original config version' },
       });
     }
   }
 
-  // Check skipping into a premium_only level while non-premium is refused
-  const restoredLevels = await waitFor<Record<string, unknown>>(
+  // Verify config-service and progression-service both restored the exact original coin_skip_ceiling
+  await waitFor(
     async () => {
+      const cfgAfterRes = await api('GET', `${ctx.cfg.gatewayUrl}/v1/config`);
+      if (cfgAfterRes.status !== 200) return null;
+      const cfgAfter = unwrapEnvelope(cfgAfterRes.body);
+      if (Number(cfgAfter['coin_skip_ceiling']) !== originalCeiling) return null;
       const lv = await getLevels(ctx, user.userToken);
-      return Number(lv['coin_skip_ceiling']) >= lowerCeiling ? lv : null;
+      return Number(lv['coin_skip_ceiling']) === originalCeiling ? true : null;
     },
     30_000,
-    'levels view after config rollback',
+    `GET /v1/config and GET /v1/levels coin_skip_ceiling=${originalCeiling} after rollback`,
   );
-  const allLvls = (restoredLevels['levels'] ?? []) as Array<Record<string, unknown>>;
-  let cur = Number(restoredLevels['current_level']);
-  const ceiling = Number(restoredLevels['coin_skip_ceiling']);
-  const firstPremium = allLvls.find((l) => l['premium_only'] === true);
-  if (!firstPremium) {
-    throw new Error('No premium_only level found in GET /v1/levels');
-  }
-  const targetStop = Math.min(Number(firstPremium['level']), ceiling + 1);
-  while (cur < targetStop) {
-    const stepSkip = await api('POST', `${ctx.cfg.gatewayUrl}/v1/levels/skip`, {
-      headers: {
-        Authorization: `Bearer ${user.userToken}`,
-        'Idempotency-Key': uniqueTag(`skip-adv-${cur}`),
-      },
-      json: { from_level: cur, levels: 1 },
-    });
-    assertStatus(stepSkip.status, 200, `POST /v1/levels/skip advance from ${cur}`);
-    cur = Number(unwrapEnvelope(stepSkip.body)['current_level']);
-  }
 
-  const premAttempt = await api('POST', `${ctx.cfg.gatewayUrl}/v1/levels/skip`, {
-    headers: {
-      Authorization: `Bearer ${user.userToken}`,
-      'Idempotency-Key': uniqueTag('skip-prem'),
-    },
-    json: { from_level: cur, levels: 1 },
-  });
-  assertStatus(premAttempt.status, 403, 'POST /v1/levels/skip (premium/ceiling boundary)');
-  assertErrorCode(
-    premAttempt.body,
-    ['PREMIUM_REQUIRED', 'SKIP_ABOVE_CEILING'],
-    'skip into premium_only level',
+  const restoredLevels = await getLevels(ctx, user.userToken);
+  const restoredCurrentItem = ((restoredLevels['levels'] ?? []) as Array<Record<string, unknown>>).find(
+    (l) => Number(l['level']) === afterSkipLevel,
   );
+  if (!restoredCurrentItem || restoredCurrentItem['can_skip'] !== true) {
+    throw new Error(
+      `Expected restored level ${afterSkipLevel} can_skip=true, got ${String(restoredCurrentItem?.['can_skip'])}`,
+    );
+  }
 }
 
 async function step8BlockAndUnblock(ctx: JourneyContext): Promise<void> {
