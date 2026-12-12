@@ -1,0 +1,11 @@
+{
+  "name": "chalobhaage-e2e-scripts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone end-to-end dev stack verification scripts for ChaloBhaage",
+  "devDependencies": {
+    "@types/ws": "^8.5.12",
+    "ws": "^8.18.0"
+  }
+}
