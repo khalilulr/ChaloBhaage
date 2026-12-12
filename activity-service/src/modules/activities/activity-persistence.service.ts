@@ -165,6 +165,7 @@ export class ActivityPersistenceService {
 
     const eventId = generateEventId();
     const mockLocation = Boolean(input.mock_location);
+    const resolvedDistanceM = distanceM ?? 0;
     const outboxEnvelope = {
       event_id: eventId,
       type: 'activity.submitted',
@@ -176,27 +177,26 @@ export class ActivityPersistenceService {
         activity_id: activityId,
         owner_id: input.owner_id,
         owner_type: input.owner_type ?? 'user',
-        activity_type: input.activity_type,
+        type: input.activity_type,
+        source: input.source?.trim() || (isTreadmill ? 'manual' : 'gps'),
         started_at: input.started_at.toISOString(),
         ended_at: input.ended_at.toISOString(),
+        distance_m: resolvedDistanceM,
+        reported_distance_m: input.reported_distance_m ?? resolvedDistanceM,
+        computed_distance_m: resolvedDistanceM,
         duration_s: input.duration_s,
-        distance_m: distanceM,
-        computed_distance_m: distanceM,
-        reported_distance_m: input.reported_distance_m ?? null,
         steps: input.steps ?? null,
-        source: input.source ?? null,
-        room_id: input.room_id ?? null,
+        avg_pace_s_per_km: avgPace,
+        splits: splits.map((s) => s.split_s),
         point_count: pointCount,
         dropped_points: droppedPoints,
-        splits: splits.map((s) => ({ km: s.km_index, seconds: s.split_s })),
         device: {
           model: input.device_model ?? null,
           app_version: input.app_version ?? null,
           mock_location: mockLocation,
         },
+        room_id: input.room_id ?? null,
         track_available: trackRef !== null,
-        track_ref: trackRef,
-        polyline: routePolyline,
       },
     };
 
