@@ -192,6 +192,8 @@ export class ActivityQueryService {
       throw AppException.notFound('Activity');
     }
 
+    const computedDistanceM = activity.distance_m ?? 0;
+
     return {
       id: activity.id,
       owner_id: activity.owner_id,
@@ -201,23 +203,25 @@ export class ActivityQueryService {
       started_at: activity.started_at.toISOString(),
       ended_at: activity.ended_at.toISOString(),
       duration_s: activity.duration_s,
-      computed_distance_m: activity.distance_m,
-      reported_distance_m: activity.reported_distance_m,
+      computed_distance_m: computedDistanceM,
+      reported_distance_m: activity.reported_distance_m ?? computedDistanceM,
       point_count: activity.point_count,
       dropped_points: activity.dropped_points,
       steps: activity.steps,
       elevation_gain_m: activity.elevation_gain_m,
       avg_pace_s_per_km: activity.avg_pace_s_per_km,
       payload_hash: activity.payload_hash,
-      splits: activity.splits.map((s) => ({ km: s.km_index, seconds: s.split_s })),
+      splits: activity.splits.map((s) => s.split_s),
       device: {
         model: activity.device_model,
         app_version: activity.app_version,
         mock_location: activity.mock_location,
       },
       track_ref: activity.track_ref,
+      track_available: activity.track_ref !== null,
       room_id: activity.room_id,
-      source: activity.source,
+      source:
+        activity.source?.trim() || (activity.activity_type === 'treadmill' ? 'manual' : 'gps'),
     };
   }
 

@@ -253,7 +253,8 @@ describe('POST /v1/activities API (Supertest + Testcontainers Postgres & MinIO)'
       expect(outboxPayload.payload).toMatchObject({
         owner_id: 'u_real_user_01',
         owner_type: 'user',
-        activity_type: 'run',
+        type: 'run',
+        source: 'gps',
         room_id: 'room_weekly_5k',
         track_available: true,
         dropped_points: 0,
@@ -265,7 +266,12 @@ describe('POST /v1/activities API (Supertest + Testcontainers Postgres & MinIO)'
         },
       });
       expect(outboxPayload.payload.computed_distance_m).toEqual(expect.any(Number));
+      expect(outboxPayload.payload.reported_distance_m).toEqual(expect.any(Number));
+      expect(outboxPayload.payload.avg_pace_s_per_km).toEqual(expect.any(Number));
       expect(outboxPayload.payload.splits).toHaveLength(5);
+      expect((outboxPayload.payload.splits as unknown[]).every((s) => Number.isInteger(s))).toBe(
+        true,
+      );
       expect(outboxPayload.payload.point_count).toBeGreaterThan(100);
     });
 

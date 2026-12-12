@@ -175,11 +175,11 @@ export class InternalActivityDetailDto {
   @ApiProperty({ example: 1500 })
   duration_s!: number;
 
-  @ApiProperty({ example: 5120.4, nullable: true })
-  computed_distance_m!: number | null;
+  @ApiProperty({ example: 5120.4 })
+  computed_distance_m!: number;
 
-  @ApiProperty({ example: 5200, nullable: true })
-  reported_distance_m!: number | null;
+  @ApiProperty({ example: 5200 })
+  reported_distance_m!: number;
 
   @ApiProperty({ example: 120 })
   point_count!: number;
@@ -199,8 +199,8 @@ export class InternalActivityDetailDto {
   @ApiProperty({ example: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' })
   payload_hash!: string;
 
-  @ApiProperty({ type: [ActivitySplitDto] })
-  splits!: ActivitySplitDto[];
+  @ApiProperty({ type: [Number], example: [290, 295] })
+  splits!: number[];
 
   @ApiProperty({ type: InternalDeviceDto })
   device!: InternalDeviceDto;
@@ -211,6 +211,9 @@ export class InternalActivityDetailDto {
   @ApiProperty({ nullable: true, example: 'room_weekly_5k' })
   room_id!: string | null;
 
-  @ApiProperty({ nullable: true, example: 'manual' })
-  source!: string | null;
+  @ApiProperty({ example: 'gps' })
+  source!: string;
+
+  @ApiProperty({ example: true })
+  track_available!: boolean;
 }

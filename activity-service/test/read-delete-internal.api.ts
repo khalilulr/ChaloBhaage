@@ -514,17 +514,22 @@ describe('Step 5 Read, Delete & Internal API (Supertest + Testcontainers)', () =
       expect(metaRes.body.data).toMatchObject({
         id: runId,
         owner_id: 'u_int_01',
+        owner_type: 'user',
         type: 'run',
+        source: 'gps',
         status: 'pending',
         point_count: pts.length,
         dropped_points: 1,
         steps: null,
         reported_distance_m: 2500,
+        track_available: true,
         payload_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
         device: { model: 'Pixel 8', app_version: '1.4.0', mock_location: false },
       });
       expect(metaRes.body.data.computed_distance_m).toEqual(expect.any(Number));
+      expect(metaRes.body.data.avg_pace_s_per_km).toEqual(expect.any(Number));
       expect(metaRes.body.data.splits).toHaveLength(2);
+      expect((metaRes.body.data.splits as unknown[]).every((s) => Number.isInteger(s))).toBe(true);
 
       const walkMetaRes = await request(app.getHttpServer())
         .get(`/internal/activities/${walkId}`)
