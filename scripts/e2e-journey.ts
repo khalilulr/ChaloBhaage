@@ -1,25 +1,27 @@
-import {
+import type {
   ActivityUploadPayload,
+  DevConfig,
+  RiskConfigSummary,
+  WsCollector,
+} from './e2e-helpers.ts';
+import {
   api,
   buildCheatTrackPayload,
   buildHonestRunPayload,
   buildLevelTargetRunPayload,
   connectRoomWs,
   decodeJwtPayload,
-  DevConfig,
   extractErrorCode,
   getLastRequestMeta,
   getLastResponseMeta,
   loadDevConfig,
   loadRiskConfig,
   loginAdmin,
-  RiskConfigSummary,
   sleep,
   uniqueTag,
   unwrapEnvelope,
   uploadGzippedActivity,
   waitFor,
-  WsCollector,
 } from './e2e-helpers.ts';
 
 interface JourneyContext {
@@ -1100,8 +1102,22 @@ function parseStepFlag(argv: readonly string[]): number | null {
   return parsed;
 }
 
+function printHelp(): void {
+  console.log('Usage: node scripts/e2e-journey.ts [--step N] [--help]');
+  console.log('Steps:');
+  for (const step of STEPS) {
+    console.log(`  ${step.num}. ${step.name}`);
+  }
+}
+
 async function main(): Promise<void> {
-  const targetStep = parseStepFlag(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv.includes('--help') || argv.includes('-h')) {
+    printHelp();
+    return;
+  }
+
+  const targetStep = parseStepFlag(argv);
   const ctx: JourneyContext = {
     cfg: loadDevConfig(),
     riskCfg: loadRiskConfig(),
