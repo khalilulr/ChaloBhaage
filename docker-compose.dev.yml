@@ -348,7 +348,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
-    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/src/main"]
 
   room-service:
     build:
@@ -568,7 +568,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 40s
-    command: ["node", "dist/main"]
+    command: ["node", "dist/src/main"]
 
   admin-service:
     build:
