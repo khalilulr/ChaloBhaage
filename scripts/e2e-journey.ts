@@ -726,13 +726,33 @@ async function step8BlockAndUnblock(ctx: JourneyContext): Promise<void> {
     'GET /v1/me/level-access levels_available=false',
   );
 
-  const lv = await getLevels(ctx, user.userToken);
+  // Wait until progression-service has consumed user.levels_blocked.changed before attempting skip
+  const blockedLevels = await waitFor<Record<string, unknown>>(
+    async () => {
+      const lv = await getLevels(ctx, user.userToken);
+      const curNum = Number(lv['current_level']);
+      const curItem = ((lv['levels'] ?? []) as Array<Record<string, unknown>>).find(
+        (l) => Number(l['level']) === curNum,
+      );
+      if (
+        curItem &&
+        curItem['can_skip'] === false &&
+        curItem['skip_block_reason'] === 'BLOCKED'
+      ) {
+        return lv;
+      }
+      return null;
+    },
+    90_000,
+    'CONTRACT MISMATCH: GET /v1/me/level-access returned levels_available=false, but GET /v1/levels never showed current_level can_skip=false with skip_block_reason=BLOCKED',
+  );
+
   const skipBlockedRes = await api('POST', `${ctx.cfg.gatewayUrl}/v1/levels/skip`, {
     headers: {
       Authorization: `Bearer ${user.userToken}`,
       'Idempotency-Key': uniqueTag('skip-blocked'),
     },
-    json: { from_level: Number(lv['current_level']), levels: 1 },
+    json: { from_level: Number(blockedLevels['current_level']), levels: 1 },
   });
   assertStatus(skipBlockedRes.status, 403, 'POST /v1/levels/skip while blocked');
   assertErrorCode(skipBlockedRes.body, 'LEVELS_BLOCKED', 'skip while blocked');
@@ -754,10 +774,12 @@ async function step8BlockAndUnblock(ctx: JourneyContext): Promise<void> {
       });
       if (r.status !== 200) return null;
       const d = unwrapEnvelope(r.body);
-      return d['levels_available'] === true ? d : null;
+      if (d['levels_available'] !== true) return null;
+      const lv = await getLevels(ctx, user.userToken);
+      return lv['levels_available'] === true ? d : null;
     },
     90_000,
-    'GET /v1/me/level-access levels_available=true after unblock',
+    'GET /v1/me/level-access and GET /v1/levels levels_available=true after unblock',
   );
 }
 
