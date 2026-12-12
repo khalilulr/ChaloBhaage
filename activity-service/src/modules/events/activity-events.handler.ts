@@ -122,7 +122,7 @@ export class ActivityEventsHandler {
         return;
       case 'coins.credited':
         await this.handleCoinsCredited(
-          envelope as EventEnvelope<{ ref_id: string; amount: number; user_id: string }>,
+          envelope as EventEnvelope<{ ref_id: string | null; amount: number; user_id: string }>,
         );
         return;
       case 'level.cleared':
@@ -186,23 +186,18 @@ export class ActivityEventsHandler {
   }
 
   private async handleCoinsCredited(
-    envelope: EventEnvelope<{ ref_id: string; amount: number; user_id: string }>,
+    envelope: EventEnvelope<{ ref_id: string | null; amount: number; user_id: string }>,
   ): Promise<void> {
     await this.processedRepo.runOnce(envelope.event_id, async (tx) => {
-      if (!envelope.payload.ref_id.startsWith('a_')) {
+      const refId = envelope.payload.ref_id;
+      if (typeof refId !== 'string' || !refId.startsWith('a_')) {
         return;
       }
-      const activity = await this.activityRepo.findById(envelope.payload.ref_id, true, tx);
+      const activity = await this.activityRepo.findById(refId, true, tx);
       if (!activity) {
-        throw new RetryableEventError(
-          `Activity ${envelope.payload.ref_id} not found yet for coins.credited`,
-        );
+        throw new RetryableEventError(`Activity ${refId} not found yet for coins.credited`);
       }
-      await this.outcomeRepo.upsertCoinsAwarded(
-        envelope.payload.ref_id,
-        envelope.payload.amount,
-        tx,
-      );
+      await this.outcomeRepo.upsertCoinsAwarded(refId, envelope.payload.amount, tx);
     });
   }
 

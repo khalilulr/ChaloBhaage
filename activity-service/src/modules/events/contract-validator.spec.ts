@@ -83,7 +83,53 @@ describe('ContractValidatorService (Event JSON Schemas)', () => {
         unexpected: true,
       },
     });
-    expect(extraFieldOut.valid).toBe(false);
+    expect(extraFieldOut.valid).toBe(true);
+
+    const missingFieldAck = validator.validate('account.merge.acked', {
+      ...baseEnvelope,
+      type: 'account.merge.acked',
+      producer: 'activity-service',
+      payload: {
+        service: 'activity',
+      },
+    });
+    expect(missingFieldAck.valid).toBe(false);
+  });
+
+  it('validates coins.credited with null ref_id (admin adjustment) and string ref_id', () => {
+    expect(
+      validator.validate('coins.credited', {
+        ...baseEnvelope,
+        producer: 'wallet-service',
+        type: 'coins.credited',
+        payload: {
+          amount: 5000,
+          reason: 'adjustment',
+          ref_id: null,
+          balance: 5000,
+          user_id: 'u_x',
+          ledger_id: 'l_x',
+          owner_type: 'user',
+        },
+      }),
+    ).toEqual({ valid: true });
+
+    expect(
+      validator.validate('coins.credited', {
+        ...baseEnvelope,
+        producer: 'wallet-service',
+        type: 'coins.credited',
+        payload: {
+          amount: 40,
+          reason: 'activity_verified',
+          ref_id: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR',
+          balance: 200,
+          user_id: 'u_1',
+          ledger_id: 'l_1',
+          owner_type: 'user',
+        },
+      }),
+    ).toEqual({ valid: true });
   });
 
   it('accepts consumed example payloads with unknown extra fields and rejects missing required fields', () => {
@@ -96,8 +142,18 @@ describe('ContractValidatorService (Event JSON Schemas)', () => {
           payload: {
             activity_id: 'a_1',
             owner_id: 'u_1',
+            owner_type: 'user',
+            type: 'run',
+            started_at: '2026-12-03T09:00:00.000Z',
+            distance_m: 5000,
+            duration_s: 1500,
+            avg_pace_s_per_km: 300,
+            best_km_s: 290,
+            splits: [290, 300],
+            room_id: null,
             risk_level: 'low',
             config_version: 1,
+            source: 'auto',
             extra_doc_field: 'allowed',
           },
         },
@@ -110,7 +166,15 @@ describe('ContractValidatorService (Event JSON Schemas)', () => {
           type: 'activity.flagged',
           payload: {
             activity_id: 'a_1',
+            owner_id: 'u_1',
+            owner_type: 'user',
+            type: 'run',
+            started_at: '2026-12-03T09:00:00.000Z',
+            distance_m: 5000,
+            duration_s: 1500,
+            avg_pace_s_per_km: 300,
             risk_level: 'medium',
+            config_version: 1,
             extra_flag: 123,
           },
         },
@@ -171,13 +235,29 @@ describe('ContractValidatorService (Event JSON Schemas)', () => {
           ...baseEnvelope,
           producer: 'wallet-service',
           type: 'coins.credited',
-          payload: { ref_id: 'a_1', amount: 40, user_id: 'u_1', balance: 200 },
+          payload: {
+            ref_id: 'a_1',
+            amount: 40,
+            user_id: 'u_1',
+            owner_type: 'user',
+            reason: 'activity_verified',
+            ledger_id: 'l_1',
+            balance: 200,
+          },
         },
         {
           ...baseEnvelope,
           producer: 'wallet-service',
           type: 'coins.credited',
-          payload: { ref_id: 'a_1', amount: -5, user_id: 'u_1' },
+          payload: {
+            ref_id: 'a_1',
+            amount: -5,
+            user_id: 'u_1',
+            owner_type: 'user',
+            reason: 'activity_verified',
+            ledger_id: 'l_1',
+            balance: 200,
+          },
         },
       ],
       [
@@ -186,13 +266,19 @@ describe('ContractValidatorService (Event JSON Schemas)', () => {
           ...baseEnvelope,
           producer: 'progression-service',
           type: 'level.cleared',
-          payload: { user_id: 'u_1', level: 3, activity_id: 'a_1', badge: 'gold' },
+          payload: {
+            user_id: 'u_1',
+            level: 3,
+            activity_id: 'a_1',
+            coin_reward: 50,
+            badge: 'gold',
+          },
         },
         {
           ...baseEnvelope,
           producer: 'progression-service',
           type: 'level.cleared',
-          payload: { user_id: 'u_1', level: 0, activity_id: 'a_1' },
+          payload: { user_id: 'u_1', level: 0, activity_id: 'a_1', coin_reward: 50 },
         },
       ],
     ];

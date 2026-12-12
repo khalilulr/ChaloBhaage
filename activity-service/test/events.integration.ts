@@ -245,6 +245,26 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
     });
   }
 
+  function producerFor(type: string): string {
+    switch (type) {
+      case 'activity.verified':
+      case 'activity.flagged':
+      case 'appeal.resolved':
+        return 'verification-service';
+      case 'account.merged':
+      case 'subject.deleted':
+        return 'identity-service';
+      case 'coins.credited':
+        return 'wallet-service';
+      case 'level.cleared':
+        return 'progression-service';
+      case 'account.merge.acked':
+        return 'activity-service';
+      default:
+        return 'test-producer';
+    }
+  }
+
   function makeEvent(
     type: string,
     payload: Record<string, unknown>,
@@ -256,7 +276,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
       type,
       version: 1,
       occurred_at: occurredAt ?? new Date().toISOString(),
-      producer: 'test-producer',
+      producer: producerFor(type),
       trace_id: 'trace-int',
       payload,
     };
@@ -393,17 +413,44 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
       const t0Older = '2026-12-03T09:00:00.000Z';
       const t2Newer = '2026-12-03T11:00:00.000Z';
 
+      const baseVerified = {
+        owner_id: 'u_evt_01',
+        owner_type: 'user',
+        type: 'run',
+        started_at: t1,
+        distance_m: 5000,
+        duration_s: 1500,
+        avg_pace_s_per_km: 300,
+        best_km_s: 290,
+        splits: [290, 300],
+        room_id: null,
+        risk_level: 'low',
+        config_version: 1,
+        source: 'auto',
+      };
+      const baseFlagged = {
+        owner_id: 'u_evt_01',
+        owner_type: 'user',
+        type: 'run',
+        started_at: t1,
+        distance_m: 5000,
+        duration_s: 1500,
+        avg_pace_s_per_km: 300,
+        risk_level: 'medium',
+        config_version: 1,
+      };
+
       await publishToBus(
         'activity.verified',
-        makeEvent('activity.verified', { activity_id: 'a_v_01' }, 'ev_v1', t1),
+        makeEvent('activity.verified', { ...baseVerified, activity_id: 'a_v_01' }, 'ev_v1', t1),
       );
       await publishToBus(
         'activity.flagged',
-        makeEvent('activity.flagged', { activity_id: 'a_f_01' }, 'ev_f1', t1),
+        makeEvent('activity.flagged', { ...baseFlagged, activity_id: 'a_f_01' }, 'ev_f1', t1),
       );
       await publishToBus(
         'activity.flagged',
-        makeEvent('activity.flagged', { activity_id: 'a_r_01' }, 'ev_f2', t1),
+        makeEvent('activity.flagged', { ...baseFlagged, activity_id: 'a_r_01' }, 'ev_f2', t1),
       );
 
       await waitFor(async () => {
@@ -420,12 +467,17 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
       // Duplicate delivery -> no error, no change
       await publishToBus(
         'activity.verified',
-        makeEvent('activity.verified', { activity_id: 'a_v_01' }, 'ev_v1', t1),
+        makeEvent('activity.verified', { ...baseVerified, activity_id: 'a_v_01' }, 'ev_v1', t1),
       );
       // Stale / already_final -> acked & ignored
       await publishToBus(
         'activity.flagged',
-        makeEvent('activity.flagged', { activity_id: 'a_v_01' }, 'ev_stale_1', t0Older),
+        makeEvent(
+          'activity.flagged',
+          { ...baseFlagged, activity_id: 'a_v_01' },
+          'ev_stale_1',
+          t0Older,
+        ),
       );
 
       // appeal.resolved: overturned -> verified, upheld -> rejected
@@ -433,7 +485,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         'appeal.resolved',
         makeEvent(
           'appeal.resolved',
-          { appeal_id: 'ap_1', activity_id: 'a_f_01', outcome: 'overturned' },
+          { appeal_id: 'ap_1', activity_id: 'a_f_01', user_id: 'u_evt_01', outcome: 'overturned' },
           'ev_ap_over',
           t2Newer,
         ),
@@ -442,7 +494,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         'appeal.resolved',
         makeEvent(
           'appeal.resolved',
-          { appeal_id: 'ap_2', activity_id: 'a_r_01', outcome: 'upheld' },
+          { appeal_id: 'ap_2', activity_id: 'a_r_01', user_id: 'u_evt_01', outcome: 'upheld' },
           'ev_ap_upheld',
           t2Newer,
         ),
@@ -464,7 +516,15 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         'coins.credited',
         makeEvent(
           'coins.credited',
-          { ref_id: 'a_order_1', amount: 55, user_id: 'u_evt_01' },
+          {
+            ref_id: 'a_order_1',
+            amount: 55,
+            user_id: 'u_evt_01',
+            owner_type: 'user',
+            reason: 'activity_verified',
+            ledger_id: 'l_c1',
+            balance: 55,
+          },
           'ev_c1',
         ),
       );
@@ -472,8 +532,32 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         'coins.credited',
         makeEvent(
           'coins.credited',
-          { ref_id: 'streak_bonus_1', amount: 100, user_id: 'u_evt_01' },
+          {
+            ref_id: 'streak_bonus_1',
+            amount: 100,
+            user_id: 'u_evt_01',
+            owner_type: 'user',
+            reason: 'streak_bonus',
+            ledger_id: 'l_c_non_act',
+            balance: 155,
+          },
           'ev_c_non_act',
+        ),
+      );
+      await publishToBus(
+        'coins.credited',
+        makeEvent(
+          'coins.credited',
+          {
+            ref_id: null,
+            amount: 5000,
+            user_id: 'u_evt_01',
+            owner_type: 'user',
+            reason: 'adjustment',
+            ledger_id: 'l_c_null',
+            balance: 5155,
+          },
+          'ev_c_null',
         ),
       );
       await waitFor(async () => {
@@ -484,7 +568,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         'level.cleared',
         makeEvent(
           'level.cleared',
-          { user_id: 'u_evt_01', level: 4, activity_id: 'a_order_1' },
+          { user_id: 'u_evt_01', level: 4, activity_id: 'a_order_1', coin_reward: 50 },
           'ev_l1',
         ),
       );
@@ -494,7 +578,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         'level.cleared',
         makeEvent(
           'level.cleared',
-          { user_id: 'u_evt_01', level: 5, activity_id: 'a_order_2' },
+          { user_id: 'u_evt_01', level: 5, activity_id: 'a_order_2', coin_reward: 50 },
           'ev_l2',
         ),
       );
@@ -506,7 +590,15 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         'coins.credited',
         makeEvent(
           'coins.credited',
-          { ref_id: 'a_order_2', amount: 70, user_id: 'u_evt_01' },
+          {
+            ref_id: 'a_order_2',
+            amount: 70,
+            user_id: 'u_evt_01',
+            owner_type: 'user',
+            reason: 'activity_verified',
+            ledger_id: 'l_c2',
+            balance: 5225,
+          },
           'ev_c2',
         ),
       );
@@ -551,7 +643,26 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
       // 2. Non-existent activity -> retried 5 attempts with TTL delay queues, then dead-lettered
       await publishToBus(
         'activity.verified',
-        makeEvent('activity.verified', { activity_id: 'a_missing_forever' }, 'ev_missing_act'),
+        makeEvent(
+          'activity.verified',
+          {
+            activity_id: 'a_missing_forever',
+            owner_id: 'u_evt_01',
+            owner_type: 'user',
+            type: 'run',
+            started_at: '2026-12-03T10:00:00.000Z',
+            distance_m: 5000,
+            duration_s: 1500,
+            avg_pace_s_per_km: 300,
+            best_km_s: 290,
+            splits: [290, 300],
+            room_id: null,
+            risk_level: 'low',
+            config_version: 1,
+            source: 'auto',
+          },
+          'ev_missing_act',
+        ),
       );
 
       const retriedDlq = await waitFor(
