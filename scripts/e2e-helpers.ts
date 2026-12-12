@@ -18,9 +18,12 @@ export interface DevConfig {
 export interface RiskConfigSummary {
   highFrom: number;
   maxSpeedMs: number;
+  maxAccelMs2: number;
   vehicleMinAvgMs: number;
   vehicleMaxSpeedCv: number;
   vehicleMinDistanceM: number;
+  vehicleWindowS: number;
+  minMovingSpeedMs: number;
   minLateralNoiseM: number;
   maxStraightness: number;
   suspiciousLimit: number;
@@ -147,12 +150,16 @@ export function loadRiskConfig(): RiskConfigSummary {
   const raw = JSON.parse(fs.readFileSync(riskPath, 'utf8')) as Record<string, unknown>;
   const levels = (raw['levels'] ?? {}) as Record<string, unknown>;
   const vehicle = (raw['vehicle'] ?? {}) as Record<string, unknown>;
+  const detectorParams = (raw['detector_params'] ?? {}) as Record<string, unknown>;
   return {
     highFrom: Number(levels['high_from'] ?? 60),
     maxSpeedMs: Number(raw['max_speed_ms'] ?? 12),
+    maxAccelMs2: Number(raw['max_accel_ms2'] ?? 2.5),
     vehicleMinAvgMs: Number(vehicle['min_avg_ms'] ?? 5.5),
     vehicleMaxSpeedCv: Number(vehicle['max_speed_cv'] ?? 0.08),
     vehicleMinDistanceM: Number(vehicle['min_distance_m'] ?? 3000),
+    vehicleWindowS: Number(detectorParams['vehicle_window_s'] ?? 60),
+    minMovingSpeedMs: Number(detectorParams['min_moving_speed_ms'] ?? 1.5),
     minLateralNoiseM: Number(raw['min_lateral_noise_m'] ?? 0.3),
     maxStraightness: Number(raw['max_straightness'] ?? 0.995),
     suspiciousLimit: Number(raw['suspicious_limit'] ?? 2),
@@ -419,33 +426,57 @@ function buildCurvedJitterTrack(params: {
   const avgSpeedMs = params.targetDistanceM / durationS;
   const rng = mulberry32(0x9e3779b9 ^ (params.slotIndex * 2654435761));
 
-  // Slightly shift origin per slot to avoid duplicate-track fingerprint collisions.
+  // Shift origin per slot to avoid duplicate-track fingerprint collisions across steps/runs.
   const baseLat = 28.6139 + params.slotIndex * 0.007;
   const baseLng = 77.209 + params.slotIndex * 0.007;
   const metersPerDegLat = 111_132;
   const metersPerDegLng = 111_320 * Math.cos((baseLat * Math.PI) / 180);
 
+  // Smooth pace profile: ~10-12% 60s-window speed variation with two slower stretches.
+  const mults: number[] = [0];
+  let sumMult = 0;
+  for (let t = 1; t <= durationS; t++) {
+    const p = t / durationS;
+    const slowStretch1 = 0.36 * Math.exp(-((p - 0.3) ** 2) / (2 * 0.08 ** 2));
+    const slowStretch2 = 0.32 * Math.exp(-((p - 0.72) ** 2) / (2 * 0.08 ** 2));
+    const wave = 0.09 * Math.sin(p * 10 * Math.PI) + 0.04 * Math.cos(p * 17 * Math.PI);
+    const mult = Math.max(0.5, 1.12 - slowStretch1 - slowStretch2 + wave);
+    mults.push(mult);
+    sumMult += mult;
+  }
+
+  // Compensate for path lengthening from independent ~±2.2m sideways GPS noise (~3.2 m^2 per step).
+  const expectedNoiseStepSq = 3.1;
+  const nominalForwardAvgMs = Math.max(
+    1.5,
+    Math.sqrt(Math.max(avgSpeedMs * avgSpeedMs - expectedNoiseStepSq, (avgSpeedMs * 0.7) ** 2)),
+  );
+  const pathLengthM = nominalForwardAvgMs * durationS;
+  const multScale = (avgSpeedMs * durationS > 0 ? pathLengthM / (sumMult * avgSpeedMs) : 1) * avgSpeedMs;
+
+  // Large-radius ~310-degree loop so straightness_ratio is ~0.25 (well under max_straightness 0.995).
+  const loopRadiusM = Math.max(220, pathLengthM / (1.72 * Math.PI));
+
   const track: TrackPoint[] = [];
-  let alongM = 0;
-  let smoothEastErr = 0;
-  let smoothNorthErr = 0;
+  let arcM = 0;
 
   for (let t = 0; t <= durationS; t++) {
     if (t > 0) {
-      // Vary instantaneous speed gently around avg so speed CV stays human-like.
-      const paceWave = 1 + 0.12 * Math.sin((t / 19) * Math.PI) + (rng() - 0.5) * 0.08;
-      alongM += Math.max(0.8, Math.min(5.5, avgSpeedMs * paceWave));
+      arcM += mults[t] * multScale;
     }
 
-    // Gentle S-curve plus smoothed 3..6 m GPS wander so straightness < 0.995 without inflating distance.
-    const curveM = 80 * Math.sin((t / Math.max(60, durationS)) * 2 * Math.PI);
-    const targetAmp = 3 + rng() * 3;
-    const angle = (t * 0.35) + rng() * 0.6;
-    smoothNorthErr = 0.82 * smoothNorthErr + 0.18 * (Math.cos(angle) * targetAmp);
-    smoothEastErr = 0.82 * smoothEastErr + 0.18 * (Math.sin(angle) * targetAmp);
+    const theta = arcM / loopRadiusM;
+    const centerNorthM = loopRadiusM * Math.sin(theta);
+    const centerEastM = loopRadiusM * (1 - Math.cos(theta));
 
-    const northM = alongM + smoothNorthErr;
-    const eastM = curveM + smoothEastErr;
+    // Normal vector perpendicular to instantaneous tangent (cos(theta), sin(theta)) in (north, east).
+    const normalNorth = -Math.sin(theta);
+    const normalEast = Math.cos(theta);
+
+    // Independent sideways GPS noise per point (~4.4 m band) perpendicular to direction of travel.
+    const lateralOffsetM = (rng() * 2 - 1) * 2.2;
+    const northM = centerNorthM + lateralOffsetM * normalNorth;
+    const eastM = centerEastM + lateralOffsetM * normalEast;
 
     track.push({
       lat: Number((baseLat + northM / metersPerDegLat).toFixed(7)),
@@ -635,4 +666,172 @@ export function connectRoomWs(gatewayUrl: string, roomId: string, token: string)
       }
     });
   });
+}
+
+export interface TrackRiskMetrics {
+  distanceM: number;
+  avgPaceSPerKm: number | null;
+  lateralNoiseMedianM: number | null;
+  vehicleWindowAvgMs: number | null;
+  vehicleWindowSpeedCv: number | null;
+  straightnessRatio: number | null;
+  maxSpeedJumpMs: number;
+}
+
+function perpendicularDistanceM(point: TrackPoint, lineStart: TrackPoint, lineEnd: TrackPoint): number {
+  const degToRad = Math.PI / 180;
+  const metersPerDegLat = 111_320;
+  const scaleLng = metersPerDegLat * Math.cos(((lineStart.lat + lineEnd.lat) / 2) * degToRad);
+  const px = (point.lng - lineStart.lng) * scaleLng;
+  const py = (point.lat - lineStart.lat) * metersPerDegLat;
+  const ex = (lineEnd.lng - lineStart.lng) * scaleLng;
+  const ey = (lineEnd.lat - lineStart.lat) * metersPerDegLat;
+  const lenSq = ex * ex + ey * ey;
+  if (lenSq === 0) return Math.hypot(px, py);
+  return Math.abs(px * ey - py * ex) / Math.sqrt(lenSq);
+}
+
+export function computeTrackRiskMetrics(
+  points: readonly TrackPoint[],
+  riskCfg: RiskConfigSummary,
+): TrackRiskMetrics {
+  const cumDist: number[] = [0];
+  for (let i = 1; i < points.length; i++) {
+    cumDist.push(
+      cumDist[i - 1] +
+        haversineMeters(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng),
+    );
+  }
+  const distanceM = cumDist[cumDist.length - 1] ?? 0;
+  const durationS =
+    points.length >= 2 ? Math.max(0, points[points.length - 1].t - points[0].t) : 0;
+  const avgPaceSPerKm =
+    distanceM > 0 && durationS > 0 ? Math.round(durationS / (distanceM / 1000)) : null;
+
+  const devs: number[] = [];
+  for (let i = 1; i < points.length - 1; i++) {
+    const dt = points[i + 1].t - points[i - 1].t;
+    if (dt <= 0) continue;
+    const chord = haversineMeters(points[i - 1].lat, points[i - 1].lng, points[i + 1].lat, points[i + 1].lng);
+    if (chord <= 0 || chord / dt < riskCfg.minMovingSpeedMs) continue;
+    devs.push(perpendicularDistanceM(points[i], points[i - 1], points[i + 1]));
+  }
+  devs.sort((a, b) => a - b);
+  const mid = Math.floor(devs.length / 2);
+  const lateralNoiseMedianM =
+    devs.length < 3
+      ? null
+      : Math.round((devs.length % 2 === 1 ? devs[mid] : (devs[mid - 1] + devs[mid]) / 2) * 1000) /
+        1000;
+
+  const windowSpeeds: number[] = [];
+  let right = 0;
+  for (let left = 0; left < points.length - 1; left++) {
+    if (right < left + 1) right = left + 1;
+    while (right < points.length && points[right].t - points[left].t < riskCfg.vehicleWindowS) {
+      right++;
+    }
+    if (right >= points.length) break;
+    const span = points[right].t - points[left].t;
+    if (span > 0) windowSpeeds.push((cumDist[right] - cumDist[left]) / span);
+  }
+  let vehicleWindowAvgMs: number | null = null;
+  let vehicleWindowSpeedCv: number | null = null;
+  if (windowSpeeds.length >= 2) {
+    const mean = windowSpeeds.reduce((s, v) => s + v, 0) / windowSpeeds.length;
+    const variance = windowSpeeds.reduce((s, v) => s + (v - mean) ** 2, 0) / windowSpeeds.length;
+    vehicleWindowAvgMs = Math.round(mean * 100) / 100;
+    vehicleWindowSpeedCv = mean > 0 ? Math.round((Math.sqrt(variance) / mean) * 10000) / 10000 : null;
+  }
+
+  const straightnessRatio =
+    points.length >= 2 && distanceM > 0
+      ? Math.round(
+          (haversineMeters(
+            points[0].lat,
+            points[0].lng,
+            points[points.length - 1].lat,
+            points[points.length - 1].lng,
+          ) /
+            distanceM) *
+            10000,
+        ) / 10000
+      : null;
+
+  const bSpd: number[] = [];
+  let bStartIdx = 0;
+  for (let i = 1; i < points.length; i++) {
+    const bSpan = points[i].t - points[bStartIdx].t;
+    if (bSpan >= 5) {
+      bSpd.push((cumDist[i] - cumDist[bStartIdx]) / bSpan);
+      bStartIdx = i;
+    }
+  }
+  let maxSpeedJumpMs = 0;
+  for (let i = 1; i < bSpd.length; i++) {
+    maxSpeedJumpMs = Math.max(maxSpeedJumpMs, Math.abs(bSpd[i] - bSpd[i - 1]));
+  }
+
+  return {
+    distanceM: Math.round(distanceM),
+    avgPaceSPerKm,
+    lateralNoiseMedianM,
+    vehicleWindowAvgMs,
+    vehicleWindowSpeedCv,
+    straightnessRatio,
+    maxSpeedJumpMs: Math.round(maxSpeedJumpMs * 100) / 100,
+  };
+}
+
+export function assertGeneratedTracksPassRiskThresholds(
+  cfg: RiskConfigSummary = loadRiskConfig(),
+): { honest: TrackRiskMetrics; cheat: TrackRiskMetrics } {
+  const honest = computeTrackRiskMetrics(buildHonestRunPayload(1).track, cfg);
+  if (honest.lateralNoiseMedianM === null || honest.lateralNoiseMedianM < cfg.minLateralNoiseM) {
+    throw new Error(
+      `Honest run fails SMOOTH_TRACK: lateralNoiseMedianM=${String(honest.lateralNoiseMedianM)} < ${cfg.minLateralNoiseM}`,
+    );
+  }
+  if (
+    honest.vehicleWindowSpeedCv === null ||
+    honest.vehicleWindowSpeedCv <= cfg.vehicleMaxSpeedCv
+  ) {
+    throw new Error(
+      `Honest run speed CV too low: cv=${String(honest.vehicleWindowSpeedCv)} <= ${cfg.vehicleMaxSpeedCv}`,
+    );
+  }
+  if (honest.straightnessRatio === null || honest.straightnessRatio > cfg.maxStraightness) {
+    throw new Error(
+      `Honest run fails STRAIGHT_LINE: straightness=${String(honest.straightnessRatio)} > ${cfg.maxStraightness}`,
+    );
+  }
+  if (honest.maxSpeedJumpMs > cfg.maxAccelMs2) {
+    throw new Error(
+      `Honest run triggers SPEED_JUMP: maxSpeedJumpMs=${honest.maxSpeedJumpMs} > ${cfg.maxAccelMs2}`,
+    );
+  }
+
+  const cheat = computeTrackRiskMetrics(buildCheatTrackPayload(2, cfg).track, cfg);
+  if (cheat.lateralNoiseMedianM === null || cheat.lateralNoiseMedianM >= cfg.minLateralNoiseM) {
+    throw new Error(
+      `Cheat run unexpectedly cleared SMOOTH_TRACK: lateralNoiseMedianM=${String(cheat.lateralNoiseMedianM)}`,
+    );
+  }
+  if (
+    cheat.vehicleWindowSpeedCv === null ||
+    cheat.vehicleWindowSpeedCv > cfg.vehicleMaxSpeedCv ||
+    cheat.vehicleWindowAvgMs === null ||
+    cheat.vehicleWindowAvgMs < cfg.vehicleMinAvgMs
+  ) {
+    throw new Error(
+      `Cheat run failed to trigger VEHICLE_PATTERN: avg=${String(cheat.vehicleWindowAvgMs)}, cv=${String(cheat.vehicleWindowSpeedCv)}`,
+    );
+  }
+  if (cheat.straightnessRatio === null || cheat.straightnessRatio <= cfg.maxStraightness) {
+    throw new Error(
+      `Cheat run failed to trigger STRAIGHT_LINE: straightness=${String(cheat.straightnessRatio)}`,
+    );
+  }
+
+  return { honest, cheat };
 }
