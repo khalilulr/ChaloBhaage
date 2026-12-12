@@ -26,6 +26,7 @@ export function resolveReferencePace(
         return band.reference_pace;
       }
     }
+    return sorted[sorted.length - 1].reference_pace;
   }
 
   return typeof config.reference_pace === 'number'

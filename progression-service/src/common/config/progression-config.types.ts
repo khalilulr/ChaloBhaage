@@ -83,6 +83,7 @@ export interface ProgressionConfig {
   version: number;
   coin_skip_ceiling: number;
   max_levels_per_skip: number;
+  premium_only_last_levels?: number;
   streak_freeze_window_days?: number;
   levels: LevelConfig[];
   rating: RatingConfig;
