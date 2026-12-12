@@ -27,6 +27,9 @@ export interface RiskConfigSummary {
   minLateralNoiseM: number;
   maxStraightness: number;
   suspiciousLimit: number;
+  fingerprintGridM: number;
+  fingerprintSamplePoints: number;
+  fingerprintDpToleranceM: number;
 }
 
 export interface ApiCallResult {
@@ -163,6 +166,9 @@ export function loadRiskConfig(): RiskConfigSummary {
     minLateralNoiseM: Number(raw['min_lateral_noise_m'] ?? 0.3),
     maxStraightness: Number(raw['max_straightness'] ?? 0.995),
     suspiciousLimit: Number(raw['suspicious_limit'] ?? 2),
+    fingerprintGridM: Number(detectorParams['fingerprint_grid_m'] ?? 5),
+    fingerprintSamplePoints: Number(detectorParams['fingerprint_sample_points'] ?? 40),
+    fingerprintDpToleranceM: Number(detectorParams['fingerprint_dp_tolerance_m'] ?? 15),
   };
 }
 
@@ -407,9 +413,29 @@ function totalTrackDistance(points: readonly TrackPoint[]): number {
   return total;
 }
 
-function buildTimeWindow(slotIndex: number, durationS: number): { startedAt: string; endedAt: string } {
+function deriveRunSeedParams(clientRunId: string): {
+  prngSeed: number;
+  offsetNorthM: number;
+  offsetEastM: number;
+  bearingOffsetRad: number;
+  timeJitterMs: number;
+} {
+  const digest = crypto.createHash('sha256').update(clientRunId).digest();
+  const prngSeed = digest.readUInt32LE(0);
+  const offsetNorthM = (digest.readUInt32LE(4) / 4294967296 - 0.5) * 1600;
+  const offsetEastM = (digest.readUInt32LE(8) / 4294967296 - 0.5) * 1600;
+  const bearingOffsetRad = (digest.readUInt32LE(12) / 4294967296) * 2 * Math.PI;
+  const timeJitterMs = (digest.readUInt32LE(16) % 50) * 1000;
+  return { prngSeed, offsetNorthM, offsetEastM, bearingOffsetRad, timeJitterMs };
+}
+
+function buildTimeWindow(
+  slotIndex: number,
+  durationS: number,
+  timeJitterMs = 0,
+): { startedAt: string; endedAt: string } {
   // Space historical windows by 2 hours per slot inside the 14-day age limit so runs never overlap.
-  const endMs = Date.now() - (10 + slotIndex * 120) * 60_000;
+  const endMs = Date.now() - (10 + slotIndex * 120) * 60_000 - timeJitterMs;
   const startMs = endMs - durationS * 1000;
   return {
     startedAt: new Date(startMs).toISOString(),
@@ -421,41 +447,40 @@ function buildCurvedJitterTrack(params: {
   targetDistanceM: number;
   paceSPerKm: number;
   slotIndex: number;
+  clientRunId: string;
 }): { track: TrackPoint[]; computedDistanceM: number; durationS: number } {
   const durationS = Math.max(40, Math.round((params.targetDistanceM / 1000) * params.paceSPerKm));
   const avgSpeedMs = params.targetDistanceM / durationS;
-  const rng = mulberry32(0x9e3779b9 ^ (params.slotIndex * 2654435761));
+  const runParams = deriveRunSeedParams(params.clientRunId);
+  const rng = mulberry32(runParams.prngSeed);
 
-  // Shift origin per slot to avoid duplicate-track fingerprint collisions across steps/runs.
-  const baseLat = 28.6139 + params.slotIndex * 0.007;
-  const baseLng = 77.209 + params.slotIndex * 0.007;
+  // Combine per-slot base shift with unique per-run offset (~±800 m) and random bearing.
   const metersPerDegLat = 111_132;
+  const baseLat = 28.6139 + params.slotIndex * 0.007 + runParams.offsetNorthM / metersPerDegLat;
   const metersPerDegLng = 111_320 * Math.cos((baseLat * Math.PI) / 180);
+  const baseLng = 77.209 + params.slotIndex * 0.007 + runParams.offsetEastM / metersPerDegLng;
 
-  // Smooth pace profile: ~10-12% 60s-window speed variation with two slower stretches.
+  // Smooth pace profile with two slower stretches so 60s-window speed CV clears max_speed_cv (0.08) by >2x.
   const mults: number[] = [0];
   let sumMult = 0;
   for (let t = 1; t <= durationS; t++) {
     const p = t / durationS;
-    const slowStretch1 = 0.36 * Math.exp(-((p - 0.3) ** 2) / (2 * 0.08 ** 2));
-    const slowStretch2 = 0.32 * Math.exp(-((p - 0.72) ** 2) / (2 * 0.08 ** 2));
-    const wave = 0.09 * Math.sin(p * 10 * Math.PI) + 0.04 * Math.cos(p * 17 * Math.PI);
-    const mult = Math.max(0.5, 1.12 - slowStretch1 - slowStretch2 + wave);
+    const slowStretch1 = 0.74 * Math.exp(-((p - 0.28) ** 2) / (2 * 0.11 ** 2));
+    const slowStretch2 = 0.74 * 0.92 * Math.exp(-((p - 0.72) ** 2) / (2 * 0.11 ** 2));
+    const wave = 0.16 * Math.sin(p * 6 * Math.PI);
+    const mult = Math.max(0.35, 1.35 - slowStretch1 - slowStretch2 + wave);
     mults.push(mult);
     sumMult += mult;
   }
 
-  // Compensate for path lengthening from independent ~±2.2m sideways GPS noise (~3.2 m^2 per step).
-  const expectedNoiseStepSq = 3.1;
-  const nominalForwardAvgMs = Math.max(
-    1.5,
-    Math.sqrt(Math.max(avgSpeedMs * avgSpeedMs - expectedNoiseStepSq, (avgSpeedMs * 0.7) ** 2)),
-  );
-  const pathLengthM = nominalForwardAvgMs * durationS;
-  const multScale = (avgSpeedMs * durationS > 0 ? pathLengthM / (sumMult * avgSpeedMs) : 1) * avgSpeedMs;
+  // Compensate for path lengthening from independent ±2.05m sideways GPS noise so computed distance lands near targetDistanceM.
+  const pathLengthM = avgSpeedMs * 0.85 * durationS;
+  const multScale = sumMult > 0 ? pathLengthM / sumMult : avgSpeedMs;
 
-  // Large-radius ~310-degree loop so straightness_ratio is ~0.25 (well under max_straightness 0.995).
+  // Large-radius ~310-degree loop rotated by unique bearing so straightness_ratio is ~0.13 and hashes stay unique.
   const loopRadiusM = Math.max(220, pathLengthM / (1.72 * Math.PI));
+  const cosB = Math.cos(runParams.bearingOffsetRad);
+  const sinB = Math.sin(runParams.bearingOffsetRad);
 
   const track: TrackPoint[] = [];
   let arcM = 0;
@@ -466,17 +491,19 @@ function buildCurvedJitterTrack(params: {
     }
 
     const theta = arcM / loopRadiusM;
-    const centerNorthM = loopRadiusM * Math.sin(theta);
-    const centerEastM = loopRadiusM * (1 - Math.cos(theta));
+    const localNorthM = loopRadiusM * Math.sin(theta);
+    const localEastM = loopRadiusM * (1 - Math.cos(theta));
 
-    // Normal vector perpendicular to instantaneous tangent (cos(theta), sin(theta)) in (north, east).
-    const normalNorth = -Math.sin(theta);
-    const normalEast = Math.cos(theta);
+    // Normal vector perpendicular to tangent (-sin(theta), cos(theta)) in local (north, east).
+    const localNormalN = -Math.sin(theta);
+    const localNormalE = Math.cos(theta);
 
-    // Independent sideways GPS noise per point (~4.4 m band) perpendicular to direction of travel.
-    const lateralOffsetM = (rng() * 2 - 1) * 2.2;
-    const northM = centerNorthM + lateralOffsetM * normalNorth;
-    const eastM = centerEastM + lateralOffsetM * normalEast;
+    const lateralOffsetM = (rng() * 2 - 1) * 2.05;
+    const noisyLocalN = localNorthM + lateralOffsetM * localNormalN;
+    const noisyLocalE = localEastM + lateralOffsetM * localNormalE;
+
+    const northM = noisyLocalN * cosB - noisyLocalE * sinB;
+    const eastM = noisyLocalN * sinB + noisyLocalE * cosB;
 
     track.push({
       lat: Number((baseLat + northM / metersPerDegLat).toFixed(7)),
@@ -494,16 +521,26 @@ function buildCurvedJitterTrack(params: {
   };
 }
 
-export function buildHonestRunPayload(slotIndex: number): ActivityUploadPayload {
-  // 5.2 km at ~5:30/km (330 s/km) with 3-6 m GPS jitter
+export function buildHonestRunPayload(
+  slotIndex: number,
+  overrideClientRunId?: string,
+): ActivityUploadPayload {
+  // 5.2 km at ~5:30/km (330 s/km) with unique start/bearing/seed and independent perpendicular GPS noise
+  const clientRunId = overrideClientRunId ?? uniqueTag(`honest-${slotIndex}`);
+  const runParams = deriveRunSeedParams(clientRunId);
   const generated = buildCurvedJitterTrack({
     targetDistanceM: 5200,
     paceSPerKm: 330,
     slotIndex,
+    clientRunId,
   });
-  const { startedAt, endedAt } = buildTimeWindow(slotIndex, generated.durationS);
+  const { startedAt, endedAt } = buildTimeWindow(
+    slotIndex,
+    generated.durationS,
+    runParams.timeJitterMs,
+  );
   return {
-    client_run_id: uniqueTag(`honest-${slotIndex}`),
+    client_run_id: clientRunId,
     activity_type: 'run',
     started_at: startedAt,
     ended_at: endedAt,
@@ -519,21 +556,29 @@ export function buildHonestRunPayload(slotIndex: number): ActivityUploadPayload 
 export function buildCheatTrackPayload(
   slotIndex: number,
   riskCfg?: RiskConfigSummary,
+  overrideClientRunId?: string,
 ): ActivityUploadPayload {
-  // Constant 6 m/s on an exact straight line for 4 km (above vehicle.min_avg_ms 5.5 and straight_min_m 2000)
+  // Constant 6 m/s on a straight line for 4 km with unique per-run start/bearing/time and zero noise
+  const clientRunId = overrideClientRunId ?? uniqueTag(`cheat-${slotIndex}`);
+  const runParams = deriveRunSeedParams(clientRunId);
   const speedMs = Math.max(6, (riskCfg?.vehicleMinAvgMs ?? 5.5) + 0.5);
   const targetDistanceM = Math.max(4000, (riskCfg?.vehicleMinDistanceM ?? 3000) + 1000);
   const durationS = Math.ceil(targetDistanceM / speedMs);
 
-  const baseLat = 28.5 + slotIndex * 0.011;
-  const baseLng = 77.1 + slotIndex * 0.011;
   const metersPerDegLat = 111_132;
+  const baseLat = 28.5 + slotIndex * 0.011 + runParams.offsetNorthM / metersPerDegLat;
+  const metersPerDegLng = 111_320 * Math.cos((baseLat * Math.PI) / 180);
+  const baseLng = 77.1 + slotIndex * 0.011 + runParams.offsetEastM / metersPerDegLng;
+
+  const dirNorth = Math.cos(runParams.bearingOffsetRad);
+  const dirEast = Math.sin(runParams.bearingOffsetRad);
 
   const track: TrackPoint[] = [];
   for (let t = 0; t <= durationS; t++) {
+    const dist = t * speedMs;
     track.push({
-      lat: Number((baseLat + (t * speedMs) / metersPerDegLat).toFixed(7)),
-      lng: Number(baseLng.toFixed(7)),
+      lat: Number((baseLat + (dist * dirNorth) / metersPerDegLat).toFixed(7)),
+      lng: Number((baseLng + (dist * dirEast) / metersPerDegLng).toFixed(7)),
       t,
       acc: 5,
       alt: 210,
@@ -541,10 +586,10 @@ export function buildCheatTrackPayload(
   }
 
   const computedDistanceM = Math.round(totalTrackDistance(track));
-  const { startedAt, endedAt } = buildTimeWindow(slotIndex, durationS);
+  const { startedAt, endedAt } = buildTimeWindow(slotIndex, durationS, runParams.timeJitterMs);
 
   return {
-    client_run_id: uniqueTag(`cheat-${slotIndex}`),
+    client_run_id: clientRunId,
     activity_type: 'run',
     started_at: startedAt,
     ended_at: endedAt,
@@ -561,8 +606,11 @@ export function buildLevelTargetRunPayload(
   targetDistanceM: number,
   maxTimeS: number,
   slotIndex: number,
+  overrideClientRunId?: string,
 ): ActivityUploadPayload {
   // Exceed target distance by 4% and finish well under max_time_s while staying slower than elite/vehicle speeds
+  const clientRunId = overrideClientRunId ?? uniqueTag(`level-${slotIndex}`);
+  const runParams = deriveRunSeedParams(clientRunId);
   const runDistanceM = Math.max(300, Math.round(targetDistanceM * 1.04));
   const requiredPaceSPerKm = maxTimeS / (targetDistanceM / 1000);
   const safeFastPace = Math.max(240, Math.min(330, Math.floor(requiredPaceSPerKm * 0.8)));
@@ -571,11 +619,16 @@ export function buildLevelTargetRunPayload(
     targetDistanceM: runDistanceM,
     paceSPerKm: safeFastPace,
     slotIndex,
+    clientRunId,
   });
-  const { startedAt, endedAt } = buildTimeWindow(slotIndex, generated.durationS);
+  const { startedAt, endedAt } = buildTimeWindow(
+    slotIndex,
+    generated.durationS,
+    runParams.timeJitterMs,
+  );
 
   return {
-    client_run_id: uniqueTag(`level-${slotIndex}`),
+    client_run_id: clientRunId,
     activity_type: 'run',
     started_at: startedAt,
     ended_at: endedAt,
@@ -783,55 +836,160 @@ export function computeTrackRiskMetrics(
   };
 }
 
+function dpRecursive(points: readonly TrackPoint[], toleranceM: number): TrackPoint[] {
+  if (points.length <= 2) return points.slice();
+  let maxDist = -1;
+  let splitIdx = 0;
+  const first = points[0];
+  const last = points[points.length - 1];
+  for (let i = 1; i < points.length - 1; i++) {
+    const d = perpendicularDistanceM(points[i], first, last);
+    if (d > maxDist) {
+      maxDist = d;
+      splitIdx = i;
+    }
+  }
+  if (maxDist <= toleranceM) return [first, last];
+  const left = dpRecursive(points.slice(0, splitIdx + 1), toleranceM);
+  const right = dpRecursive(points.slice(splitIdx), toleranceM);
+  return [...left.slice(0, -1), ...right];
+}
+
+export function computeTrackFingerprintHash(
+  points: readonly TrackPoint[],
+  cfg: RiskConfigSummary,
+): string {
+  if (points.length < 2) return '';
+  let simplified = dpRecursive(points, cfg.fingerprintDpToleranceM);
+  let tol = cfg.fingerprintDpToleranceM;
+  while (simplified.length > 500 && tol < 5000) {
+    tol *= 1.5;
+    simplified = dpRecursive(simplified, tol);
+  }
+
+  const cumDist: number[] = [0];
+  for (let i = 1; i < simplified.length; i++) {
+    cumDist.push(
+      cumDist[i - 1] +
+        haversineMeters(
+          simplified[i - 1].lat,
+          simplified[i - 1].lng,
+          simplified[i].lat,
+          simplified[i].lng,
+        ),
+    );
+  }
+  const totalDist = cumDist[cumDist.length - 1];
+  const sampleCount = cfg.fingerprintSamplePoints;
+  const resampled: Array<{ lat: number; lng: number }> = [];
+  if (totalDist === 0 || sampleCount <= 1) {
+    for (let s = 0; s < sampleCount; s++) {
+      resampled.push({ lat: simplified[0].lat, lng: simplified[0].lng });
+    }
+  } else {
+    let segIdx = 0;
+    for (let s = 0; s < sampleCount; s++) {
+      const target = (totalDist * s) / (sampleCount - 1);
+      while (segIdx < cumDist.length - 2 && cumDist[segIdx + 1] < target) segIdx++;
+      const span = cumDist[segIdx + 1] - cumDist[segIdx];
+      const frac = span > 0 ? (target - cumDist[segIdx]) / span : 0;
+      const p0 = simplified[segIdx];
+      const p1 = simplified[segIdx + 1];
+      resampled.push({
+        lat: p0.lat + (p1.lat - p0.lat) * frac,
+        lng: p0.lng + (p1.lng - p0.lng) * frac,
+      });
+    }
+  }
+
+  const metersPerDegLat = 111_320;
+  const degToRad = Math.PI / 180;
+  const gridM = cfg.fingerprintGridM;
+  const cells = resampled.map((pt) => {
+    const cy = Math.round((pt.lat * metersPerDegLat) / gridM);
+    const cx = Math.round((pt.lng * metersPerDegLat * Math.cos(pt.lat * degToRad)) / gridM);
+    return `${cy},${cx}`;
+  });
+  return crypto.createHash('sha256').update(cells.join(';')).digest('hex');
+}
+
 export function assertGeneratedTracksPassRiskThresholds(
   cfg: RiskConfigSummary = loadRiskConfig(),
-): { honest: TrackRiskMetrics; cheat: TrackRiskMetrics } {
-  const honest = computeTrackRiskMetrics(buildHonestRunPayload(1).track, cfg);
-  if (honest.lateralNoiseMedianM === null || honest.lateralNoiseMedianM < cfg.minLateralNoiseM) {
-    throw new Error(
-      `Honest run fails SMOOTH_TRACK: lateralNoiseMedianM=${String(honest.lateralNoiseMedianM)} < ${cfg.minLateralNoiseM}`,
-    );
-  }
-  if (
-    honest.vehicleWindowSpeedCv === null ||
-    honest.vehicleWindowSpeedCv <= cfg.vehicleMaxSpeedCv
-  ) {
-    throw new Error(
-      `Honest run speed CV too low: cv=${String(honest.vehicleWindowSpeedCv)} <= ${cfg.vehicleMaxSpeedCv}`,
-    );
-  }
-  if (honest.straightnessRatio === null || honest.straightnessRatio > cfg.maxStraightness) {
-    throw new Error(
-      `Honest run fails STRAIGHT_LINE: straightness=${String(honest.straightnessRatio)} > ${cfg.maxStraightness}`,
-    );
-  }
-  if (honest.maxSpeedJumpMs > cfg.maxAccelMs2) {
-    throw new Error(
-      `Honest run triggers SPEED_JUMP: maxSpeedJumpMs=${honest.maxSpeedJumpMs} > ${cfg.maxAccelMs2}`,
-    );
+  seedCount = 200,
+): { honest: TrackRiskMetrics; cheat: TrackRiskMetrics; checkedSeeds: number } {
+  const honestHashes = new Set<string>();
+  const cheatHashes = new Set<string>();
+  let sampleHonest!: TrackRiskMetrics;
+  let sampleCheat!: TrackRiskMetrics;
+
+  const minLatWithMargin = cfg.minLateralNoiseM * 2;
+  const minCvWithMargin = cfg.vehicleMaxSpeedCv * 2;
+  const maxStraightWithMargin = Math.min(cfg.maxStraightness / 2, 1 - 2 * (1 - cfg.maxStraightness));
+
+  for (let i = 0; i < seedCount; i++) {
+    const honestPayload = buildHonestRunPayload(1, `honest-seed-${i}-${1700000000000 + i * 13}`);
+    const honest = computeTrackRiskMetrics(honestPayload.track, cfg);
+    const honestHash = computeTrackFingerprintHash(honestPayload.track, cfg);
+
+    if (honest.lateralNoiseMedianM === null || honest.lateralNoiseMedianM < minLatWithMargin) {
+      throw new Error(
+        `Seed ${i} honest SMOOTH_TRACK margin fail: lateralNoiseMedianM=${String(honest.lateralNoiseMedianM)} < ${minLatWithMargin}`,
+      );
+    }
+    if (
+      honest.vehicleWindowSpeedCv === null ||
+      honest.vehicleWindowSpeedCv < minCvWithMargin
+    ) {
+      throw new Error(
+        `Seed ${i} honest speed CV margin fail: cv=${String(honest.vehicleWindowSpeedCv)} < ${minCvWithMargin}`,
+      );
+    }
+    if (honest.straightnessRatio === null || honest.straightnessRatio > maxStraightWithMargin) {
+      throw new Error(
+        `Seed ${i} honest STRAIGHT_LINE margin fail: straightness=${String(honest.straightnessRatio)} > ${maxStraightWithMargin}`,
+      );
+    }
+    if (honest.maxSpeedJumpMs > cfg.maxAccelMs2) {
+      throw new Error(
+        `Seed ${i} honest triggers SPEED_JUMP: maxSpeedJumpMs=${honest.maxSpeedJumpMs} > ${cfg.maxAccelMs2}`,
+      );
+    }
+    if (!honestHash || honestHashes.has(honestHash)) {
+      throw new Error(`Seed ${i} produced duplicate honest track hash: ${honestHash}`);
+    }
+    honestHashes.add(honestHash);
+    if (i === 0) sampleHonest = honest;
+
+    const cheatPayload = buildCheatTrackPayload(2, cfg, `cheat-seed-${i}-${1700000000000 + i * 17}`);
+    const cheat = computeTrackRiskMetrics(cheatPayload.track, cfg);
+    const cheatHash = computeTrackFingerprintHash(cheatPayload.track, cfg);
+
+    if (cheat.lateralNoiseMedianM === null || cheat.lateralNoiseMedianM >= cfg.minLateralNoiseM) {
+      throw new Error(
+        `Seed ${i} cheat unexpectedly cleared SMOOTH_TRACK: lateralNoiseMedianM=${String(cheat.lateralNoiseMedianM)}`,
+      );
+    }
+    if (
+      cheat.vehicleWindowSpeedCv === null ||
+      cheat.vehicleWindowSpeedCv > cfg.vehicleMaxSpeedCv ||
+      cheat.vehicleWindowAvgMs === null ||
+      cheat.vehicleWindowAvgMs < cfg.vehicleMinAvgMs
+    ) {
+      throw new Error(
+        `Seed ${i} cheat failed to trigger VEHICLE_PATTERN: avg=${String(cheat.vehicleWindowAvgMs)}, cv=${String(cheat.vehicleWindowSpeedCv)}`,
+      );
+    }
+    if (cheat.straightnessRatio === null || cheat.straightnessRatio <= cfg.maxStraightness) {
+      throw new Error(
+        `Seed ${i} cheat failed to trigger STRAIGHT_LINE: straightness=${String(cheat.straightnessRatio)}`,
+      );
+    }
+    if (!cheatHash || cheatHashes.has(cheatHash)) {
+      throw new Error(`Seed ${i} produced duplicate cheat track hash: ${cheatHash}`);
+    }
+    cheatHashes.add(cheatHash);
+    if (i === 0) sampleCheat = cheat;
   }
 
-  const cheat = computeTrackRiskMetrics(buildCheatTrackPayload(2, cfg).track, cfg);
-  if (cheat.lateralNoiseMedianM === null || cheat.lateralNoiseMedianM >= cfg.minLateralNoiseM) {
-    throw new Error(
-      `Cheat run unexpectedly cleared SMOOTH_TRACK: lateralNoiseMedianM=${String(cheat.lateralNoiseMedianM)}`,
-    );
-  }
-  if (
-    cheat.vehicleWindowSpeedCv === null ||
-    cheat.vehicleWindowSpeedCv > cfg.vehicleMaxSpeedCv ||
-    cheat.vehicleWindowAvgMs === null ||
-    cheat.vehicleWindowAvgMs < cfg.vehicleMinAvgMs
-  ) {
-    throw new Error(
-      `Cheat run failed to trigger VEHICLE_PATTERN: avg=${String(cheat.vehicleWindowAvgMs)}, cv=${String(cheat.vehicleWindowSpeedCv)}`,
-    );
-  }
-  if (cheat.straightnessRatio === null || cheat.straightnessRatio <= cfg.maxStraightness) {
-    throw new Error(
-      `Cheat run failed to trigger STRAIGHT_LINE: straightness=${String(cheat.straightnessRatio)}`,
-    );
-  }
-
-  return { honest, cheat };
+  return { honest: sampleHonest, cheat: sampleCheat, checkedSeeds: seedCount };
 }
