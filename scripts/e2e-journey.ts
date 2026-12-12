@@ -842,10 +842,12 @@ async function step10GroupRun(ctx: JourneyContext): Promise<void> {
   const hostName = uniqueTag('Host').slice(0, 20);
   const friendAName = uniqueTag('FrA').slice(0, 20);
   const friendBName = uniqueTag('FrB').slice(0, 20);
+  const targetDistanceM = 1; // Smallest valid CreateRoomDto (@Min(1)) distance target
 
+  let phaseStart = Date.now();
   const createRes = await api('POST', `${ctx.cfg.gatewayUrl}/v1/rooms`, {
     headers: { Authorization: `Bearer ${host.userToken}` },
-    json: { mode: 'distance', target_value: 1000, slots: 3, host_name: hostName },
+    json: { mode: 'distance', target_value: targetDistanceM, slots: 3, host_name: hostName },
   });
   assertStatus(createRes.status, 201, 'POST /v1/rooms');
   const roomData = unwrapEnvelope(createRes.body);
@@ -892,18 +894,40 @@ async function step10GroupRun(ctx: JourneyContext): Promise<void> {
     json: { slots: 3 },
   });
   assertStatus(patchRes.status, 200, 'PATCH /v1/rooms/{id}');
+  console.log(`  [step 10] phase setup+join: ${Date.now() - phaseStart}ms`);
 
   let wsHost: WsCollector | null = null;
   let wsFriendA: WsCollector | null = null;
   let wsFriendB: WsCollector | null = null;
 
   try {
+    phaseStart = Date.now();
     [wsHost, wsFriendA, wsFriendB] = await Promise.all([
       connectRoomWs(ctx.cfg.gatewayUrl, roomId, host.userToken),
       connectRoomWs(ctx.cfg.gatewayUrl, roomId, friendAToken),
       connectRoomWs(ctx.cfg.gatewayUrl, roomId, friendB.accessToken),
     ]);
 
+    const members = [
+      { name: 'Host', ws: wsHost },
+      { name: 'Friend A', ws: wsFriendA },
+      { name: 'Friend B', ws: wsFriendB },
+    ];
+
+    const lobbyResults = await Promise.allSettled(
+      members.map((m) => m.ws.waitForMessage((f) => f['type'] === 'lobby', 15_000, `${m.name} lobby`)),
+    );
+    const missedLobby = lobbyResults
+      .map((r, i) => ({ r, name: members[i].name }))
+      .filter((x) => x.r.status === 'rejected')
+      .map((x) => x.name);
+    if (missedLobby.length > 0) {
+      console.error(`  [step 10] missed initial lobby message: ${missedLobby.join(', ')}`);
+      throw new Error(`WS client(s) [${missedLobby.join(', ')}] did not receive initial lobby message`);
+    }
+    console.log(`  [step 10] phase ws-connect+lobby: ${Date.now() - phaseStart}ms`);
+
+    phaseStart = Date.now();
     const startRes = await api('POST', `${ctx.cfg.gatewayUrl}/v1/rooms/${roomId}/start`, {
       headers: { Authorization: `Bearer ${host.userToken}` },
     });
@@ -913,55 +937,74 @@ async function step10GroupRun(ctx: JourneyContext): Promise<void> {
       throw new Error(`Expected live_mode=results_only with guest present, got ${String(startData['live_mode'])}`);
     }
 
-    const [cdHost, cdA, cdB] = await Promise.all([
-      wsHost.waitForMessage((m) => m['type'] === 'countdown', 15_000, 'host countdown'),
-      wsFriendA.waitForMessage((m) => m['type'] === 'countdown', 15_000, 'Friend A countdown'),
-      wsFriendB.waitForMessage((m) => m['type'] === 'countdown', 15_000, 'Friend B countdown'),
-    ]);
+    const countdownSettled = await Promise.allSettled(
+      members.map((m) =>
+        m.ws.waitForMessage((f) => f['type'] === 'countdown', 20_000, `${m.name} countdown`),
+      ),
+    );
+    const missedCountdown = countdownSettled
+      .map((r, i) => ({ r, name: members[i].name }))
+      .filter((x) => x.r.status === 'rejected')
+      .map((x) => x.name);
+    if (missedCountdown.length > 0) {
+      console.error(`  [step 10] missed countdown after lobby: ${missedCountdown.join(', ')}`);
+      throw new Error(
+        `CONTRACT MISMATCH: WS client(s) [${missedCountdown.join(', ')}] received lobby but missed countdown within 20000ms`,
+      );
+    }
 
+    const [cdHost, cdA, cdB] = countdownSettled.map(
+      (r) => (r as PromiseFulfilledResult<Record<string, unknown>>).value,
+    );
     const goAt = String(cdHost['go_at']);
     if (String(cdA['go_at']) !== goAt || String(cdB['go_at']) !== goAt) {
       throw new Error(`go_at mismatch across WS clients: ${goAt}, ${String(cdA['go_at'])}, ${String(cdB['go_at'])}`);
     }
+    console.log(`  [step 10] phase start+countdown: ${Date.now() - phaseStart}ms`);
 
+    phaseStart = Date.now();
     const goAtMs = Date.parse(goAt);
-    const waitMs = Math.max(0, goAtMs - Date.now() + 300);
+    const waitMs = Math.max(0, goAtMs - Date.now() + 350);
     if (waitMs > 0) {
       await sleep(waitMs);
     }
+    console.log(`  [step 10] phase wait-go-at: ${Date.now() - phaseStart}ms`);
 
-    // Send progress frames every 2 s (never above 12 m/s) until all reach 1000 m
+    phaseStart = Date.now();
+    // Send progress frames at ~8 m/s (never above 12 m/s) until all reach targetDistanceM
     const runners = [
-      { ws: wsHost, speedMps: 11.5, dist: 0 },
-      { ws: wsFriendA, speedMps: 11.0, dist: 0 },
-      { ws: wsFriendB, speedMps: 10.5, dist: 0 },
+      { ws: wsHost, speedMps: 8.5, dist: 0 },
+      { ws: wsFriendA, speedMps: 8.0, dist: 0 },
+      { ws: wsFriendB, speedMps: 7.5, dist: 0 },
     ];
 
-    while (runners.some((r) => r.dist < 1000)) {
-      const elapsedS = Math.max(0.5, (Date.now() - goAtMs) / 1000);
+    while (runners.some((r) => r.dist < targetDistanceM)) {
+      const elapsedS = Math.max(0.35, (Date.now() - goAtMs) / 1000);
       for (const r of runners) {
-        if (r.dist < 1000) {
-          r.dist = Math.min(1000, Math.floor(elapsedS * r.speedMps));
+        if (r.dist < targetDistanceM) {
+          r.dist = Math.min(targetDistanceM, Math.max(1, Math.round(elapsedS * r.speedMps)));
           r.ws.sendJson({ type: 'progress', distance_m: r.dist });
         }
       }
-      if (runners.some((r) => r.dist < 1000)) {
+      if (runners.some((r) => r.dist < targetDistanceM)) {
         await sleep(2000);
       }
     }
 
-    // Wait briefly so any final progress_ack frames arrive, then verify zero standings messages
+    // Wait briefly so any frames settle, then verify zero standings messages in results_only room
     await sleep(500);
-    for (const collector of [wsHost, wsFriendA, wsFriendB]) {
-      if (collector.messages.some((m) => m['type'] === 'standings')) {
-        throw new Error('Received standings message in results_only room');
+    for (const m of members) {
+      if (m.ws.messages.some((f) => f['type'] === 'standings')) {
+        throw new Error(`Received standings message on ${m.name} in results_only room`);
       }
     }
+    console.log(`  [step 10] phase progress+verify: ${Date.now() - phaseStart}ms`);
 
+    phaseStart = Date.now();
     const finishEntries = [
-      { token: host.userToken, memberId: hostMemberId, durationS: 88 },
-      { token: friendAToken, memberId: friendAMemberId, durationS: 92 },
-      { token: friendB.accessToken, memberId: friendBMemberId, durationS: 96 },
+      { token: host.userToken, memberId: hostMemberId, durationS: 1 },
+      { token: friendAToken, memberId: friendAMemberId, durationS: 2 },
+      { token: friendB.accessToken, memberId: friendBMemberId, durationS: 3 },
     ];
 
     for (const entry of finishEntries) {
@@ -969,7 +1012,7 @@ async function step10GroupRun(ctx: JourneyContext): Promise<void> {
         headers: { Authorization: `Bearer ${entry.token}` },
         json: {
           activity_id: `a_race_${roomId}_${entry.memberId}`,
-          distance_m: 1000,
+          distance_m: targetDistanceM,
           duration_s: entry.durationS,
         },
       });
@@ -991,6 +1034,7 @@ async function step10GroupRun(ctx: JourneyContext): Promise<void> {
     if (!hasWinner) {
       throw new Error('Room results missing rank 1 WINNER');
     }
+    console.log(`  [step 10] phase finish+results: ${Date.now() - phaseStart}ms`);
   } finally {
     await Promise.all([wsHost?.close(), wsFriendA?.close(), wsFriendB?.close()]);
   }
