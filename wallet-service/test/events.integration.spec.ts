@@ -147,10 +147,10 @@ describe('Wallet Events & Outbox Integration (PostgreSQL + RabbitMQ)', () => {
   }
 
   beforeAll(async () => {
-    [pgContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').start(),
-      new RabbitMQContainer('rabbitmq:3-management-alpine').start(),
-    ]);
+    pgContainer = await new PostgreSqlContainer('postgres:16-alpine').start();
+    rmqContainer = await new RabbitMQContainer('rabbitmq:3-management-alpine')
+      .withStartupTimeout(90_000)
+      .start();
 
     const baseUri = pgContainer.getConnectionUri();
     const dbUrl = `${baseUri}${baseUri.includes('?') ? '&' : '?'}pool_timeout=30`;
@@ -244,10 +244,11 @@ describe('Wallet Events & Outbox Integration (PostgreSQL + RabbitMQ)', () => {
   });
 
   beforeEach(async () => {
-    await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "purchases", "ledger", "balances", "holds", "pace_baselines", "owner_tiers", "outbox", "processed_events", "wallet_aliases", "reconciliation_runs" RESTART IDENTITY CASCADE`,
-    );
     await purgeTestQueues();
+    await prisma.$executeRawUnsafe(`TRUNCATE TABLE "outbox" RESTART IDENTITY`);
+    await prisma.$executeRawUnsafe(
+      `TRUNCATE TABLE "consumable_usages", "user_equipped", "shop_item_audit_logs", "ledger_status_history", "purchases", "ledger", "balances", "holds", "pace_baselines", "owner_tiers", "processed_events", "wallet_aliases", "reconciliation_runs" RESTART IDENTITY CASCADE`,
+    );
   });
 
   it('happy-path: processes all 7 consumed event types via RabbitMQ and validates outgoing outbox events', async () => {

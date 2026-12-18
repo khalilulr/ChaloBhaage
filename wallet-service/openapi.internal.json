@@ -351,6 +351,231 @@
           }
         ]
       }
+    },
+    "/admin/shop/items": {
+      "get": {
+        "operationId": "AdminShopController_listItems",
+        "summary": "List all shop catalogue items (including inactive) and recent changes",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All shop items ordered by sort_order with audit trail."
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "AdminShopController_createItem",
+        "summary": "Create a new shop item (super_admin only)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCreateShopItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created shop item."
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED when caller is not super_admin."
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/admin/shop/items/{id}": {
+      "patch": {
+        "operationId": "AdminShopController_updateItem",
+        "summary": "Update a shop item (only super_admin can change prices or Pro requirement)",
+        "parameters": [
+          {
+            "name": "X-Admin-Role",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "enum": [
+                "support",
+                "super_admin"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Admin-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminUpdateShopItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated shop item."
+          },
+          "403": {
+            "description": "ADMIN_ROLE_REQUIRED if support tries to alter price or is_pro_only."
+          },
+          "404": {
+            "description": "ITEM_NOT_FOUND."
+          }
+        },
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/consumables/use": {
+      "post": {
+        "operationId": "InternalShopController_useConsumable",
+        "summary": "Consume an owned consumable item (e.g. streak_freeze) with audit record",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseConsumableDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Consumable decremented and audited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "usage_id": "cu_01J...",
+                      "owner_id": "usr_123",
+                      "item_id": "streak_freeze",
+                      "quantity_used": 1,
+                      "remaining_quantity": 2,
+                      "replayed": false
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INSUFFICIENT_CONSUMABLES or IDEMPOTENCY_CONFLICT."
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -501,15 +726,198 @@
           "note"
         ]
       },
+      "EquipItemDto": {
+        "type": "object",
+        "properties": {
+          "equipped": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "equipped"
+        ]
+      },
       "PurchaseItemDto": {
         "type": "object",
         "properties": {
           "item_id": {
-            "type": "string"
+            "type": "string",
+            "example": "theme_dusk"
           }
         },
         "required": [
           "item_id"
+        ]
+      },
+      "AdminCreateShopItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "theme_aurora"
+          },
+          "name": {
+            "type": "string",
+            "example": "Aurora"
+          },
+          "description": {
+            "type": "string",
+            "default": "",
+            "example": "Northern lights card background."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "card_theme",
+              "route_color",
+              "streak_freeze",
+              "other"
+            ],
+            "example": "card_theme"
+          },
+          "price": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000000,
+            "example": 250
+          },
+          "is_consumable": {
+            "type": "boolean",
+            "default": false
+          },
+          "max_owned": {
+            "type": "object",
+            "nullable": true,
+            "example": 1
+          },
+          "is_pro_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "is_active": {
+            "type": "boolean",
+            "default": true
+          },
+          "sort_order": {
+            "type": "number",
+            "default": 100
+          },
+          "preview": {
+            "type": "object",
+            "example": {
+              "icon_key": "card_theme_aurora",
+              "colors": [
+                "#064E3B",
+                "#34D399"
+              ]
+            }
+          },
+          "available_from": {
+            "type": "object",
+            "nullable": true,
+            "example": "2026-01-01T00:00:00.000Z"
+          },
+          "available_to": {
+            "type": "object",
+            "nullable": true,
+            "example": "2027-01-01T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "price"
+        ]
+      },
+      "AdminUpdateShopItemDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Aurora Pro"
+          },
+          "description": {
+            "type": "string",
+            "example": "Updated description."
+          },
+          "price": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000000,
+            "example": 300
+          },
+          "is_pro_only": {
+            "type": "boolean",
+            "example": true
+          },
+          "max_owned": {
+            "type": "object",
+            "nullable": true,
+            "example": 1
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": false
+          },
+          "sort_order": {
+            "type": "number",
+            "example": 15
+          },
+          "preview": {
+            "type": "object",
+            "example": {
+              "icon_key": "card_theme_aurora",
+              "colors": [
+                "#064E3B"
+              ]
+            }
+          },
+          "available_from": {
+            "type": "object",
+            "nullable": true
+          },
+          "available_to": {
+            "type": "object",
+            "nullable": true
+          }
+        }
+      },
+      "UseConsumableDto": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "example": "usr_123"
+          },
+          "item_id": {
+            "type": "string",
+            "default": "streak_freeze",
+            "example": "streak_freeze"
+          },
+          "quantity": {
+            "type": "number",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "ref_id": {
+            "type": "string",
+            "example": "2026-12-18"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "example": "freeze_usr_123_2026-12-18"
+          },
+          "reason": {
+            "type": "string",
+            "default": "streak_freeze_applied",
+            "example": "streak_freeze_applied"
+          }
+        },
+        "required": [
+          "owner_id"
         ]
       }
     }

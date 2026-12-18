@@ -111,8 +111,15 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
 
   beforeEach(async () => {
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "purchases", "ledger", "balances", "holds", "pace_baselines", "owner_tiers", "outbox", "processed_events", "wallet_aliases", "reconciliation_runs" RESTART IDENTITY CASCADE`,
+      `TRUNCATE TABLE "consumable_usages", "user_equipped", "shop_item_audit_logs", "ledger_status_history", "purchases", "ledger", "balances", "holds", "pace_baselines", "owner_tiers", "outbox", "processed_events", "wallet_aliases", "reconciliation_runs" RESTART IDENTITY CASCADE`,
     );
+    await prisma.shopItem.deleteMany({
+      where: { id: { notIn: ['theme_dusk', 'route_amber', 'streak_freeze'] } },
+    });
+    await prisma.shopItem.updateMany({
+      where: { id: { in: ['theme_dusk', 'route_amber', 'streak_freeze'] } },
+      data: { is_active: true, is_pro_only: false, available_from: null, available_to: null },
+    });
   });
 
   it('public wallet & ledger endpoints enforce JWT, IDOR isolation, keyset pagination, cursor tampering, and no meta', async () => {
@@ -166,8 +173,17 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .expect(200);
     expect(aliceWallet.body.data.balance).toBe(150);
+    expect(aliceWallet.body.data.available).toBe(150);
     expect(aliceWallet.body.data.held).toBe(40);
-    expect(aliceWallet.body.data.recent).toHaveLength(2);
+    expect(aliceWallet.body.data.currency).toBe('coins');
+    expect(typeof aliceWallet.body.data.held_explanation).toBe('string');
+    expect(aliceWallet.body.data.recent).toHaveLength(3);
+    expect(aliceWallet.body.data.recent[0]).toMatchObject({
+      ref_id: 'act_held_alice',
+      status: 'held',
+      type: 'run_reward',
+      badge_label: 'Held',
+    });
     expect(aliceWallet.body.data.recent[0]).not.toHaveProperty('meta');
 
     // Bob sees only Bob's wallet
@@ -176,6 +192,7 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
       .set('Authorization', `Bearer ${tokenB}`)
       .expect(200);
     expect(bobWallet.body.data.balance).toBe(999);
+    expect(bobWallet.body.data.available).toBe(999);
     expect(bobWallet.body.data.held).toBe(0);
 
     // Guest can read own empty wallet
@@ -183,7 +200,13 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
       .get('/v1/wallet')
       .set('Authorization', `Bearer ${tokenGuest}`)
       .expect(200);
-    expect(guestWallet.body.data).toEqual({ balance: 0, held: 0, recent: [] });
+    expect(guestWallet.body.data).toMatchObject({
+      balance: 0,
+      available: 0,
+      held: 0,
+      currency: 'coins',
+      recent: [],
+    });
 
     // IDOR / extra param rejected
     await request(server)
@@ -206,7 +229,8 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .expect(200);
     expect(page1.body.data.items).toHaveLength(1);
-    expect(page1.body.data.items[0].ref_id).toBe('act_1');
+    expect(page1.body.data.items[0].ref_id).toBe('act_held_alice');
+    expect(page1.body.data.items[0].status).toBe('held');
     expect(page1.body.data.items[0]).not.toHaveProperty('meta');
     expect(page1.body.data.next_cursor).toBeTruthy();
 
@@ -215,8 +239,15 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
       .set('Authorization', `Bearer ${tokenA}`)
       .expect(200);
     expect(page2.body.data.items).toHaveLength(1);
-    expect(page2.body.data.items[0].ref_id).toBe('level:1');
-    expect(page2.body.data.next_cursor).toBeNull();
+    expect(page2.body.data.items[0].ref_id).toBe('act_1');
+
+    const page3 = await request(server)
+      .get(`/v1/wallet/ledger?limit=1&cursor=${encodeURIComponent(page2.body.data.next_cursor)}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .expect(200);
+    expect(page3.body.data.items).toHaveLength(1);
+    expect(page3.body.data.items[0].ref_id).toBe('level:1');
+    expect(page3.body.data.next_cursor).toBeNull();
 
     // Tampered cursor -> 422
     await request(server)
@@ -313,14 +344,14 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
       .expect(409);
     expect(conflict.body.error.code).toBe(ErrorCode.IDEMPOTENCY_CONFLICT);
 
-    // Different key for already-owned cosmetic -> 409 ITEM_ALREADY_OWNED
+    // Different key for already-owned cosmetic -> 409 ALREADY_OWNED
     const alreadyOwned = await request(server)
       .post('/v1/shop/purchase')
       .set('Authorization', `Bearer ${tokenUser}`)
       .set('Idempotency-Key', 'buy-dup-cosmetic')
       .send({ item_id: 'route_amber' })
       .expect(409);
-    expect(alreadyOwned.body.error.code).toBe(ErrorCode.ITEM_ALREADY_OWNED);
+    expect(alreadyOwned.body.error.code).toBe(ErrorCode.ALREADY_OWNED);
 
     // Owned list returns purchased cosmetic
     const ownedRes = await request(server)
@@ -640,5 +671,258 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
     expect(
       await prisma.processedEvent.findUnique({ where: { event_id: 'ev_recent' } }),
     ).not.toBeNull();
+  });
+
+  it('shop DB catalogue, concurrent purchases, equip swap, consumable use, and admin shop CRUD', async () => {
+    const server = app.getHttpServer();
+    const superAdminHeaders = {
+      'X-Internal-Token': internalToken,
+      'X-Admin-Id': 'adm_super',
+      'X-Admin-Role': 'super_admin',
+    };
+    const supportHeaders = {
+      'X-Internal-Token': internalToken,
+      'X-Admin-Id': 'adm_support',
+      'X-Admin-Role': 'support',
+    };
+
+    // 1. Admin creates a Pro-only theme + second normal theme in card_theme + expired promo
+    await request(server)
+      .post('/admin/shop/items')
+      .set(supportHeaders)
+      .send({ id: 'theme_gold', name: 'Gold', category: 'card_theme', price: 200 })
+      .expect(403);
+
+    await request(server)
+      .post('/admin/shop/items')
+      .set(superAdminHeaders)
+      .send({
+        id: 'theme_cobalt',
+        name: 'Cobalt Pro',
+        description: 'Exclusive Pro theme.',
+        category: 'card_theme',
+        price: 120,
+        is_pro_only: true,
+        max_owned: 2,
+        sort_order: 5,
+        preview: { icon_key: 'card_theme_cobalt', colors: ['#1E3A8A'] },
+      })
+      .expect(201);
+
+    await request(server)
+      .post('/admin/shop/items')
+      .set(superAdminHeaders)
+      .send({
+        id: 'theme_expired',
+        name: 'Expired',
+        category: 'card_theme',
+        price: 50,
+        available_to: '2020-01-01T00:00:00.000Z',
+      })
+      .expect(201);
+
+    const tokenNonPro = await signJwt('u_nonpro', 'user', false);
+    const tokenPro = await signJwt('u_pro', 'user', true);
+    const tokenGuest = await signJwt('g_browse', 'guest', false);
+
+    // 2. Per-user catalogue flags (guest, non-Pro, Pro) and expired item filtered out
+    const guestCat = await request(server)
+      .get('/v1/shop/items')
+      .set('Authorization', `Bearer ${tokenGuest}`)
+      .expect(200);
+    expect(guestCat.body.data.items.some((i: { id: string }) => i.id === 'theme_expired')).toBe(
+      false,
+    );
+    expect(guestCat.body.data.items[0]).toMatchObject({
+      id: 'theme_cobalt',
+      can_buy: false,
+      cannot_buy_reason: 'account_required',
+    });
+
+    const nonProCat = await request(server)
+      .get('/v1/shop/items')
+      .set('Authorization', `Bearer ${tokenNonPro}`)
+      .expect(200);
+    expect(
+      nonProCat.body.data.items.find((i: { id: string }) => i.id === 'theme_cobalt'),
+    ).toMatchObject({
+      is_pro_only: true,
+      can_buy: false,
+      cannot_buy_reason: 'pro_only',
+    });
+
+    await ledgerService.credit({
+      owner_id: 'u_nonpro',
+      owner_type: 'user',
+      amount: 500,
+      reason: 'adjustment',
+      idempotency_key: 'seed-nonpro',
+    });
+    await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenNonPro}`)
+      .set('Idempotency-Key', 'nonpro-buy-pro')
+      .send({ item_id: 'theme_cobalt' })
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe(ErrorCode.PRO_REQUIRED);
+      });
+
+    // Insufficient coins shortfall check
+    await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .set('Idempotency-Key', 'pro-broke')
+      .send({ item_id: 'theme_dusk' })
+      .expect(402)
+      .expect((res) => {
+        expect(res.body.error.code).toBe(ErrorCode.INSUFFICIENT_COINS);
+        expect(res.body.error.details.shortfall).toBe(150);
+      });
+
+    // Concurrent purchases with funds for only ONE item (150 coins -> buy Dusk 150 twice in parallel)
+    await ledgerService.credit({
+      owner_id: 'u_race_one',
+      owner_type: 'user',
+      amount: 150,
+      reason: 'adjustment',
+      idempotency_key: 'seed-race-one',
+    });
+    const tokenRace = await signJwt('u_race_one', 'user', false);
+    const [raceResA, raceResB] = await Promise.all([
+      request(server)
+        .post('/v1/shop/purchase')
+        .set('Authorization', `Bearer ${tokenRace}`)
+        .set('Idempotency-Key', 'race-diff-1')
+        .send({ item_id: 'theme_dusk' }),
+      request(server)
+        .post('/v1/shop/purchase')
+        .set('Authorization', `Bearer ${tokenRace}`)
+        .set('Idempotency-Key', 'race-diff-2')
+        .send({ item_id: 'route_amber' }),
+    ]);
+    const raceStatuses = [raceResA.status, raceResB.status].sort();
+    // Either Dusk (150) wins and Amber fails 402, or Amber (60) wins and Dusk fails 402
+    expect(raceStatuses).toEqual([200, 402]);
+    expect(await ledgerService.getBalance('u_race_one')).toBeGreaterThanOrEqual(0);
+
+    // 3. Pro buys Cobalt twice (max_owned = 2 -> 3rd gets MAX_REACHED), buys Dusk, equips swap
+    await ledgerService.credit({
+      owner_id: 'u_pro',
+      owner_type: 'user',
+      amount: 1000,
+      reason: 'adjustment',
+      idempotency_key: 'seed-pro',
+    });
+    const buyCobalt = await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .set('Idempotency-Key', 'pro-cob-1')
+      .send({ item_id: 'theme_cobalt' })
+      .expect(200);
+    expect(buyCobalt.body.data).toMatchObject({
+      balance_before: 1000,
+      balance_after: 880,
+      category: 'card_theme',
+    });
+    await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .set('Idempotency-Key', 'pro-cob-2')
+      .send({ item_id: 'theme_cobalt' })
+      .expect(200);
+    await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .set('Idempotency-Key', 'pro-cob-3')
+      .send({ item_id: 'theme_cobalt' })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe(ErrorCode.MAX_REACHED);
+      });
+
+    await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .set('Idempotency-Key', 'pro-dusk-1')
+      .send({ item_id: 'theme_dusk' })
+      .expect(200);
+
+    // Equip Cobalt then swap to Dusk in same category
+    const equip1 = await request(server)
+      .put('/v1/shop/owned/theme_cobalt/equip')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .send({ equipped: true })
+      .expect(200);
+    expect(
+      equip1.body.data.items.find((i: { item_id: string }) => i.item_id === 'theme_cobalt')
+        .equipped,
+    ).toBe(true);
+
+    const equip2 = await request(server)
+      .put('/v1/shop/owned/theme_dusk/equip')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .send({ equipped: true })
+      .expect(200);
+    expect(
+      equip2.body.data.items.find((i: { item_id: string }) => i.item_id === 'theme_dusk').equipped,
+    ).toBe(true);
+    expect(
+      equip2.body.data.items.find((i: { item_id: string }) => i.item_id === 'theme_cobalt')
+        .equipped,
+    ).toBe(false);
+
+    // Streak freeze repeated purchase + consumable use
+    await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .set('Idempotency-Key', 'pro-sf-1')
+      .send({ item_id: 'streak_freeze' })
+      .expect(200);
+    await request(server)
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .set('Idempotency-Key', 'pro-sf-2')
+      .send({ item_id: 'streak_freeze' })
+      .expect(200);
+
+    await request(server)
+      .put('/v1/shop/owned/streak_freeze/equip')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .send({ equipped: true })
+      .expect(422)
+      .expect((res) => {
+        expect(res.body.error.code).toBe(ErrorCode.ITEM_NOT_EQUIPPABLE);
+      });
+
+    const useRes = await request(server)
+      .post('/internal/consumables/use')
+      .set('X-Internal-Token', internalToken)
+      .set('Idempotency-Key', 'use-sf-1')
+      .send({ owner_id: 'u_pro', item_id: 'streak_freeze', quantity: 1, ref_id: '2026-12-18' })
+      .expect(200);
+    expect(useRes.body.data.remaining_quantity).toBe(1);
+
+    // Admin repricing + deactivating keeps owned item for Pro & leaves past prices intact
+    await request(server)
+      .patch('/admin/shop/items/theme_cobalt')
+      .set(supportHeaders)
+      .send({ price: 999 })
+      .expect(403);
+    await request(server)
+      .patch('/admin/shop/items/theme_cobalt')
+      .set(superAdminHeaders)
+      .send({ price: 300, is_active: false })
+      .expect(200);
+
+    const ownedAfterDeactivate = await request(server)
+      .get('/v1/shop/owned')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .expect(200);
+    const ownedCobalt = ownedAfterDeactivate.body.data.items.find(
+      (i: { item_id: string }) => i.item_id === 'theme_cobalt',
+    );
+    expect(ownedCobalt).toBeDefined();
+    expect(ownedCobalt.price).toBe(120);
   });
 });

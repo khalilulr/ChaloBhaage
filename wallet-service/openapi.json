@@ -37,11 +37,44 @@
     "/v1/wallet": {
       "get": {
         "operationId": "WalletController_getWallet",
-        "summary": "Get authenticated subject wallet balance, held sum, and recent ledger",
+        "summary": "Get authenticated subject wallet balance, available, held explanation, and recent ledger",
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Wallet summary with available balance, held amount, explanation, and currency.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "balance": 250,
+                      "available": 250,
+                      "held": 40,
+                      "held_explanation": "Coins from flagged runs stay on hold until verification or appeal review completes.",
+                      "currency": "coins",
+                      "recent": [
+                        {
+                          "id": "l_01J...",
+                          "delta": 40,
+                          "reason": "run_verified",
+                          "ref_id": "act_01J...",
+                          "at": "2026-12-18T10:00:00.000Z",
+                          "type": "run_reward",
+                          "status": "held",
+                          "title": "Run reward",
+                          "badge_label": "Held",
+                          "ref": {
+                            "type": "activity",
+                            "id": "act_01J..."
+                          }
+                        }
+                      ]
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -81,7 +114,36 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Paginated ledger items with display type, status, title, badge_label, and ref.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "items": [
+                        {
+                          "id": "l_01J...",
+                          "delta": 40,
+                          "reason": "run_verified",
+                          "ref_id": "act_01J...",
+                          "at": "2026-12-18T10:00:00.000Z",
+                          "type": "run_reward",
+                          "status": "released",
+                          "title": "Run reward",
+                          "badge_label": "Released",
+                          "ref": {
+                            "type": "activity",
+                            "id": "act_01J..."
+                          }
+                        }
+                      ],
+                      "next_cursor": null
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -97,11 +159,50 @@
     "/v1/shop/items": {
       "get": {
         "operationId": "ShopController_getItems",
-        "summary": "List available shop items",
+        "summary": "List active shop items with per-user ownership and eligibility fields",
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Active items inside availability window ordered by sort_order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "version": 1,
+                      "items": [
+                        {
+                          "id": "theme_dusk",
+                          "type": "card_theme",
+                          "name": "Dusk",
+                          "description": "Warm dusk gradient theme for your run share cards.",
+                          "category": "card_theme",
+                          "price": 150,
+                          "is_consumable": false,
+                          "max_owned": 1,
+                          "is_pro_only": false,
+                          "sort_order": 10,
+                          "preview": {
+                            "icon_key": "card_theme_dusk",
+                            "colors": [
+                              "#2D1B4E",
+                              "#F97316"
+                            ]
+                          },
+                          "available_from": null,
+                          "available_to": null,
+                          "owned": false,
+                          "owned_quantity": 0,
+                          "can_buy": true,
+                          "cannot_buy_reason": null
+                        }
+                      ]
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -117,11 +218,96 @@
     "/v1/shop/owned": {
       "get": {
         "operationId": "ShopController_getOwned",
-        "summary": "List items purchased by the authenticated user",
+        "summary": "List items owned by the authenticated user (consumables aggregated with quantity)",
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Owned items with equip state and aggregated consumable quantities.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "items": [
+                        {
+                          "id": "pu_01J...",
+                          "item_id": "theme_dusk",
+                          "item_type": "card_theme",
+                          "price": 150,
+                          "purchased_at": "2026-12-18T10:00:00.000Z",
+                          "name": "Dusk",
+                          "description": "Warm dusk gradient theme for your run share cards.",
+                          "category": "card_theme",
+                          "preview": {
+                            "icon_key": "card_theme_dusk",
+                            "colors": [
+                              "#2D1B4E",
+                              "#F97316"
+                            ]
+                          },
+                          "is_consumable": false,
+                          "quantity": 1,
+                          "equipped": true,
+                          "equippable": true
+                        }
+                      ]
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED for guests."
+          }
+        },
+        "tags": [
+          "shop"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/shop/owned/{item_id}/equip": {
+      "put": {
+        "operationId": "ShopController_equipOwned",
+        "summary": "Equip or un-equip an owned non-consumable item (users only)",
+        "parameters": [
+          {
+            "name": "item_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquipItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated list of owned items."
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED (guests) or ITEM_NOT_OWNED."
+          },
+          "404": {
+            "description": "ITEM_NOT_FOUND."
+          },
+          "422": {
+            "description": "ITEM_NOT_EQUIPPABLE (e.g. consumables)."
           }
         },
         "tags": [
@@ -176,7 +362,69 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Purchase succeeded (or replayed idempotently).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "purchase_id": "pu_01J...",
+                      "item_id": "theme_dusk",
+                      "item_type": "card_theme",
+                      "category": "card_theme",
+                      "price": 150,
+                      "ledger_id": "l_01J...",
+                      "balance": 350,
+                      "balance_before": 500,
+                      "balance_after": 350,
+                      "replayed": false,
+                      "purchased_at": "2026-12-18T10:00:00.000Z",
+                      "item": {
+                        "id": "theme_dusk",
+                        "type": "card_theme",
+                        "name": "Dusk",
+                        "description": "Warm dusk gradient theme for your run share cards.",
+                        "category": "card_theme",
+                        "price": 150,
+                        "is_consumable": false,
+                        "max_owned": 1,
+                        "is_pro_only": false,
+                        "sort_order": 10,
+                        "preview": {
+                          "icon_key": "card_theme_dusk",
+                          "colors": [
+                            "#2D1B4E",
+                            "#F97316"
+                          ]
+                        },
+                        "available_from": null,
+                        "available_to": null,
+                        "owned": true,
+                        "owned_quantity": 1,
+                        "can_buy": false,
+                        "cannot_buy_reason": "owned"
+                      }
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "INSUFFICIENT_COINS (includes details.shortfall, available, required)."
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED (guests) or PRO_REQUIRED (non-Pro user on Pro-only item)."
+          },
+          "404": {
+            "description": "ITEM_NOT_FOUND."
+          },
+          "409": {
+            "description": "ALREADY_OWNED, MAX_REACHED, ITEM_UNAVAILABLE, or IDEMPOTENCY_CONFLICT."
+          },
+          "422": {
+            "description": "IDEMPOTENCY_KEY_REQUIRED."
           }
         },
         "tags": [
@@ -338,15 +586,198 @@
           "note"
         ]
       },
+      "EquipItemDto": {
+        "type": "object",
+        "properties": {
+          "equipped": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "equipped"
+        ]
+      },
       "PurchaseItemDto": {
         "type": "object",
         "properties": {
           "item_id": {
-            "type": "string"
+            "type": "string",
+            "example": "theme_dusk"
           }
         },
         "required": [
           "item_id"
+        ]
+      },
+      "AdminCreateShopItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "theme_aurora"
+          },
+          "name": {
+            "type": "string",
+            "example": "Aurora"
+          },
+          "description": {
+            "type": "string",
+            "default": "",
+            "example": "Northern lights card background."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "card_theme",
+              "route_color",
+              "streak_freeze",
+              "other"
+            ],
+            "example": "card_theme"
+          },
+          "price": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000000,
+            "example": 250
+          },
+          "is_consumable": {
+            "type": "boolean",
+            "default": false
+          },
+          "max_owned": {
+            "type": "object",
+            "nullable": true,
+            "example": 1
+          },
+          "is_pro_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "is_active": {
+            "type": "boolean",
+            "default": true
+          },
+          "sort_order": {
+            "type": "number",
+            "default": 100
+          },
+          "preview": {
+            "type": "object",
+            "example": {
+              "icon_key": "card_theme_aurora",
+              "colors": [
+                "#064E3B",
+                "#34D399"
+              ]
+            }
+          },
+          "available_from": {
+            "type": "object",
+            "nullable": true,
+            "example": "2026-01-01T00:00:00.000Z"
+          },
+          "available_to": {
+            "type": "object",
+            "nullable": true,
+            "example": "2027-01-01T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "price"
+        ]
+      },
+      "AdminUpdateShopItemDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Aurora Pro"
+          },
+          "description": {
+            "type": "string",
+            "example": "Updated description."
+          },
+          "price": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1000000,
+            "example": 300
+          },
+          "is_pro_only": {
+            "type": "boolean",
+            "example": true
+          },
+          "max_owned": {
+            "type": "object",
+            "nullable": true,
+            "example": 1
+          },
+          "is_active": {
+            "type": "boolean",
+            "example": false
+          },
+          "sort_order": {
+            "type": "number",
+            "example": 15
+          },
+          "preview": {
+            "type": "object",
+            "example": {
+              "icon_key": "card_theme_aurora",
+              "colors": [
+                "#064E3B"
+              ]
+            }
+          },
+          "available_from": {
+            "type": "object",
+            "nullable": true
+          },
+          "available_to": {
+            "type": "object",
+            "nullable": true
+          }
+        }
+      },
+      "UseConsumableDto": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "example": "usr_123"
+          },
+          "item_id": {
+            "type": "string",
+            "default": "streak_freeze",
+            "example": "streak_freeze"
+          },
+          "quantity": {
+            "type": "number",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "ref_id": {
+            "type": "string",
+            "example": "2026-12-18"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "example": "freeze_usr_123_2026-12-18"
+          },
+          "reason": {
+            "type": "string",
+            "default": "streak_freeze_applied",
+            "example": "streak_freeze_applied"
+          }
+        },
+        "required": [
+          "owner_id"
         ]
       }
     }

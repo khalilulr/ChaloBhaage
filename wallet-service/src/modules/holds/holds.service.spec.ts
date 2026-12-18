@@ -49,6 +49,10 @@ describe('HoldsService', () => {
         balance: 40,
         replayed: false,
       }),
+      createHeldEntryInTx: jest.fn().mockResolvedValue({ ledger_id: 'l_1' }),
+      releaseHeldEntryInTx: jest.fn().mockResolvedValue({ balance: 40, replayed: false }),
+      reverseHeldEntryInTx: jest.fn().mockResolvedValue(undefined),
+      appendStatusHistoryInTx: jest.fn().mockResolvedValue(undefined),
     } as unknown as LedgerService & { creditInTx: jest.Mock };
     const appConfig = { holdExpiryDays: 45 } as AppConfig;
 

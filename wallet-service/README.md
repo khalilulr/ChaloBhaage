@@ -52,7 +52,13 @@ npm run test:unit
 |---|---|---|
 | ASSUMPTION | Port `3004` | Assigned sequentially (`identity` `3001`, `activity` `3002`, `verification` `3003`, `wallet` `3004`) |
 | ASSUMPTION | Admin auth headers | Uses `X-Internal-Token` + `X-Admin-Id` + `X-Admin-Role` (`support` \| `super_admin`) until `admin-service` exists |
-| ASSUMPTION | Config providers | `FileCoinConfigProvider` / `FileShopConfigProvider` loaded at startup behind provider interfaces (`TODO: config-service`) |
+| ASSUMPTION | Config providers | `FileCoinConfigProvider` loads `coin-config.json` (including `held_explanation`). Shop catalogue moved to PostgreSQL `shop_items` via migration `0003` (`shop-config.json` is seed-only and no longer read at runtime) |
+| ASSUMPTION | Pro status resolution | Resolved once per request from the JWT `premium` claim (`subject.premium` via `JwtAuthGuard`), rather than querying `subscription-service` per request |
+| ASSUMPTION | Consumable ownership aggregation | `GET /v1/shop/owned` aggregates consumables into a single row per `item_id` with remaining `quantity = purchases - consumable_usages` (hiding zero-quantity stacks) |
+| ASSUMPTION | Streak freeze consumption hook | `progression-service` decrements `streaks.freezes_available` and calls `POST /internal/consumables/use` (`X-Internal-Token`) best-effort/idempotently to decrement wallet consumable stock and write `consumable_usages` audit rows |
+| ADDITION | `ledger_status_history` | Append-only status log (`held`, `released`, `completed`, `reversed`) keeps `ledger` immutable while exposing held/reversed runs in `GET /v1/wallet/ledger` and excluding unspendable statuses from `balances` reconciliation |
+| ADDITION | `PUT /v1/shop/owned/:item_id/equip` & `user_equipped` | Atomic per-category equip swap for owned non-consumable items |
+| ADDITION | `/admin/shop/items` & `shop_item_audit_logs` | Admin CRUD with `support` vs `super_admin` guards (price and `is_pro_only` require `super_admin`) |
 | ASSUMPTION | Hold expiry window | Default `HOLD_EXPIRY_DAYS=45` (`>= APPEAL_WINDOW_DAYS=14` + review buffer) forfeits unresolved held holds (`resolution='expired'`) |
 | CHANGE | `ledger.owner_id` | Supports both `user` and `guest` IDs (`owner_type IN ('guest','user')`) |
 | ADDITION | `ledger.meta`, `treadmill_verified`, `merge_transfer` | Stores coin calculation factors/admin note; dedicated reason values for treadmill and merge transfers |

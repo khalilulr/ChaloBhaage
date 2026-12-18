@@ -1,18 +1,64 @@
 import { Prisma } from '@prisma/client';
-import { ShopConfig } from '../../common/config/wallet-config.types';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { ConcurrentIdempotencySignal, LedgerService } from '../ledger/ledger.service';
 import { ShopController } from './shop.controller';
 import { ShopService } from './shop.service';
 
-const shopConfig: ShopConfig = {
-  version: 1,
-  items: [
-    { id: 'theme_dusk', type: 'card_theme', name: 'Dusk', price: 150 },
-    { id: 'route_amber', type: 'route_color', name: 'Amber', price: 60 },
-    { id: 'streak_freeze', type: 'streak_freeze', name: 'Streak freeze', price: 100 },
-  ],
-};
+const now = new Date('2026-12-09T10:00:00Z');
+
+const dbShopItems = [
+  {
+    id: 'theme_dusk',
+    name: 'Dusk',
+    description: 'Warm dusk gradient theme.',
+    category: 'card_theme',
+    price: 150,
+    is_consumable: false,
+    max_owned: 1,
+    is_pro_only: false,
+    is_active: true,
+    sort_order: 10,
+    preview: { icon_key: 'card_theme_dusk', colors: ['#2D1B4E', '#F97316'] },
+    available_from: null,
+    available_to: null,
+    created_at: now,
+    updated_at: now,
+  },
+  {
+    id: 'route_amber',
+    name: 'Amber',
+    description: 'Amber route color.',
+    category: 'route_color',
+    price: 60,
+    is_consumable: false,
+    max_owned: 1,
+    is_pro_only: false,
+    is_active: true,
+    sort_order: 20,
+    preview: { icon_key: 'route_color_amber', colors: ['#F59E0B'] },
+    available_from: null,
+    available_to: null,
+    created_at: now,
+    updated_at: now,
+  },
+  {
+    id: 'streak_freeze',
+    name: 'Streak freeze',
+    description: 'Protect your streak.',
+    category: 'streak_freeze',
+    price: 100,
+    is_consumable: true,
+    max_owned: null,
+    is_pro_only: false,
+    is_active: true,
+    sort_order: 30,
+    preview: { icon_key: 'streak_freeze', colors: ['#38BDF8'] },
+    available_from: null,
+    available_to: null,
+    created_at: now,
+    updated_at: now,
+  },
+];
 
 function makeKnownPrismaError(code: string, target: string): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
@@ -25,11 +71,41 @@ function makeKnownPrismaError(code: string, target: string): Prisma.PrismaClient
 describe('ShopService & ShopController', () => {
   function setup() {
     const prisma = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      shopItem: {
+        findUnique: jest.fn(({ where }: { where: { id: string } }) =>
+          Promise.resolve(dbShopItems.find((i) => i.id === where.id) ?? null),
+        ),
+        findMany: jest.fn().mockResolvedValue(dbShopItems),
+        create: jest.fn(),
+        update: jest.fn(),
+      },
       purchase: {
         findUnique: jest.fn(),
         findFirst: jest.fn(),
-        findMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+        groupBy: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
+      },
+      consumableUsage: {
+        findUnique: jest.fn(),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 0 } }),
+        groupBy: jest.fn().mockResolvedValue([]),
+        create: jest.fn(),
+      },
+      userEquipped: {
+        findMany: jest.fn().mockResolvedValue([]),
+        upsert: jest.fn(),
+        deleteMany: jest.fn(),
+      },
+      shopItemAuditLog: {
+        create: jest.fn(),
+      },
+      ledger: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ meta: { _balance_before: 260, _balance_after: 200 } }),
       },
       outbox: { create: jest.fn() },
     };
@@ -41,9 +117,7 @@ describe('ShopService & ShopController', () => {
       getBalance: jest.fn().mockResolvedValue(200),
     } as unknown as LedgerService & { debitInTx: jest.Mock; getBalance: jest.Mock };
 
-    const service = new ShopService(prisma as never, txHelper as never, ledgerService, {
-      getConfig: () => shopConfig,
-    });
+    const service = new ShopService(prisma as never, txHelper as never, ledgerService);
     const controller = new ShopController(service);
     return { prisma, txHelper, ledgerService, service, controller };
   }
@@ -62,6 +136,12 @@ describe('ShopService & ShopController', () => {
 
     await expect(
       controller.getOwned({ sub: 'g_1', sub_type: 'guest', premium: false }),
+    ).rejects.toMatchObject({ code: ErrorCode.ACCOUNT_REQUIRED });
+
+    await expect(
+      controller.equipOwned({ sub: 'g_1', sub_type: 'guest', premium: false }, 'route_amber', {
+        equipped: true,
+      }),
     ).rejects.toMatchObject({ code: ErrorCode.ACCOUNT_REQUIRED });
 
     await expect(
@@ -85,7 +165,6 @@ describe('ShopService & ShopController', () => {
 
   it('handles replay, conflict, already-owned, and race conditions cleanly', async () => {
     const { prisma, ledgerService, service, controller } = setup();
-    const now = new Date('2026-12-09T10:00:00Z');
     const existing = {
       id: 'pu_1',
       owner_id: 'u_1',
@@ -99,6 +178,7 @@ describe('ShopService & ShopController', () => {
 
     // Replay on existing purchase
     prisma.purchase.findUnique.mockResolvedValueOnce(existing);
+    prisma.purchase.count.mockResolvedValueOnce(1);
     const replayed = await controller.purchase(
       { sub: 'u_1', sub_type: 'user', premium: false },
       { item_id: 'route_amber' },
@@ -106,6 +186,10 @@ describe('ShopService & ShopController', () => {
     );
     expect(replayed.replayed).toBe(true);
     expect(replayed.purchase_id).toBe('pu_1');
+    expect(replayed.balance_before).toBe(260);
+    expect(replayed.balance_after).toBe(200);
+    expect(replayed.category).toBe('route_color');
+    expect(replayed.item.owned).toBe(true);
 
     // Conflict when same key used for different item
     prisma.purchase.findUnique.mockResolvedValueOnce(existing);
@@ -118,9 +202,9 @@ describe('ShopService & ShopController', () => {
       }),
     ).rejects.toMatchObject({ code: ErrorCode.IDEMPOTENCY_CONFLICT });
 
-    // Already owned non-consumable
+    // Already owned non-consumable (max_owned = 1 -> ALREADY_OWNED)
     prisma.purchase.findUnique.mockResolvedValueOnce(null);
-    prisma.purchase.findFirst.mockResolvedValueOnce(existing);
+    prisma.purchase.count.mockResolvedValueOnce(1);
     await expect(
       service.purchase({
         owner_id: 'u_1',
@@ -128,15 +212,16 @@ describe('ShopService & ShopController', () => {
         item_id: 'route_amber',
         idempotency_key: 'k2',
       }),
-    ).rejects.toMatchObject({ code: ErrorCode.ITEM_ALREADY_OWNED });
+    ).rejects.toMatchObject({ code: ErrorCode.ALREADY_OWNED });
 
     // Concurrent debit replay signal caught outside tx
     prisma.purchase.findUnique.mockResolvedValueOnce(null);
-    prisma.purchase.findFirst.mockResolvedValueOnce(null);
+    prisma.purchase.count.mockResolvedValueOnce(0);
     ledgerService.debitInTx.mockRejectedValueOnce(
       new ConcurrentIdempotencySignal('api:u_1:k1', 'fp'),
     );
     prisma.purchase.findUnique.mockResolvedValueOnce(existing);
+    prisma.purchase.count.mockResolvedValueOnce(1);
     const raceResolved = await service.purchase({
       owner_id: 'u_1',
       owner_type: 'user',
@@ -145,38 +230,20 @@ describe('ShopService & ShopController', () => {
     });
     expect(raceResolved.replayed).toBe(true);
 
-    // Concurrent purchases_owned_once P2002 mapped to ITEM_ALREADY_OWNED
-    prisma.purchase.findUnique.mockResolvedValueOnce(null);
-    prisma.purchase.findFirst.mockResolvedValueOnce(null);
-    ledgerService.debitInTx.mockResolvedValueOnce({
-      ledger: { id: 'l_2' },
-      balance: 140,
-      replayed: false,
-    });
-    prisma.purchase.create.mockRejectedValueOnce(
-      makeKnownPrismaError('P2002', 'purchases_owned_once'),
-    );
-    await expect(
-      service.purchase({
-        owner_id: 'u_1',
-        owner_type: 'user',
-        item_id: 'route_amber',
-        idempotency_key: 'k3',
-      }),
-    ).rejects.toMatchObject({ code: ErrorCode.ITEM_ALREADY_OWNED });
-
     // Concurrent purchases_idempotency_key_key P2002 resolves existing
     prisma.purchase.findUnique.mockResolvedValueOnce(null);
-    prisma.purchase.findFirst.mockResolvedValueOnce(null);
+    prisma.purchase.count.mockResolvedValueOnce(0);
     ledgerService.debitInTx.mockResolvedValueOnce({
       ledger: { id: 'l_3' },
       balance: 140,
+      balance_before: 200,
       replayed: false,
     });
     prisma.purchase.create.mockRejectedValueOnce(
       makeKnownPrismaError('P2002', 'purchases_idempotency_key_key'),
     );
     prisma.purchase.findUnique.mockResolvedValueOnce(existing);
+    prisma.purchase.count.mockResolvedValueOnce(1);
     const dupKeyRes = await service.purchase({
       owner_id: 'u_1',
       owner_type: 'user',
@@ -186,34 +253,169 @@ describe('ShopService & ShopController', () => {
     expect(dupKeyRes.replayed).toBe(true);
   });
 
-  it('lists catalogue and owned purchases', async () => {
-    const { prisma, controller } = setup();
-    expect(controller.getItems()).toEqual(shopConfig);
+  it('computes per-user shop catalogue flags and enforces pro, window, max_owned, equip, and admin roles', async () => {
+    const { prisma, controller, service } = setup();
 
-    const now = new Date('2026-12-09T10:00:00Z');
+    // Guest browsing: sees active items with can_buy = false & account_required
+    const guestCat = await controller.getItems({ sub: 'g_1', sub_type: 'guest', premium: false });
+    expect(guestCat.items).toHaveLength(3);
+    expect(guestCat.items[0]).toMatchObject({
+      id: 'theme_dusk',
+      can_buy: false,
+      cannot_buy_reason: 'account_required',
+      owned: false,
+      owned_quantity: 0,
+    });
+
+    // Pro-only & max_owned item flags
+    const proItem = {
+      ...dbShopItems[0],
+      id: 'theme_pro',
+      is_pro_only: true,
+      max_owned: 2,
+    };
+    prisma.shopItem.findMany.mockResolvedValueOnce([proItem]);
+    prisma.purchase.groupBy.mockResolvedValueOnce([{ item_id: 'theme_pro', _count: { _all: 0 } }]);
+    const nonProCat = await controller.getItems({ sub: 'u_1', sub_type: 'user', premium: false });
+    expect(nonProCat.items[0]).toMatchObject({
+      can_buy: false,
+      cannot_buy_reason: 'pro_only',
+    });
+
+    prisma.shopItem.findMany.mockResolvedValueOnce([proItem]);
+    prisma.purchase.groupBy.mockResolvedValueOnce([{ item_id: 'theme_pro', _count: { _all: 2 } }]);
+    const proMaxCat = await controller.getItems({ sub: 'u_1', sub_type: 'user', premium: true });
+    expect(proMaxCat.items[0]).toMatchObject({
+      owned: true,
+      owned_quantity: 2,
+      can_buy: false,
+      cannot_buy_reason: 'max_reached',
+    });
+
+    // Non-Pro user attempting purchase of Pro item -> PRO_REQUIRED
+    prisma.shopItem.findUnique.mockResolvedValueOnce(proItem);
+    prisma.purchase.findUnique.mockResolvedValueOnce(null);
+    await expect(
+      service.purchase({
+        owner_id: 'u_1',
+        owner_type: 'user',
+        is_pro: false,
+        item_id: 'theme_pro',
+        idempotency_key: 'pro-check-1',
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.PRO_REQUIRED });
+
+    // Expired/inactive item -> ITEM_UNAVAILABLE
+    prisma.shopItem.findUnique.mockResolvedValueOnce({ ...dbShopItems[0], is_active: false });
+    prisma.purchase.findUnique.mockResolvedValueOnce(null);
+    await expect(
+      service.purchase({
+        owner_id: 'u_1',
+        owner_type: 'user',
+        item_id: 'theme_dusk',
+        idempotency_key: 'unavail-1',
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.ITEM_UNAVAILABLE });
+
+    // Equip rejects consumable & non-owned
+    await expect(service.equipItem('u_1', 'streak_freeze', true)).rejects.toMatchObject({
+      code: ErrorCode.ITEM_NOT_EQUIPPABLE,
+    });
+    prisma.purchase.count.mockResolvedValueOnce(0);
+    await expect(service.equipItem('u_1', 'route_amber', true)).rejects.toMatchObject({
+      code: ErrorCode.ITEM_NOT_OWNED,
+    });
+
+    // Admin support cannot change price or is_pro_only
+    await expect(
+      service.adminCreateItem(
+        { id: 'new_item', name: 'New', category: 'card_theme', price: 100 },
+        { admin_id: 'adm_sup', role: 'support' },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.ADMIN_ROLE_REQUIRED });
+
+    await expect(
+      service.adminUpdateItem(
+        'theme_dusk',
+        { price: 200 },
+        { admin_id: 'adm_sup', role: 'support' },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.ADMIN_ROLE_REQUIRED });
+  });
+
+  it('lists aggregated owned items with equip flags', async () => {
+    const { prisma, controller } = setup();
     prisma.purchase.findMany.mockResolvedValueOnce([
+      {
+        id: 'pu_2',
+        owner_id: 'u_1',
+        item_id: 'streak_freeze',
+        item_type: 'streak_freeze',
+        price: 100,
+        ledger_id: 'l_2',
+        idempotency_key: 'api:u_1:k2',
+        created_at: now,
+      },
       {
         id: 'pu_1',
         owner_id: 'u_1',
-        item_id: 'route_amber',
-        item_type: 'route_color',
-        price: 60,
+        item_id: 'streak_freeze',
+        item_type: 'streak_freeze',
+        price: 100,
         ledger_id: 'l_1',
         idempotency_key: 'api:u_1:k1',
         created_at: now,
       },
+      {
+        id: 'pu_3',
+        owner_id: 'u_1',
+        item_id: 'route_amber',
+        item_type: 'route_color',
+        price: 60,
+        ledger_id: 'l_3',
+        idempotency_key: 'api:u_1:k3',
+        created_at: now,
+      },
     ]);
+    prisma.userEquipped.findMany.mockResolvedValueOnce([
+      { user_id: 'u_1', category: 'route_color', item_id: 'route_amber', updated_at: now },
+    ]);
+    prisma.consumableUsage.groupBy.mockResolvedValueOnce([
+      { item_id: 'streak_freeze', _sum: { quantity: 1 } },
+    ]);
+
     const owned = await controller.getOwned({ sub: 'u_1', sub_type: 'user', premium: false });
-    expect(owned).toEqual({
-      items: [
-        {
-          id: 'pu_1',
-          item_id: 'route_amber',
-          item_type: 'route_color',
-          price: 60,
-          purchased_at: now.toISOString(),
-        },
-      ],
-    });
+    expect(owned.items).toEqual([
+      {
+        id: 'pu_2',
+        item_id: 'streak_freeze',
+        item_type: 'streak_freeze',
+        price: 100,
+        purchased_at: now.toISOString(),
+        name: 'Streak freeze',
+        description: 'Protect your streak.',
+        category: 'streak_freeze',
+        preview: { icon_key: 'streak_freeze', colors: ['#38BDF8'] },
+        is_consumable: true,
+        quantity: 1,
+        equipped: false,
+        equippable: false,
+      },
+      {
+        id: 'pu_3',
+        item_id: 'route_amber',
+        item_type: 'route_color',
+        price: 60,
+        purchased_at: now.toISOString(),
+        name: 'Amber',
+        description: 'Amber route color.',
+        category: 'route_color',
+        preview: { icon_key: 'route_color_amber', colors: ['#F59E0B'] },
+        is_consumable: false,
+        quantity: 1,
+        equipped: true,
+        equippable: true,
+      },
+    ]);
   });
 });
