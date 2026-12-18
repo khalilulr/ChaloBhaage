@@ -47,13 +47,16 @@ export class LevelsService {
       throw err;
     }
 
-    const [isPremium, userLevel, records] = await Promise.all([
+    const [isPremium, userLevel, records, stats] = await Promise.all([
       this.accessCache.isPremium(userId, undefined, now),
       this.prisma.userLevel.findUnique({ where: { user_id: userId } }),
       this.prisma.levelRecord.findMany({
         where: { user_id: userId },
         select: { level_number: true, state: true },
       }),
+      this.prisma.userStats?.findUnique
+        ? this.prisma.userStats.findUnique({ where: { user_id: userId } })
+        : Promise.resolve(null),
     ]);
 
     const snapshot = this.configCache.getSnapshot();
@@ -63,6 +66,7 @@ export class LevelsService {
       config: snapshot,
       isPremium,
       isBlocked: blocked,
+      longestRunM: stats?.longest_run_m ?? 0,
     });
   }
 

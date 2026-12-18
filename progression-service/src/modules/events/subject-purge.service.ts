@@ -103,6 +103,9 @@ export class SubjectPurgeService {
       await tx.userLevel.deleteMany({ where: { user_id: subjectId } });
       await tx.premiumCache.deleteMany({ where: { user_id: subjectId } });
       await tx.levelsBlockCache.deleteMany({ where: { user_id: subjectId } });
+      await tx.leaderboardRanking?.deleteMany?.({ where: { user_id: subjectId } });
+      await tx.areaRankSnapshot?.deleteMany?.({ where: { user_id: subjectId } });
+      await tx.userArea?.deleteMany?.({ where: { user_id: subjectId } });
     });
 
     return {

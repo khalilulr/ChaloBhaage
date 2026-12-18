@@ -54,18 +54,57 @@ export class ProgressionController {
   }
 
   @Get('leaderboard')
-  @ApiOperation({ summary: 'Get top N users by rating and caller rank (IDs and tiers only)' })
-  @ApiResponse({ status: 200 })
+  @ApiOperation({
+    summary:
+      'Get paginated leaderboard by mode (run|walk) and scope (global|distance_10k|city|state|country)',
+    description:
+      'Returns extended leaderboard response (scope, scopeKey, label, me, items, nextCursor) while preserving backward-compatible entries/caller fields.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Leaderboard page',
+    schema: {
+      example: {
+        data: {
+          scope: 'city',
+          scopeKey: 'IN:karnataka:bengaluru',
+          label: 'City',
+          me: { rank: 2, total: 25, elo: 1320, delta: 1 },
+          items: [
+            {
+              rank: 1,
+              userId: 'u_01J...',
+              displayName: 'Riya',
+              avatarUrl: null,
+              elo: 1410,
+              tier: 'specialist',
+              isMe: false,
+            },
+          ],
+          nextCursor: null,
+          type: 'run',
+          limit: 20,
+          entries: [{ rank: 1, user_id: 'u_01J...', rating: 1410, tier: 'specialist' }],
+          caller: { user_id: 'u_01J...', rating: 1320, tier: 'specialist', rank: 2 },
+        },
+        error: null,
+      },
+    },
+  })
+  @ApiResponse({ status: 401, description: 'UNAUTHENTICATED' })
   @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED' })
+  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED' })
   async getLeaderboard(
     @CurrentSubject() subject: RequestSubject,
     @Query() query: LeaderboardQueryDto,
   ) {
-    return this.progressionService.getLeaderboard(
-      subject.sub,
-      query.type ?? 'run',
-      query.limit ?? 20,
-    );
+    return this.progressionService.getLeaderboard(subject.sub, {
+      mode: query.mode ?? query.type ?? 'run',
+      type: query.type ?? query.mode ?? 'run',
+      scope: query.scope ?? 'global',
+      cursor: query.cursor,
+      limit: query.limit ?? 20,
+    });
   }
 
   @Post('streak/freeze')

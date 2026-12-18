@@ -134,6 +134,56 @@
         "required": [
           "date"
         ]
+      },
+      "AreaInputDto": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Bengaluru"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Karnataka"
+          },
+          "country": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2,
+            "example": "IN",
+            "description": "ISO 3166-1 alpha-2 country code"
+          }
+        },
+        "required": [
+          "city",
+          "state",
+          "country"
+        ]
+      },
+      "UpdateAreaRanksDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "area": {
+            "nullable": true,
+            "description": "Required when enabling unless a stored area already exists; omitted/null when disabling.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AreaInputDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled"
+        ]
       }
     }
   }

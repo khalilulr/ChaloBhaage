@@ -1,5 +1,6 @@
 import { LevelTargetConfig, ProgressionConfig } from '../common/config/progression-config.types';
 import { ErrorCode } from '../common/errors/error-codes';
+import { computeLevelProgress, LevelProgressDto } from './level-progress';
 
 export type LevelState = 'cleared' | 'skipped' | 'current' | 'locked';
 
@@ -29,6 +30,7 @@ export interface LevelsViewResult {
   coin_skip_ceiling: number;
   levels_available: boolean;
   config_version: number;
+  level_progress: LevelProgressDto | null;
   levels: LevelViewItem[];
 }
 
@@ -38,6 +40,7 @@ export function evaluateLevelsView(input: {
   config: ProgressionConfig;
   isPremium: boolean;
   isBlocked: boolean;
+  longestRunM?: number;
 }): LevelsViewResult {
   const recordMap = new Map<number, string>();
   for (const rec of input.records) {
@@ -92,11 +95,19 @@ export function evaluateLevelsView(input: {
     };
   });
 
+  const levelProgress = computeLevelProgress({
+    currentLevel: input.currentLevel,
+    records: input.records,
+    config: input.config,
+    longestRunM: input.longestRunM,
+  });
+
   return {
     current_level: input.currentLevel,
     coin_skip_ceiling: input.config.coin_skip_ceiling,
     levels_available: !input.isBlocked,
     config_version: input.config.version,
+    level_progress: levelProgress,
     levels,
   };
 }

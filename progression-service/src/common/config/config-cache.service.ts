@@ -45,6 +45,7 @@ interface RawConfigServiceSnapshot {
   rank_tiers?: unknown;
   tiers?: unknown;
   badges?: unknown;
+  area_scopes?: unknown;
 }
 
 function resolveSchemaPath(filename: string): string {
@@ -233,6 +234,7 @@ export function normalizeSnapshotResponse(rawBody: unknown): {
       rating: ratingObj,
       tiers,
       badges: snap.badges,
+      ...(snap.area_scopes !== undefined ? { area_scopes: snap.area_scopes } : {}),
     };
 
     return {

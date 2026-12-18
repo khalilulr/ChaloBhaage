@@ -77,6 +77,8 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       userBadge: { findMany: async () => [], count: async () => 0 },
       levelsBlockCache: { findUnique: async () => null },
       premiumCache: { findUnique: async () => null },
+      userArea: { findUnique: async () => null, findMany: async () => [] },
+      areaScope: { findMany: async () => [], findUnique: async () => null },
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -108,6 +110,11 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
         .set('Idempotency-Key', 'k-g')
         .send({ from_level: 1, levels: 1 }),
       request(app.getHttpServer()).get('/v1/me/profile').set('Authorization', `Bearer ${guestJwt}`),
+      request(app.getHttpServer()).get('/v1/profile/me').set('Authorization', `Bearer ${guestJwt}`),
+      request(app.getHttpServer())
+        .patch('/v1/profile/area-ranks')
+        .set('Authorization', `Bearer ${guestJwt}`)
+        .send({ enabled: false, area: null }),
       request(app.getHttpServer()).get('/v1/me/badges').set('Authorization', `Bearer ${guestJwt}`),
       request(app.getHttpServer())
         .put('/v1/me/badges/featured')
@@ -137,6 +144,13 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       .set('Authorization', `Bearer ${userJwt}`)
       .expect(200);
     expect(profileRes.body.data.user_id).toBe('u_1');
+
+    const fullProfileRes = await request(app.getHttpServer())
+      .get('/v1/profile/me')
+      .set('Authorization', `Bearer ${userJwt}`)
+      .expect(200);
+    expect(fullProfileRes.body.data.user.id).toBe('u_1');
+    expect(fullProfileRes.body.data.areaRanks).toEqual({ enabled: false, items: [] });
 
     const badgesRes = await request(app.getHttpServer())
       .get('/v1/me/badges')

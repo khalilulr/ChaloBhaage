@@ -1,10 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { AppConfig } from '../../common/config/app.config';
 import { ConfigCacheService } from '../../common/config/config-cache.service';
 import { ActivityType, OwnerType } from '../../domain';
 import { AccessCacheService, VerificationUnavailableError } from '../levels/access-cache.service';
 import { LevelsService } from '../levels/levels.service';
+import { AreaRanksService } from '../progression/area-ranks.service';
 import { ProgressionService, RaceResultMemberInput } from '../progression/progression.service';
+import { RankCacheService } from '../progression/rank-cache.service';
 import { AccountMergeService } from './account-merge.service';
 import { ContractValidatorService } from './contract-validator.service';
 import { ProcessedEventsService } from './processed-events.service';
@@ -61,6 +63,8 @@ export class ProgressionEventsHandler {
     private readonly progressionService: ProgressionService,
     private readonly accountMergeService: AccountMergeService,
     private readonly subjectPurgeService: SubjectPurgeService,
+    @Optional() private readonly areaRanksService?: AreaRanksService,
+    @Optional() private readonly rankCache?: RankCacheService,
   ) {}
 
   async handleRaw(expectedEventType: ConsumedEventType, rawJson: string): Promise<void> {
@@ -180,6 +184,7 @@ export class ProgressionEventsHandler {
       duration_s: number;
       avg_pace_s_per_km: number;
       best_km_s: number | null;
+      splits?: number[];
     }>,
   ): Promise<void> {
     try {
@@ -207,6 +212,7 @@ export class ProgressionEventsHandler {
           duration_s: envelope.payload.duration_s,
           avg_pace_s_per_km: envelope.payload.avg_pace_s_per_km,
           best_km_s: envelope.payload.best_km_s,
+          splits: envelope.payload.splits,
           trace_id: envelope.trace_id,
         });
       });
@@ -272,6 +278,8 @@ export class ProgressionEventsHandler {
         },
         tx,
       );
+      await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.user_id);
+      this.rankCache?.invalidatePrefix('areaRanks:');
     });
   }
 
@@ -332,6 +340,7 @@ export class ProgressionEventsHandler {
       envelope.payload.subject_id,
       this.config.mergeBatchSize,
     );
+    this.rankCache?.invalidatePrefix('areaRanks:');
     this.logger.log(
       { subject_id: envelope.payload.subject_id, ...result },
       'Purged subject progression data',
