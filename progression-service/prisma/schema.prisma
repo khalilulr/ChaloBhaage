@@ -58,6 +58,7 @@ model Rating {
   rating         Int
   tier           String
   config_version Int      @default(1)
+  achieved_at    DateTime @default(now()) @db.Timestamptz(6)
   updated_at     DateTime @default(now()) @db.Timestamptz(6)
 
   @@id([user_id, type])
@@ -94,15 +95,21 @@ model UserBadge {
 }
 
 model UserStats {
-  user_id       String   @id
-  total_km      Float    @default(0)
-  runs          Int      @default(0)
-  walks         Int      @default(0)
-  longest_run_m Float    @default(0)
-  best_km_s     Int?
-  races_finished Int     @default(0)
-  race_wins     Int      @default(0)
-  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+  user_id                   String    @id
+  total_km                  Float     @default(0)
+  runs                      Int       @default(0)
+  walks                     Int       @default(0)
+  longest_run_m             Float     @default(0)
+  best_km_s                 Int?
+  best_km_activity_id       String?
+  best_10k_s                Int?
+  best_10k_achieved_at      DateTime? @db.Timestamptz(6)
+  best_10k_activity_id      String?
+  best_10k_walk_s           Int?
+  best_10k_walk_achieved_at DateTime? @db.Timestamptz(6)
+  races_finished            Int       @default(0)
+  race_wins                 Int       @default(0)
+  updated_at                DateTime  @default(now()) @db.Timestamptz(6)
 
   @@map("user_stats")
 }
@@ -187,4 +194,64 @@ model MergeAck {
   acked_at DateTime @default(now()) @db.Timestamptz(6)
 
   @@map("merge_acks")
+}
+
+model UserArea {
+  user_id         String    @id
+  consent_enabled Boolean   @default(false)
+  city            String?
+  state           String?
+  country         String?
+  display_name    String?
+  avatar_url      String?
+  area_updated_at DateTime? @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([consent_enabled, country, state, city], map: "idx_user_area_consent_geo")
+  @@map("user_area")
+}
+
+model AreaScope {
+  scope         String   @id
+  label         String
+  display_order Int
+  enabled       Boolean  @default(true)
+  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([enabled, display_order], map: "idx_area_scopes_enabled_order")
+  @@map("area_scopes")
+}
+
+model LeaderboardRanking {
+  mode        String
+  scope       String
+  scope_key   String
+  user_id     String
+  elo         Int
+  sort_score  Int
+  metric_value Int?
+  tier        String
+  achieved_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([mode, scope, scope_key, user_id])
+  @@index([mode, scope, scope_key, elo(sort: Desc), achieved_at(sort: Asc), user_id(sort: Asc)], map: "idx_leaderboard_rankings_mode_scope_key_elo")
+  @@index([mode, scope, scope_key, sort_score(sort: Desc), achieved_at(sort: Asc), user_id(sort: Asc)], map: "idx_leaderboard_rankings_mode_scope_key_sort")
+  @@index([user_id], map: "idx_leaderboard_rankings_user")
+  @@map("leaderboard_rankings")
+}
+
+model AreaRankSnapshot {
+  user_id       String
+  mode          String
+  scope         String
+  scope_key     String
+  rank          Int
+  total         Int
+  snapshot_date String
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([user_id, mode, scope, scope_key, snapshot_date])
+  @@index([user_id, mode, scope, scope_key, snapshot_date(sort: Desc)], map: "idx_area_rank_snapshots_lookup")
+  @@map("area_rank_snapshots")
 }
