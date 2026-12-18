@@ -17,6 +17,11 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   'identity-me': { method: 'GET', path: '/v1/me' },
   'identity-me-export': { method: 'GET', path: '/v1/me/export' },
   'progression-me-profile': { method: 'GET', path: '/v1/me/profile' },
+  'progression-profile-area-ranks': {
+    method: 'PATCH',
+    path: '/v1/profile/area-ranks',
+  },
+  'progression-profile-me': { method: 'GET', path: '/v1/profile/me' },
   'progression-me-badges': { method: 'GET', path: '/v1/me/badges' },
   'progression-levels': { method: 'GET', path: '/v1/levels/3' },
   'progression-leaderboard': { method: 'GET', path: '/v1/leaderboard' },
@@ -119,6 +124,14 @@ describe('ROUTE_TABLE', () => {
 
     it('routes /v1/me/profile to progression and /v1/me/level-access to verification', () => {
       expect(matchRoute('GET', '/v1/me/profile')?.upstream).toBe('progression');
+      expect(matchRoute('GET', '/v1/profile/me')?.upstream).toBe('progression');
+      const areaRanks = matchRoute('PATCH', '/v1/profile/area-ranks');
+      expect(areaRanks?.upstream).toBe('progression');
+      expect(areaRanks?.rateLimit.limit).toBe(20);
+      const lb = matchRoute('GET', '/v1/leaderboard');
+      expect(lb?.upstream).toBe('progression');
+      expect(lb?.rateLimit.bucket).toBe('leaderboard');
+      expect(lb?.rateLimit.limit).toBe(30);
       expect(matchRoute('GET', '/v1/me/level-access')?.upstream).toBe(
         'verification',
       );
