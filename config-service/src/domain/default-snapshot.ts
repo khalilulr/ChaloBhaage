@@ -128,5 +128,11 @@ export function generateDefaultSnapshot(): ConfigSnapshot {
       { id: 'route_amber', type: 'route_color', name: 'Amber', price: 60 },
       { id: 'streak_freeze', type: 'streak_freeze', name: 'Streak freeze', price: 100 },
     ],
+    area_scopes: [
+      { scope: 'city', label: 'City', order: 1, enabled: true },
+      { scope: 'state', label: 'State', order: 2, enabled: true },
+      { scope: 'country', label: 'Country', order: 3, enabled: true },
+      { scope: 'distance_10k', label: '10K Distance', order: 4, enabled: true },
+    ],
   };
 }
