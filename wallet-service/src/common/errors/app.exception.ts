@@ -11,7 +11,7 @@ export class AppException extends HttpException {
   constructor(
     public readonly code: ErrorCode,
     message: string,
-    public readonly details: ValidationErrorDetail[] | null = null,
+    public readonly details: ValidationErrorDetail[] | Record<string, unknown> | null = null,
     statusOverride?: number,
   ) {
     const status = statusOverride ?? ErrorHttpStatus[code] ?? 500;
@@ -42,11 +42,16 @@ export class AppException extends HttpException {
     return new AppException(ErrorCode.NOT_FOUND, `${resource} not found.`);
   }
 
-  static insufficientCoins(internal = false): AppException {
+  static insufficientCoins(
+    internal = false,
+    shortfallInfo?: { shortfall: number; available: number; required: number },
+  ): AppException {
     return new AppException(
       ErrorCode.INSUFFICIENT_COINS,
-      'Insufficient coin balance.',
-      null,
+      shortfallInfo
+        ? `Insufficient coin balance (short by ${shortfallInfo.shortfall} coins).`
+        : 'Insufficient coin balance.',
+      shortfallInfo ?? null,
       internal ? HttpStatus.CONFLICT : HttpStatus.PAYMENT_REQUIRED,
     );
   }
@@ -56,7 +61,31 @@ export class AppException extends HttpException {
   }
 
   static itemAlreadyOwned(): AppException {
-    return new AppException(ErrorCode.ITEM_ALREADY_OWNED, 'Shop item is already owned.');
+    return new AppException(ErrorCode.ALREADY_OWNED, 'Shop item is already owned.');
+  }
+
+  static proRequired(message = 'This item requires a Pro subscription.'): AppException {
+    return new AppException(ErrorCode.PRO_REQUIRED, message);
+  }
+
+  static maxReached(message = 'Maximum ownership limit reached for this item.'): AppException {
+    return new AppException(ErrorCode.MAX_REACHED, message);
+  }
+
+  static itemUnavailable(message = 'This shop item is currently unavailable.'): AppException {
+    return new AppException(ErrorCode.ITEM_UNAVAILABLE, message);
+  }
+
+  static itemNotEquippable(message = 'This item cannot be equipped.'): AppException {
+    return new AppException(ErrorCode.ITEM_NOT_EQUIPPABLE, message);
+  }
+
+  static itemNotOwned(message = 'You do not own this item.'): AppException {
+    return new AppException(ErrorCode.ITEM_NOT_OWNED, message);
+  }
+
+  static insufficientConsumables(message = 'No consumable quantity remaining.'): AppException {
+    return new AppException(ErrorCode.INSUFFICIENT_CONSUMABLES, message);
   }
 
   static idempotencyConflict(): AppException {
