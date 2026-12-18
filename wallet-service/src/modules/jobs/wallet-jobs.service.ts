@@ -125,10 +125,18 @@ export class WalletJobsService {
             select: { owner_id: true, balance: true },
           }),
           tx.$queryRaw<Array<{ owner_id: string; total: number }>>`
-            SELECT "owner_id", COALESCE(SUM("delta"), 0)::int AS "total"
-            FROM "ledger"
-            WHERE "owner_id" IN (${Prisma.join(ownerIds)})
-            GROUP BY "owner_id"
+            SELECT l."owner_id", COALESCE(SUM(l."delta"), 0)::int AS "total"
+            FROM "ledger" l
+            LEFT JOIN LATERAL (
+              SELECT h."status"
+              FROM "ledger_status_history" h
+              WHERE h."ledger_id" = l."id"
+              ORDER BY h."created_at" DESC, h."id" DESC
+              LIMIT 1
+            ) ls ON TRUE
+            WHERE l."owner_id" IN (${Prisma.join(ownerIds)})
+              AND COALESCE(ls."status", 'completed') IN ('completed', 'released')
+            GROUP BY l."owner_id"
           `,
         ]);
 

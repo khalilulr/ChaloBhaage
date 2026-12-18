@@ -100,7 +100,10 @@ export class HoldsService {
       owner_type: resolved.owner_type,
     };
 
-    const { existingHold, alreadyCredited } = await this.loadActivityState(tx, input.activity_id);
+    const { existingHold, alreadyCredited, activityLedgerKey } = await this.loadActivityState(
+      tx,
+      input.activity_id,
+    );
 
     const { coins, factors, warnings } = await this.computeActivityCoins(tx, resolvedInput);
     this.logDomainWarnings(warnings, resolvedInput);
@@ -112,13 +115,29 @@ export class HoldsService {
     });
 
     if (decision.action === 'create_hold') {
+      const holdId = generateHoldId();
+      let ledgerId: string | null = null;
+      if (decision.amount > 0) {
+        const heldLedger = await this.ledgerService.createHeldEntryInTx(tx, {
+          owner_id: resolved.owner_id,
+          owner_type: resolved.owner_type,
+          amount: decision.amount,
+          reason: activityTypeToCreditReason(input.type),
+          ref_id: input.activity_id,
+          idempotency_key: activityLedgerKey,
+          meta: { factors, hold_id: holdId },
+          status_reason: 'activity_flagged',
+        });
+        ledgerId = heldLedger.ledger_id;
+      }
+
       const paceValue =
         factors.activity_pace_s_per_km !== null
           ? Math.round(factors.activity_pace_s_per_km * 100) / 100
           : null;
       const created = await tx.hold.create({
         data: {
-          id: generateHoldId(),
+          id: holdId,
           owner_id: resolved.owner_id,
           owner_type: resolved.owner_type,
           activity_id: input.activity_id,
@@ -126,6 +145,7 @@ export class HoldsService {
           avg_pace_s_per_km: paceValue !== null ? new Prisma.Decimal(paceValue) : null,
           amount: decision.amount,
           state: 'held',
+          ledger_id: ledgerId,
         },
       });
       return { decision, hold: toHoldSnapshot(created) };
@@ -230,14 +250,7 @@ export class HoldsService {
     }
 
     if (decision.action === 'forfeit_hold' && existingHold) {
-      const updated = await tx.hold.update({
-        where: { id: existingHold.id },
-        data: {
-          state: 'forfeited',
-          resolution: decision.resolution,
-          resolved_at: new Date(),
-        },
-      });
+      const updated = await this.applyHoldForfeit(tx, existingHold, decision.resolution);
       return { decision, hold: toHoldSnapshot(updated) };
     }
 
@@ -287,14 +300,7 @@ export class HoldsService {
         already_credited: alreadyCredited,
       });
       if (decision.action === 'forfeit_hold' && existingHold) {
-        await tx.hold.update({
-          where: { id: existingHold.id },
-          data: {
-            state: 'forfeited',
-            resolution: decision.resolution,
-            resolved_at: now,
-          },
-        });
+        await this.applyHoldForfeit(tx, existingHold, decision.resolution, now);
         forfeitedCount += 1;
       }
     }
@@ -318,14 +324,7 @@ export class HoldsService {
           already_credited: alreadyCredited,
         });
         if (decision.action === 'forfeit_hold' && existingHold) {
-          await tx.hold.update({
-            where: { id: existingHold.id },
-            data: {
-              state: 'forfeited',
-              resolution: decision.resolution,
-              resolved_at: new Date(),
-            },
-          });
+          await this.applyHoldForfeit(tx, existingHold, decision.resolution);
           return true;
         }
         return false;
@@ -378,14 +377,7 @@ export class HoldsService {
       }
 
       if (decision.action === 'forfeit_hold' && existingHold) {
-        const updated = await tx.hold.update({
-          where: { id: existingHold.id },
-          data: {
-            state: 'forfeited',
-            resolution: decision.resolution,
-            resolved_at: new Date(),
-          },
-        });
+        const updated = await this.applyHoldForfeit(tx, existingHold, decision.resolution);
         return { decision, hold: toHoldSnapshot(updated) };
       }
 
@@ -415,25 +407,69 @@ export class HoldsService {
 
     let ledgerResult: LedgerMutationResult | undefined;
     if (decision.write_ledger) {
-      const activityLedgerKey = buildLedgerIdempotencyKey({
-        kind: 'activity',
-        activity_id: existingHold.activity_id,
-      });
-      ledgerResult = await this.ledgerService.creditInTx(tx, {
-        owner_id: existingHold.owner_id,
-        owner_type: context.owner_type,
-        amount: decision.amount,
-        reason: activityTypeToCreditReason(
-          context.type ?? (existingHold.activity_type as ActivityType | null),
-        ),
-        ref_id: existingHold.activity_id,
-        idempotency_key: activityLedgerKey,
-        meta: {
-          hold_id: existingHold.id,
+      const creditReason = activityTypeToCreditReason(
+        context.type ?? (existingHold.activity_type as ActivityType | null),
+      );
+      if (existingHold.ledger_id) {
+        const releaseRes = await this.ledgerService.releaseHeldEntryInTx(tx, {
+          ledger_id: existingHold.ledger_id,
+          owner_id: existingHold.owner_id,
+          owner_type: context.owner_type,
+          amount: decision.amount,
+          reason: creditReason,
+          ref_id: existingHold.activity_id,
           resolution: decision.resolution,
-        },
-        trace_id: context.trace_id,
-      });
+          trace_id: context.trace_id,
+        });
+        const ledgerRow = await tx.ledger.findUnique({
+          where: { id: existingHold.ledger_id },
+        });
+        if (ledgerRow) {
+          ledgerResult = {
+            ledger: {
+              id: ledgerRow.id,
+              owner_id: ledgerRow.owner_id,
+              owner_type: ledgerRow.owner_type as OwnerType,
+              delta: ledgerRow.delta,
+              reason: ledgerRow.reason,
+              ref_id: ledgerRow.ref_id,
+              idempotency_key: ledgerRow.idempotency_key,
+              meta: (ledgerRow.meta as Record<string, unknown>) ?? {},
+              created_at: ledgerRow.created_at,
+            },
+            balance: releaseRes.balance,
+            replayed: releaseRes.replayed,
+          };
+        }
+      } else {
+        const activityLedgerKey = buildLedgerIdempotencyKey({
+          kind: 'activity',
+          activity_id: existingHold.activity_id,
+        });
+        ledgerResult = await this.ledgerService.creditInTx(tx, {
+          owner_id: existingHold.owner_id,
+          owner_type: context.owner_type,
+          amount: decision.amount,
+          reason: creditReason,
+          ref_id: existingHold.activity_id,
+          idempotency_key: activityLedgerKey,
+          meta: {
+            hold_id: existingHold.id,
+            resolution: decision.resolution,
+          },
+          trace_id: context.trace_id,
+        });
+        await tx.hold.update({
+          where: { id: existingHold.id },
+          data: { ledger_id: ledgerResult.ledger.id },
+        });
+        await this.ledgerService.appendStatusHistoryInTx(
+          tx,
+          ledgerResult.ledger.id,
+          'released',
+          decision.resolution,
+        );
+      }
     }
 
     const effectiveType = context.type ?? (existingHold.activity_type as ActivityType | null);
@@ -458,6 +494,29 @@ export class HoldsService {
     };
   }
 
+  private async applyHoldForfeit(
+    tx: Prisma.TransactionClient,
+    existingHold: Hold,
+    resolution: string,
+    now = new Date(),
+  ): Promise<Hold> {
+    const updated = await tx.hold.update({
+      where: { id: existingHold.id },
+      data: {
+        state: 'forfeited',
+        resolution,
+        resolved_at: now,
+      },
+    });
+    if (existingHold.ledger_id) {
+      await this.ledgerService.reverseHeldEntryInTx(tx, {
+        ledger_id: existingHold.ledger_id,
+        resolution,
+      });
+    }
+    return updated;
+  }
+
   private async lockActivity(tx: Prisma.TransactionClient, activityId: string): Promise<void> {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`activity:${activityId}`}))`;
   }
@@ -473,7 +532,7 @@ export class HoldsService {
     ]);
     return {
       existingHold,
-      alreadyCredited: existingCredit !== null,
+      alreadyCredited: existingHold ? existingHold.state === 'released' : existingCredit !== null,
       activityLedgerKey,
     };
   }

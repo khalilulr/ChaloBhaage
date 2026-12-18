@@ -49,6 +49,7 @@
         "grandmaster": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 }
       }
     },
-    "max_coins_per_activity": { "type": "integer", "minimum": 1, "maximum": 1000000 }
+    "max_coins_per_activity": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+    "held_explanation": { "type": "string", "minLength": 1, "maxLength": 500 }
   }
 }

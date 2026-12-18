@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AppException } from '../../common/errors/app.exception';
-import { generateEventId, generateLedgerId } from '../../common/ids/generate-id';
+import {
+  generateEventId,
+  generateLedgerId,
+  generateStatusHistoryId,
+} from '../../common/ids/generate-id';
 import { computeRequestFingerprint, decideApiIdempotency } from '../../domain';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -72,6 +76,7 @@ export interface RefundInput {
 export interface LedgerMutationResult {
   ledger: LedgerEntryRecord;
   balance: number;
+  balance_before?: number;
   replayed: boolean;
 }
 
@@ -277,11 +282,13 @@ export class LedgerService {
       RETURNING "balance"
     `;
     const newBalance = upsertedBalances[0].balance;
+    const balanceBefore = newBalance - input.amount;
 
     const ledgerId = generateLedgerId();
     const metaJson = JSON.stringify({
       ...(input.meta ?? {}),
       _fingerprint: fingerprint,
+      _balance_before: balanceBefore,
       _balance_after: newBalance,
     });
 
@@ -311,6 +318,7 @@ export class LedgerService {
     return {
       ledger: ledgerRecord,
       balance: newBalance,
+      balance_before: balanceBefore,
       replayed: false,
     };
   }
@@ -331,6 +339,35 @@ export class LedgerService {
       return this.resolveExistingRow(tx, toLedgerRecord(existing), fingerprint);
     }
 
+    // Ensure wallet balance row exists and acquire row-level FOR UPDATE lock to serialize debits
+    await tx.$executeRaw`
+      INSERT INTO "balances" ("owner_id", "balance", "updated_at")
+      VALUES (${input.owner_id}, 0, now())
+      ON CONFLICT ("owner_id") DO NOTHING
+    `;
+
+    const lockedRows = await tx.$queryRaw<Array<{ balance: number }>>`
+      SELECT "balance"
+      FROM "balances"
+      WHERE "owner_id" = ${input.owner_id}
+      FOR UPDATE
+    `;
+
+    // Re-check idempotency_key in case a concurrent identical debit committed before lock acquisition
+    const raced = await tx.ledger.findUnique({ where: { idempotency_key: trimmedKey } });
+    if (raced) {
+      return this.resolveExistingRow(tx, toLedgerRecord(raced), fingerprint);
+    }
+
+    const currentBalance = lockedRows[0]?.balance ?? 0;
+    if (currentBalance < input.amount) {
+      throw AppException.insufficientCoins(Boolean(input.internal), {
+        shortfall: input.amount - currentBalance,
+        available: currentBalance,
+        required: input.amount,
+      });
+    }
+
     const updatedBalances = await tx.$queryRaw<Array<{ balance: number }>>`
       UPDATE "balances"
       SET "balance" = "balance" - ${input.amount}, "updated_at" = now()
@@ -339,19 +376,20 @@ export class LedgerService {
     `;
 
     if (updatedBalances.length === 0) {
-      // Re-check idempotency_key in case a concurrent identical debit just committed
-      const raced = await tx.ledger.findUnique({ where: { idempotency_key: trimmedKey } });
-      if (raced) {
-        return this.resolveExistingRow(tx, toLedgerRecord(raced), fingerprint);
-      }
-      throw AppException.insufficientCoins(Boolean(input.internal));
+      throw AppException.insufficientCoins(Boolean(input.internal), {
+        shortfall: input.amount - currentBalance,
+        available: currentBalance,
+        required: input.amount,
+      });
     }
 
     const newBalance = updatedBalances[0].balance;
+    const balanceBefore = currentBalance;
     const ledgerId = generateLedgerId();
     const metaJson = JSON.stringify({
       ...(input.meta ?? {}),
       _fingerprint: fingerprint,
+      _balance_before: balanceBefore,
       _balance_after: newBalance,
     });
 
@@ -381,8 +419,168 @@ export class LedgerService {
     return {
       ledger: ledgerRecord,
       balance: newBalance,
+      balance_before: balanceBefore,
       replayed: false,
     };
+  }
+
+  /**
+   * Records a flagged activity reward in the ledger with initial status 'held'
+   * without touching the spendable balance. Idempotent by idempotency_key.
+   */
+  async createHeldEntryInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      owner_id: string;
+      owner_type: OwnerType;
+      amount: number;
+      reason: CreditReason;
+      ref_id: string;
+      idempotency_key: string;
+      meta?: Record<string, unknown>;
+      status_reason?: string;
+    },
+  ): Promise<{ ledger_id: string }> {
+    const trimmedKey = this.requireIdempotencyKey(input.idempotency_key);
+    if (!Number.isInteger(input.amount) || input.amount <= 0) {
+      throw AppException.validationFailed('Held ledger amount must be a positive integer.');
+    }
+
+    const existing = await tx.ledger.findUnique({
+      where: { idempotency_key: trimmedKey },
+      select: { id: true },
+    });
+
+    let ledgerId: string;
+    if (existing) {
+      ledgerId = existing.id;
+    } else {
+      ledgerId = generateLedgerId();
+      const metaJson = JSON.stringify({
+        ...(input.meta ?? {}),
+        _held: true,
+      });
+      const inserted = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO "ledger" ("id", "owner_id", "owner_type", "delta", "reason", "ref_id", "idempotency_key", "meta")
+        VALUES (${ledgerId}, ${input.owner_id}, ${input.owner_type}, ${input.amount}, ${input.reason}, ${input.ref_id}, ${trimmedKey}, ${metaJson}::jsonb)
+        ON CONFLICT ("idempotency_key") DO NOTHING
+        RETURNING "id"
+      `;
+      if (inserted.length === 0) {
+        const raced = await tx.ledger.findUniqueOrThrow({
+          where: { idempotency_key: trimmedKey },
+          select: { id: true },
+        });
+        ledgerId = raced.id;
+      }
+    }
+
+    const existingStatus = await tx.ledgerStatusHistory.findFirst({
+      where: { ledger_id: ledgerId },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      select: { status: true },
+    });
+    if (!existingStatus) {
+      await this.appendStatusHistoryInTx(
+        tx,
+        ledgerId,
+        'held',
+        input.status_reason ?? 'activity_flagged',
+      );
+    }
+
+    return { ledger_id: ledgerId };
+  }
+
+  /**
+   * Transitions a held ledger entry to 'released', credits the spendable balance,
+   * and emits coins.credited. Idempotent across repeated calls.
+   */
+  async releaseHeldEntryInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      ledger_id: string;
+      owner_id: string;
+      owner_type: OwnerType;
+      amount: number;
+      reason: string;
+      ref_id: string;
+      resolution: string;
+      trace_id?: string;
+    },
+  ): Promise<{ balance: number; replayed: boolean }> {
+    const latest = await tx.ledgerStatusHistory.findFirst({
+      where: { ledger_id: input.ledger_id },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      select: { status: true },
+    });
+    if (latest?.status === 'released') {
+      const balance = await this.getBalance(input.owner_id, tx);
+      return { balance, replayed: true };
+    }
+
+    let newBalance = await this.getBalance(input.owner_id, tx);
+    if (input.amount > 0) {
+      const upsertedBalances = await tx.$queryRaw<Array<{ balance: number }>>`
+        INSERT INTO "balances" ("owner_id", "balance", "updated_at")
+        VALUES (${input.owner_id}, ${input.amount}, now())
+        ON CONFLICT ("owner_id")
+        DO UPDATE SET
+          "balance" = "balances"."balance" + EXCLUDED."balance",
+          "updated_at" = now()
+        RETURNING "balance"
+      `;
+      newBalance = upsertedBalances[0].balance;
+
+      await this.enqueueBalanceEvent(tx, 'coins.credited', {
+        user_id: input.owner_id,
+        owner_type: input.owner_type,
+        amount: input.amount,
+        reason: input.reason,
+        ref_id: input.ref_id,
+        ledger_id: input.ledger_id,
+        balance: newBalance,
+        trace_id: input.trace_id,
+      });
+    }
+
+    await this.appendStatusHistoryInTx(tx, input.ledger_id, 'released', input.resolution);
+    return { balance: newBalance, replayed: false };
+  }
+
+  /**
+   * Appends 'reversed' to an existing held ledger entry without altering spendable balance.
+   * Idempotent across repeated calls.
+   */
+  async reverseHeldEntryInTx(
+    tx: Prisma.TransactionClient,
+    input: { ledger_id: string; resolution: string },
+  ): Promise<void> {
+    const latest = await tx.ledgerStatusHistory.findFirst({
+      where: { ledger_id: input.ledger_id },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      select: { status: true },
+    });
+    if (latest?.status === 'reversed') {
+      return;
+    }
+    await this.appendStatusHistoryInTx(tx, input.ledger_id, 'reversed', input.resolution);
+  }
+
+  async appendStatusHistoryInTx(
+    tx: Prisma.TransactionClient,
+    ledgerId: string,
+    status: 'held' | 'released' | 'completed' | 'reversed',
+    reason?: string | null,
+  ): Promise<void> {
+    await tx.ledgerStatusHistory.create({
+      data: {
+        id: generateStatusHistoryId(),
+        ledger_id: ledgerId,
+        status,
+        reason: reason ?? null,
+      },
+    });
   }
 
   async resolveCommittedIdempotency(
@@ -430,9 +628,15 @@ export class LedgerService {
             client === this.prisma ? undefined : (client as Prisma.TransactionClient),
           );
 
+    const recordedBalanceBefore =
+      typeof existing.meta._balance_before === 'number'
+        ? existing.meta._balance_before
+        : recordedBalance - existing.delta;
+
     return {
       ledger: existing,
       balance: recordedBalance,
+      balance_before: recordedBalanceBefore,
       replayed: true,
     };
   }

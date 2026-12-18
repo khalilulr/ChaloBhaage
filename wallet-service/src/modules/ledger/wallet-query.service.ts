@@ -7,20 +7,27 @@ import {
 import { ActivityType, computeCoins, PaceBaselineState } from '../../domain';
 import { PrismaService } from '../../prisma/prisma.service';
 import { decodeLedgerCursor, encodeLedgerCursor } from './cursor';
+import {
+  extractShopItemIdFromMeta,
+  LedgerEntryStatus,
+  presentLedgerItem,
+  PresentedLedgerItem,
+  RawLedgerPresentationRow,
+} from './ledger-presentation';
 
-export interface PublicLedgerItem {
-  id: string;
-  delta: number;
-  reason: string;
-  ref_id: string | null;
-  at: string;
-}
+export type PublicLedgerItem = PresentedLedgerItem;
 
 export interface WalletSummaryView {
   balance: number;
+  available: number;
   held: number;
+  held_explanation: string;
+  currency: 'coins';
   recent: PublicLedgerItem[];
 }
+
+const DEFAULT_HELD_EXPLANATION =
+  'Coins from flagged runs stay on hold until verification or appeal review completes.';
 
 export interface LedgerPageView {
   items: PublicLedgerItem[];
@@ -69,20 +76,28 @@ export class WalletQueryService {
         where: { owner_id: ownerId },
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         take: recentLimit,
-        select: { id: true, delta: true, reason: true, ref_id: true, created_at: true },
+        select: {
+          id: true,
+          delta: true,
+          reason: true,
+          ref_id: true,
+          meta: true,
+          created_at: true,
+        },
       }),
     ]);
 
+    const balance = balRow?.balance ?? 0;
+    const coinConfig = this.coinConfigProvider.getConfig();
+    const recent = await this.presentLedgerRows(recentRows);
+
     return {
-      balance: balRow?.balance ?? 0,
+      balance,
+      available: balance,
       held: heldAgg._sum.amount ?? 0,
-      recent: recentRows.map((row) => ({
-        id: row.id,
-        delta: row.delta,
-        reason: row.reason,
-        ref_id: row.ref_id,
-        at: row.created_at.toISOString(),
-      })),
+      held_explanation: coinConfig.held_explanation ?? DEFAULT_HELD_EXPLANATION,
+      currency: 'coins',
+      recent,
     };
   }
 
@@ -103,21 +118,23 @@ export class WalletQueryService {
         : { owner_id: ownerId },
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      select: { id: true, delta: true, reason: true, ref_id: true, created_at: true },
+      select: {
+        id: true,
+        delta: true,
+        reason: true,
+        ref_id: true,
+        meta: true,
+        created_at: true,
+      },
     });
 
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const last = pageRows[pageRows.length - 1];
+    const items = await this.presentLedgerRows(pageRows);
 
     return {
-      items: pageRows.map((row) => ({
-        id: row.id,
-        delta: row.delta,
-        reason: row.reason,
-        ref_id: row.ref_id,
-        at: row.created_at.toISOString(),
-      })),
+      items,
       next_cursor:
         hasMore && last
           ? encodeLedgerCursor(
@@ -126,6 +143,45 @@ export class WalletQueryService {
             )
           : null,
     };
+  }
+
+  private async presentLedgerRows(rows: RawLedgerPresentationRow[]): Promise<PublicLedgerItem[]> {
+    if (rows.length === 0) {
+      return [];
+    }
+
+    const ledgerIds = rows.map((r) => r.id);
+    const shopItemIds = Array.from(
+      new Set(
+        rows
+          .map((r) => extractShopItemIdFromMeta(r.meta))
+          .filter((id): id is string => id !== null),
+      ),
+    );
+
+    const [statusRows, shopItems] = await Promise.all([
+      this.prisma.ledgerStatusHistory
+        ? this.prisma.ledgerStatusHistory.findMany({
+            where: { ledger_id: { in: ledgerIds } },
+            orderBy: [{ ledger_id: 'asc' }, { created_at: 'desc' }, { id: 'desc' }],
+            distinct: ['ledger_id'],
+            select: { ledger_id: true, status: true },
+          })
+        : Promise.resolve([] as Array<{ ledger_id: string; status: string }>),
+      shopItemIds.length > 0 && this.prisma.shopItem
+        ? this.prisma.shopItem.findMany({
+            where: { id: { in: shopItemIds } },
+            select: { id: true, name: true },
+          })
+        : Promise.resolve([] as Array<{ id: string; name: string }>),
+    ]);
+
+    const statusMap = new Map<string, LedgerEntryStatus>(
+      statusRows.map((s) => [s.ledger_id, s.status as LedgerEntryStatus]),
+    );
+    const itemNameMap = new Map<string, string>(shopItems.map((i) => [i.id, i.name]));
+
+    return rows.map((row) => presentLedgerItem(row, statusMap.get(row.id), itemNameMap));
   }
 
   async getDetailedWallet(ownerId: string): Promise<DetailedWalletView> {

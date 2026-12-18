@@ -17,6 +17,7 @@ export interface CoinConfig {
   };
   tier_multiplier: Record<TierName, number>;
   max_coins_per_activity: number;
+  held_explanation?: string;
 }
 
 export interface ShopItem {

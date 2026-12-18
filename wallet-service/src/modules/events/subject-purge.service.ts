@@ -43,10 +43,17 @@ export class SubjectPurgeService {
       }
     }
 
-    // 2. Delete ledger rows in bounded batches using SET LOCAL wallet.allow_purge = 'on'
+    // 2. Delete ledger_status_history and ledger rows in bounded batches using SET LOCAL wallet.allow_purge = 'on'
     while (true) {
       const deleted = await this.txHelper.runInTransaction(async (tx) => {
         await tx.$executeRawUnsafe(`SET LOCAL wallet.allow_purge = 'on'`);
+        await tx.$executeRaw`
+          DELETE FROM "ledger_status_history"
+          WHERE "ledger_id" IN (
+            SELECT "id" FROM "ledger"
+            WHERE "owner_id" = ${subjectId}
+          )
+        `;
         return tx.$executeRaw`
           DELETE FROM "ledger"
           WHERE "id" IN (
@@ -87,6 +94,8 @@ export class SubjectPurgeService {
 
     // 4. Delete remaining per-owner state rows
     await this.txHelper.runInTransaction(async (tx) => {
+      await tx.userEquipped.deleteMany({ where: { user_id: subjectId } });
+      await tx.consumableUsage.deleteMany({ where: { owner_id: subjectId } });
       await tx.paceBaseline.deleteMany({ where: { owner_id: subjectId } });
       await tx.ownerTier.deleteMany({ where: { owner_id: subjectId } });
       await tx.balance.deleteMany({ where: { owner_id: subjectId } });
