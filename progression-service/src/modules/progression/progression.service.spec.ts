@@ -15,6 +15,7 @@ import { ProgressionEventsHandler } from '../events/progression-events.handler';
 import { SubjectPurgeService } from '../events/subject-purge.service';
 import { AccessCacheService } from '../levels/access-cache.service';
 import { LevelsService } from '../levels/levels.service';
+import { WalletClient } from '../levels/wallet.client';
 import { ProgressionService } from './progression.service';
 
 function loadSampleConfig(): ProgressionConfig {
@@ -592,7 +593,7 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
     await new Promise<void>((r) => configServer.close(() => r()));
   });
 
-  async function buildHarness() {
+  async function buildHarness(walletClient?: WalletClient) {
     const env = validateEnv({
       NODE_ENV: 'test',
       DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
@@ -626,6 +627,10 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
       db.txHelper as unknown as TransactionHelper,
       configCache,
       contracts,
+      undefined,
+      undefined,
+      undefined,
+      walletClient,
     );
     const handler = new ProgressionEventsHandler(
       appConfig,
@@ -903,5 +908,59 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
     );
     expect(db.state.streaks.has('u_s')).toBe(false);
     expect(db.state.userStats.has('u_s')).toBe(false);
+  });
+
+  it('calls WalletClient.useConsumable best-effort and idempotently when applying streak freeze', async () => {
+    const received: Array<{ url: string; key: string | string[] | undefined; body: string }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        received.push({
+          url: req.url ?? '',
+          key: req.headers['idempotency-key'],
+          body: Buffer.concat(chunks).toString('utf-8'),
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: { remaining_quantity: 0 }, error: null }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const cfg = {
+        walletServiceUrl: `http://127.0.0.1:${port}`,
+        walletToken: 'tok',
+        httpClientTimeoutMs: 2000,
+      } as AppConfig;
+      const walletClient = new WalletClient(cfg);
+      const { db, progressionService } = await buildHarness(walletClient);
+      db.state.streaks.set('u_sf', {
+        user_id: 'u_sf',
+        current_days: 2,
+        longest_days: 2,
+        last_active_date: '2026-12-08',
+        freezes_available: 1,
+      });
+
+      const res = await progressionService.applyStreakFreeze(
+        'u_sf',
+        '2026-12-09',
+        new Date('2026-12-10T10:00:00Z'),
+      );
+      expect(res.freezes_available).toBe(0);
+      expect(received).toHaveLength(1);
+      expect(received[0].url).toBe('/internal/consumables/use');
+      expect(received[0].key).toBe('streak_freeze:u_sf:2026-12-09');
+      expect(JSON.parse(received[0].body)).toMatchObject({
+        owner_id: 'u_sf',
+        item_id: 'streak_freeze',
+        quantity: 1,
+        ref_id: '2026-12-09',
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

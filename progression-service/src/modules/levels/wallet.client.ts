@@ -171,4 +171,65 @@ export class WalletClient {
     );
     return { outcome: 'failed', status: response.status, reason };
   }
+
+  async useConsumable(params: {
+    owner_id: string;
+    item_id: string;
+    quantity?: number;
+    ref_id?: string;
+    idempotency_key: string;
+    reason?: string;
+    trace_id?: string;
+  }): Promise<
+    { outcome: 'ok'; remaining_quantity: number } | { outcome: 'failed'; reason: string }
+  > {
+    const url = `${this.config.walletServiceUrl}/internal/consumables/use`;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Internal-Token': this.config.walletToken,
+          'Idempotency-Key': params.idempotency_key,
+          ...(params.trace_id ? { 'X-Trace-Id': params.trace_id } : {}),
+        },
+        body: JSON.stringify({
+          owner_id: params.owner_id,
+          item_id: params.item_id,
+          quantity: params.quantity ?? 1,
+          ref_id: params.ref_id,
+          idempotency_key: params.idempotency_key,
+          reason: params.reason ?? 'streak_freeze_applied',
+        }),
+        signal: AbortSignal.timeout(this.config.httpClientTimeoutMs),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        { owner_id: params.owner_id, item_id: params.item_id, err: msg },
+        'Wallet consumable use HTTP call failed',
+      );
+      return { outcome: 'failed', reason: msg };
+    }
+
+    if (response.ok) {
+      let remaining = 0;
+      try {
+        const body = (await response.json()) as { data?: { remaining_quantity?: number } };
+        remaining = Number(body?.data?.remaining_quantity ?? 0);
+      } catch {
+        remaining = 0;
+      }
+      return { outcome: 'ok', remaining_quantity: remaining };
+    }
+
+    const reason = `Wallet consumable use HTTP ${response.status}`;
+    this.logger.warn(
+      { owner_id: params.owner_id, item_id: params.item_id, status: response.status },
+      reason,
+    );
+    return { outcome: 'failed', reason };
+  }
 }

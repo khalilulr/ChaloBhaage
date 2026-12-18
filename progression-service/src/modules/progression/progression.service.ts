@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ConfigCacheService } from '../../common/config/config-cache.service';
 import { AppException } from '../../common/errors/app.exception';
@@ -6,11 +6,17 @@ import { generateEventId, generateRatingEventId } from '../../common/ids/generat
 import {
   ActivityType,
   computeActivityRatingDelta,
+  computeHighestClearedLevel,
+  computeLevelProgress,
+  computeLevelsClearedCount,
   computeRaceEloDeltas,
   computeTier,
+  computeTierDetails,
+  computeVerified10kSeconds,
   DEFAULT_MAX_RATING,
   DEFAULT_MIN_RATING,
   evaluateNewBadges,
+  formatTimeMinutesSeconds,
   OwnerType,
   RatingType,
   recomputeStreak,
@@ -21,6 +27,10 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import { ContractValidatorService } from '../events/contract-validator.service';
+import { WalletClient } from '../levels/wallet.client';
+import { AreaRanksService, LeaderboardQueryInput } from './area-ranks.service';
+import { IdentityLookupService } from './identity-lookup.service';
+import { RankCacheService } from './rank-cache.service';
 
 export interface ActivityProgressionInput {
   activity_id: string;
@@ -32,6 +42,7 @@ export interface ActivityProgressionInput {
   duration_s: number;
   avg_pace_s_per_km: number;
   best_km_s: number | null;
+  splits?: number[];
   trace_id: string;
 }
 
@@ -59,6 +70,10 @@ export class ProgressionService {
     private readonly txHelper: TransactionHelper,
     private readonly configCache: ConfigCacheService,
     private readonly contracts: ContractValidatorService,
+    @Optional() private readonly areaRanksService?: AreaRanksService,
+    @Optional() private readonly rankCache?: RankCacheService,
+    @Optional() private readonly identityLookup?: IdentityLookupService,
+    @Optional() private readonly walletClient?: WalletClient,
   ) {}
 
   async processActivityProgressionInTx(
@@ -111,6 +126,29 @@ export class ProgressionService {
           ? input.best_km_s
           : Math.min(currentStats.best_km_s, input.best_km_s)
         : currentStats.best_km_s;
+    const improvedBestKm =
+      activityType === 'run' &&
+      input.best_km_s !== null &&
+      input.best_km_s > 0 &&
+      (currentStats.best_km_s === null || input.best_km_s < currentStats.best_km_s);
+
+    const verified10kS = computeVerified10kSeconds({
+      distanceM: input.distance_m,
+      durationS: input.duration_s,
+      splits: input.splits,
+    });
+    const improvedRun10k =
+      activityType === 'run' &&
+      verified10kS !== null &&
+      (currentStats.best_10k_s === null ||
+        currentStats.best_10k_s === undefined ||
+        verified10kS < currentStats.best_10k_s);
+    const improvedWalk10k =
+      activityType === 'walk' &&
+      verified10kS !== null &&
+      (currentStats.best_10k_walk_s === null ||
+        currentStats.best_10k_walk_s === undefined ||
+        verified10kS < currentStats.best_10k_walk_s);
 
     await tx.userStats.update({
       where: { user_id: userId },
@@ -120,6 +158,20 @@ export class ProgressionService {
         walks: nextWalks,
         longest_run_m: nextLongestRunM,
         best_km_s: nextBestKmS,
+        ...(improvedBestKm ? { best_km_activity_id: input.activity_id } : {}),
+        ...(improvedRun10k
+          ? {
+              best_10k_s: verified10kS,
+              best_10k_achieved_at: now,
+              best_10k_activity_id: input.activity_id,
+            }
+          : {}),
+        ...(improvedWalk10k
+          ? {
+              best_10k_walk_s: verified10kS,
+              best_10k_walk_achieved_at: now,
+            }
+          : {}),
         updated_at: now,
       },
     });
@@ -172,6 +224,7 @@ export class ProgressionService {
         rating: ratingResult.newRating,
         tier: newTier,
         config_version: snapshot.version,
+        ...(ratingResult.newRating !== lockedRating.rating ? { achieved_at: now } : {}),
         updated_at: now,
       },
     });
@@ -196,6 +249,10 @@ export class ProgressionService {
       streak,
       now,
     });
+
+    // 5. Refresh leaderboard projections and invalidate rank cache
+    await this.areaRanksService?.syncUserRankingsInTx(tx, userId, now);
+    this.rankCache?.invalidatePrefix('areaRanks:');
   }
 
   async processRaceFinishedInTx(
@@ -315,6 +372,7 @@ export class ProgressionService {
           rating: elo.ratingAfter,
           tier: newTier,
           config_version: snapshot.version,
+          ...(elo.ratingAfter !== p.oldRating ? { achieved_at: now } : {}),
           updated_at: now,
         },
       });
@@ -328,7 +386,10 @@ export class ProgressionService {
         levelsClearedCount: p.levelsClearedCount,
         now,
       });
+
+      await this.areaRanksService?.syncUserRankingsInTx(tx, userId, now);
     }
+    this.rankCache?.invalidatePrefix('areaRanks:');
   }
 
   async addStreakFreezeInTx(
@@ -360,7 +421,7 @@ export class ProgressionService {
     const windowDays = snapshot.streak_freeze_window_days ?? 7;
     const todayUtc = toUtcDateString(now);
 
-    return this.txHelper.runInTransaction(async (tx) => {
+    const result = await this.txHelper.runInTransaction(async (tx) => {
       await this.ensureAndLockStreak(tx, userId);
       const streakRow = await tx.streak.findUniqueOrThrow({ where: { user_id: userId } });
 
@@ -410,6 +471,21 @@ export class ProgressionService {
         longest_days: recomputed.longest_days,
       };
     });
+
+    // Notify wallet-service best-effort & idempotently to decrement consumable balance and audit usage
+    if (this.walletClient) {
+      await this.walletClient.useConsumable({
+        owner_id: userId,
+        item_id: 'streak_freeze',
+        quantity: 1,
+        ref_id: dateStr,
+        idempotency_key: `streak_freeze:${userId}:${dateStr}`,
+        reason: 'streak_freeze_applied',
+        trace_id: traceId,
+      });
+    }
+
+    return result;
   }
 
   async getProfile(userId: string) {
@@ -579,12 +655,209 @@ export class ProgressionService {
     return { featured_badge_ids: badgeIds };
   }
 
-  async getLeaderboard(callerUserId: string, type: RatingType = 'run', limit = 20) {
+  async getFullProfile(userId: string, mode: RatingType = 'run', now = new Date()) {
+    const snapshot = this.configCache.getSnapshot();
+    const badgeMap = new Map(snapshot.badges.map((b) => [b.id, b]));
+
+    const [
+      userLevel,
+      levelRecords,
+      ratings,
+      stats,
+      streak,
+      allUserBadges,
+      premiumCache,
+      userArea,
+      areaRanks,
+      identityProfiles,
+    ] = await Promise.all([
+      this.prisma.userLevel.findUnique({ where: { user_id: userId } }),
+      this.prisma.levelRecord?.findMany
+        ? this.prisma.levelRecord.findMany({
+            where: { user_id: userId },
+            select: { level_number: true, state: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.rating.findMany({ where: { user_id: userId } }),
+      this.prisma.userStats.findUnique({ where: { user_id: userId } }),
+      this.prisma.streak.findUnique({ where: { user_id: userId } }),
+      this.prisma.userBadge.findMany({
+        where: { user_id: userId },
+        orderBy: { earned_at: 'desc' },
+      }),
+      this.prisma.premiumCache?.findUnique
+        ? this.prisma.premiumCache.findUnique({ where: { user_id: userId } })
+        : Promise.resolve(null),
+      this.prisma.userArea?.findUnique
+        ? this.prisma.userArea.findUnique({ where: { user_id: userId } })
+        : Promise.resolve(null),
+      this.areaRanksService
+        ? this.areaRanksService.getUserAreaRanks(userId, mode, now)
+        : Promise.resolve({ enabled: false, items: [] }),
+      this.identityLookup ? this.identityLookup.lookupUsers([userId]) : Promise.resolve(new Map()),
+    ]);
+
+    const levelsClearedCount =
+      levelRecords.length > 0
+        ? computeLevelsClearedCount(levelRecords)
+        : await this.prisma.levelRecord.count({ where: { user_id: userId, state: 'cleared' } });
+    const highestLevelCleared = computeHighestClearedLevel(levelRecords);
+    const currentLevel = userLevel?.current_level ?? 1;
+
+    const startRating = snapshot.rating.start_rating;
+    const runRow = ratings.find((r) => r.type === 'run');
+    const walkRow = ratings.find((r) => r.type === 'walk');
+
+    const runDetails = computeTierDetails({
+      rating: runRow?.rating ?? startRating,
+      levelsClearedCount,
+      type: 'run',
+      config: snapshot,
+    });
+    const walkDetails = computeTierDetails({
+      rating: walkRow?.rating ?? startRating,
+      levelsClearedCount,
+      type: 'walk',
+      config: snapshot,
+    });
+
+    const isProFromCache =
+      premiumCache !== null &&
+      premiumCache.premium &&
+      (premiumCache.premium_until === null || premiumCache.premium_until.getTime() > now.getTime());
+    const identityUser = identityProfiles.get(userId);
+    const displayName = identityUser?.displayName ?? userArea?.display_name ?? 'Runner';
+    const avatarUrl = identityUser?.avatarUrl ?? userArea?.avatar_url ?? null;
+    const isPro = identityUser?.premium ?? isProFromCache;
+
+    const earnedSet = new Set(allUserBadges.map((b) => b.badge_id));
+    const featured = allUserBadges
+      .filter((b) => b.featured)
+      .slice(0, 3)
+      .map((b) => {
+        const def = badgeMap.get(b.badge_id);
+        return {
+          id: b.badge_id,
+          name: def?.name ?? b.badge_id,
+          description: def?.description ?? null,
+          earnedAt: b.earned_at.toISOString(),
+        };
+      });
+    const recent = allUserBadges.slice(0, 5).map((b) => {
+      const def = badgeMap.get(b.badge_id);
+      return {
+        id: b.badge_id,
+        name: def?.name ?? b.badge_id,
+        description: def?.description ?? null,
+        earnedAt: b.earned_at.toISOString(),
+        featured: b.featured,
+      };
+    });
+    const locked = snapshot.badges
+      .filter((b) => !earnedSet.has(b.id))
+      .map((b) => ({
+        id: b.id,
+        name: b.name ?? b.id,
+        description: b.description ?? null,
+        rule: b.rule,
+      }));
+
+    const personalBests: Array<{
+      id: string;
+      label: string;
+      value: string;
+      unit: string;
+      runId: string | null;
+    }> = [];
+    if (stats?.best_10k_s !== null && stats?.best_10k_s !== undefined && stats.best_10k_s > 0) {
+      personalBests.push({
+        id: 'best_10k',
+        label: 'Best 10K',
+        value: formatTimeMinutesSeconds(stats.best_10k_s),
+        unit: 'time',
+        runId: stats.best_10k_activity_id ?? null,
+      });
+    }
+    if (stats?.best_km_s !== null && stats?.best_km_s !== undefined && stats.best_km_s > 0) {
+      personalBests.push({
+        id: 'best_1k',
+        label: 'Fastest 1K',
+        value: formatTimeMinutesSeconds(stats.best_km_s),
+        unit: 'time',
+        runId: stats.best_km_activity_id ?? null,
+      });
+    }
+    if ((stats?.longest_run_m ?? 0) > 0) {
+      personalBests.push({
+        id: 'longest_run',
+        label: 'Longest Run',
+        value: ((stats?.longest_run_m ?? 0) / 1000).toFixed(2),
+        unit: 'km',
+        runId: null,
+      });
+    }
+
+    const levelProgress = computeLevelProgress({
+      currentLevel,
+      records: levelRecords,
+      config: snapshot,
+      longestRunM: stats?.longest_run_m ?? 0,
+    });
+
+    return {
+      user: {
+        id: userId,
+        displayName,
+        avatarUrl,
+        isPro,
+      },
+      ratings: {
+        run: runDetails,
+        walk: walkDetails,
+      },
+      areaRanks,
+      records: {
+        highestLevelCleared,
+        currentLevel,
+        levelsClearedCount,
+        longestStreakDays: streak?.longest_days ?? 0,
+        currentStreakDays: streak?.current_days ?? 0,
+        raceWins: stats?.race_wins ?? 0,
+        totalDistanceKm: Math.round((stats?.total_km ?? 0) * 100) / 100,
+      },
+      personalBests,
+      badges: {
+        earnedCount: allUserBadges.length,
+        totalCount: snapshot.badges.length,
+        featuredLimit: 3,
+        featured,
+        recent,
+        locked,
+      },
+      levelProgress,
+    };
+  }
+
+  async getLeaderboard(
+    callerUserId: string,
+    typeOrQuery: RatingType | LeaderboardQueryInput = 'run',
+    limit = 20,
+  ) {
+    const query: LeaderboardQueryInput =
+      typeof typeOrQuery === 'string'
+        ? { type: typeOrQuery, mode: typeOrQuery, limit }
+        : typeOrQuery;
+    if (this.areaRanksService) {
+      return this.areaRanksService.getLeaderboard(callerUserId, query);
+    }
+
+    const type: RatingType = query.mode ?? query.type ?? 'run';
+    const effectiveLimit = Math.min(50, Math.max(1, query.limit ?? limit ?? 20));
     const snapshot = this.configCache.getSnapshot();
     const topRows = await this.prisma.rating.findMany({
       where: { type },
       orderBy: [{ rating: 'desc' }, { user_id: 'asc' }],
-      take: limit,
+      take: effectiveLimit,
       select: { user_id: true, rating: true, tier: true },
     });
 
@@ -609,7 +882,7 @@ export class ProgressionService {
 
     return {
       type,
-      limit,
+      limit: effectiveLimit,
       entries: topRows.map((row, idx) => ({
         rank: idx + 1,
         user_id: row.user_id,

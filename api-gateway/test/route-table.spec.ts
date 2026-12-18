@@ -13,10 +13,31 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   { method: string; path: string; protocol?: 'http' | 'ws' }
 > = {
   'identity-guests-create': { method: 'POST', path: '/v1/guests' },
+  'identity-auth-forgot-password': {
+    method: 'POST',
+    path: '/v1/auth/forgot-password',
+  },
+  'identity-auth-reset-password': {
+    method: 'POST',
+    path: '/v1/auth/reset-password',
+  },
   'identity-auth': { method: 'POST', path: '/v1/auth/login' },
   'identity-me': { method: 'GET', path: '/v1/me' },
+  'identity-me-cancel-deletion': {
+    method: 'POST',
+    path: '/v1/me/cancel-deletion',
+  },
+  'identity-me-merge-guest': {
+    method: 'POST',
+    path: '/v1/me/merge-guest',
+  },
   'identity-me-export': { method: 'GET', path: '/v1/me/export' },
   'progression-me-profile': { method: 'GET', path: '/v1/me/profile' },
+  'progression-profile-area-ranks': {
+    method: 'PATCH',
+    path: '/v1/profile/area-ranks',
+  },
+  'progression-profile-me': { method: 'GET', path: '/v1/profile/me' },
   'progression-me-badges': { method: 'GET', path: '/v1/me/badges' },
   'progression-levels': { method: 'GET', path: '/v1/levels/3' },
   'progression-leaderboard': { method: 'GET', path: '/v1/leaderboard' },
@@ -33,6 +54,10 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   'activity-upload': { method: 'POST', path: '/v1/activities' },
   'activity-other': { method: 'GET', path: '/v1/activities/act_1' },
   'wallet-main': { method: 'GET', path: '/v1/wallet/balance' },
+  'wallet-shop-equip': {
+    method: 'PUT',
+    path: '/v1/shop/owned/theme_dusk/equip',
+  },
   'wallet-shop': { method: 'POST', path: '/v1/shop/buy' },
   'room-by-code': { method: 'GET', path: '/v1/rooms/by-code/ABCD12' },
   'room-join': { method: 'POST', path: '/v1/rooms/ABCD12/join' },
@@ -119,11 +144,43 @@ describe('ROUTE_TABLE', () => {
 
     it('routes /v1/me/profile to progression and /v1/me/level-access to verification', () => {
       expect(matchRoute('GET', '/v1/me/profile')?.upstream).toBe('progression');
+      expect(matchRoute('GET', '/v1/profile/me')?.upstream).toBe('progression');
+      const areaRanks = matchRoute('PATCH', '/v1/profile/area-ranks');
+      expect(areaRanks?.upstream).toBe('progression');
+      expect(areaRanks?.rateLimit.limit).toBe(20);
+      const lb = matchRoute('GET', '/v1/leaderboard');
+      expect(lb?.upstream).toBe('progression');
+      expect(lb?.rateLimit.bucket).toBe('leaderboard');
+      expect(lb?.rateLimit.limit).toBe(30);
       expect(matchRoute('GET', '/v1/me/level-access')?.upstream).toBe(
         'verification',
       );
       expect(matchRoute('GET', '/v1/me')?.upstream).toBe('identity');
+      expect(matchRoute('POST', '/v1/me/cancel-deletion')?.upstream).toBe(
+        'identity',
+      );
+      expect(matchRoute('POST', '/v1/me/merge-guest')?.upstream).toBe(
+        'identity',
+      );
+      expect(matchRoute('POST', '/v1/me/merge-guest')?.auth).toBe('token');
       expect(matchRoute('GET', '/v1/me/export')?.upstream).toBe('identity');
+    });
+
+    it('routes /v1/auth/forgot-password and /reset-password as public rate-limited routes', () => {
+      const forgot = matchRoute('POST', '/v1/auth/forgot-password');
+      expect(forgot?.id).toBe('identity-auth-forgot-password');
+      expect(forgot?.auth).toBe('public');
+      expect(forgot?.rateLimit).toEqual({
+        bucket: 'identity-auth-password-reset',
+        limit: 10,
+        windowMs: 60_000,
+        keyBy: 'ip',
+      });
+
+      const reset = matchRoute('POST', '/v1/auth/reset-password');
+      expect(reset?.id).toBe('identity-auth-reset-password');
+      expect(reset?.auth).toBe('public');
+      expect(reset?.rateLimit.limit).toBe(10);
     });
 
     it('matches query strings cleanly without breaking exact paths', () => {

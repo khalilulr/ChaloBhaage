@@ -1,0 +1,4067 @@
+{
+  "components": {
+    "schemas": {
+      "ActivityDetailDto": {
+        "properties": {
+          "avg_pace_s_per_km": {
+            "example": 293,
+            "nullable": true,
+            "type": "object"
+          },
+          "best_km_s": {
+            "example": 280,
+            "nullable": true,
+            "type": "object"
+          },
+          "coins_awarded": {
+            "example": 40,
+            "nullable": true,
+            "type": "object"
+          },
+          "distance_m": {
+            "example": 5120.4,
+            "nullable": true,
+            "type": "object"
+          },
+          "duration_s": {
+            "example": 1500,
+            "type": "number"
+          },
+          "id": {
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "level_result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LevelResultDto"
+              }
+            ],
+            "nullable": true
+          },
+          "route_url": {
+            "description": "Signed GET URL for raw gzipped track (runs only when track_ref exists)",
+            "example": "http://localhost:9000/chalobhaage-tracks/tracks/2026/12/a_...json.gz?...",
+            "nullable": true,
+            "type": "object"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/ActivitySplitDto"
+            },
+            "type": "array"
+          },
+          "started_at": {
+            "example": "2026-12-02T05:00:00.000Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "verified",
+              "needs_review",
+              "rejected"
+            ],
+            "example": "verified",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "run",
+              "walk",
+              "treadmill"
+            ],
+            "example": "run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "status",
+          "started_at",
+          "distance_m",
+          "duration_s",
+          "avg_pace_s_per_km",
+          "best_km_s",
+          "splits",
+          "coins_awarded",
+          "level_result"
+        ],
+        "type": "object"
+      },
+      "ActivityListItemDto": {
+        "properties": {
+          "avg_pace_s_per_km": {
+            "example": 293,
+            "nullable": true,
+            "type": "object"
+          },
+          "distance_m": {
+            "example": 5120.4,
+            "nullable": true,
+            "type": "object"
+          },
+          "id": {
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "route_polyline": {
+            "example": "_p~iF~ps|U_ulLnnqC",
+            "nullable": true,
+            "type": "object"
+          },
+          "started_at": {
+            "example": "2026-12-02T05:00:00.000Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "verified",
+              "needs_review",
+              "rejected"
+            ],
+            "example": "verified",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "run",
+              "walk",
+              "treadmill"
+            ],
+            "example": "run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "started_at",
+          "distance_m",
+          "avg_pace_s_per_km",
+          "status",
+          "route_polyline"
+        ],
+        "type": "object"
+      },
+      "ActivityListResponseDto": {
+        "properties": {
+          "has_more": {
+            "example": false,
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityListItemDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "example": "eyJzIjoiMjAyNi...",
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "type": "object"
+      },
+      "ActivityNeedsReviewDto": {
+        "properties": {
+          "appeal_available": {
+            "example": true,
+            "type": "boolean"
+          },
+          "coins_held": {
+            "example": true,
+            "type": "boolean"
+          },
+          "distance_m": {
+            "example": 5120.4,
+            "nullable": true,
+            "type": "object"
+          },
+          "duration_s": {
+            "example": 1500,
+            "type": "number"
+          },
+          "id": {
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "started_at": {
+            "example": "2026-12-02T05:00:00.000Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "needs_review"
+            ],
+            "example": "needs_review",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "run",
+              "walk",
+              "treadmill"
+            ],
+            "example": "run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "status",
+          "started_at",
+          "distance_m",
+          "duration_s",
+          "appeal_available",
+          "coins_held"
+        ],
+        "type": "object"
+      },
+      "ActivitySplitDto": {
+        "properties": {
+          "km": {
+            "example": 1,
+            "type": "number"
+          },
+          "seconds": {
+            "example": 295,
+            "type": "number"
+          }
+        },
+        "required": [
+          "km",
+          "seconds"
+        ],
+        "type": "object"
+      },
+      "ActivitySummaryDto": {
+        "properties": {
+          "best_5k_s": {
+            "example": 1340,
+            "nullable": true,
+            "type": "object"
+          },
+          "current_streak_days": {
+            "description": "Always null (TODO: owned by progression-service)",
+            "example": null,
+            "nullable": true,
+            "type": "object"
+          },
+          "runs": {
+            "example": 6,
+            "type": "number"
+          },
+          "total_km": {
+            "example": 42.5,
+            "type": "number"
+          },
+          "walks": {
+            "example": 2,
+            "type": "number"
+          }
+        },
+        "required": [
+          "total_km",
+          "runs",
+          "walks",
+          "best_5k_s",
+          "current_streak_days"
+        ],
+        "type": "object"
+      },
+      "AreaInputDto": {
+        "properties": {
+          "city": {
+            "example": "Bengaluru",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "country": {
+            "description": "ISO 3166-1 alpha-2 country code",
+            "example": "IN",
+            "maxLength": 2,
+            "minLength": 2,
+            "type": "string"
+          },
+          "state": {
+            "example": "Karnataka",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "city",
+          "state",
+          "country"
+        ],
+        "type": "object"
+      },
+      "ConsentsUpdateDto": {
+        "properties": {
+          "area_ranks": {
+            "description": "Consent for area leaderboards/ranks",
+            "example": false,
+            "type": "boolean"
+          },
+          "gps_processing": {
+            "description": "Consent for GPS track processing",
+            "example": true,
+            "type": "boolean"
+          },
+          "marketing": {
+            "description": "Consent for marketing communications",
+            "example": false,
+            "type": "boolean"
+          },
+          "terms_accepted_at": {
+            "description": "Timestamp when terms of service were accepted (ISO-8601)",
+            "example": "2026-12-15T10:00:00.000Z",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CreateAppealDto": {
+        "properties": {
+          "reason": {
+            "example": "GPS drifted inside an underpass.",
+            "maxLength": 1000,
+            "minLength": 10,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "CreateGuestDto": {
+        "properties": {
+          "device_id": {
+            "description": "Unique device identifier",
+            "example": "android-device-abc123",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id"
+        ],
+        "type": "object"
+      },
+      "CreateRoomDto": {
+        "properties": {
+          "host_name": {
+            "example": "Aarav",
+            "maxLength": 24,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "timed",
+              "distance"
+            ],
+            "example": "distance",
+            "type": "string"
+          },
+          "name": {
+            "example": "Aarav",
+            "maxLength": 24,
+            "minLength": 1,
+            "type": "string"
+          },
+          "slots": {
+            "example": 4,
+            "maximum": 20,
+            "minimum": 2,
+            "type": "number"
+          },
+          "target_value": {
+            "description": "Target meters (distance) or seconds (timed)",
+            "example": 5000,
+            "minimum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "target_value",
+          "slots"
+        ],
+        "type": "object"
+      },
+      "CreateShareDto": {
+        "properties": {
+          "include": {
+            "example": [
+              "route",
+              "pace",
+              "coins"
+            ],
+            "items": {
+              "enum": [
+                "route",
+                "pace",
+                "coins",
+                "podium"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "run",
+              "race"
+            ],
+            "example": "run",
+            "type": "string"
+          },
+          "ref_id": {
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "theme": {
+            "default": "default",
+            "enum": [
+              "default"
+            ],
+            "example": "default",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref_id",
+          "include"
+        ],
+        "type": "object"
+      },
+      "CreateShareResponseDto": {
+        "properties": {
+          "image_url": {
+            "example": "http://localhost:3007/s/AbCdEf1234/image.png",
+            "type": "string"
+          },
+          "share_id": {
+            "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "url": {
+            "example": "http://localhost:3007/s/AbCdEf1234",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_id",
+          "url",
+          "image_url"
+        ],
+        "type": "object"
+      },
+      "EmailSignupDto": {
+        "properties": {
+          "display_name": {
+            "description": "Display name for the new account (required for email signup)",
+            "example": "Aarav",
+            "maxLength": 24,
+            "minLength": 1,
+            "type": "string"
+          },
+          "email": {
+            "description": "Email address",
+            "example": "user@example.com",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "merge_guest_id": {
+            "description": "Guest ID to merge into the new user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "type": "string"
+          },
+          "password": {
+            "description": "Password",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "email"
+            ],
+            "example": "email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "email",
+          "password",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "EquipItemDto": {
+        "properties": {
+          "equipped": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "equipped"
+        ],
+        "type": "object"
+      },
+      "FinishRoomDto": {
+        "properties": {
+          "activity_id": {
+            "example": "act_01J...",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "distance_m": {
+            "example": 5000,
+            "minimum": 0,
+            "type": "number"
+          },
+          "duration_s": {
+            "example": 1420,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "activity_id",
+          "distance_m",
+          "duration_s"
+        ],
+        "type": "object"
+      },
+      "ForgotPasswordDto": {
+        "properties": {
+          "email": {
+            "description": "Account email address",
+            "example": "user@example.com",
+            "maxLength": 254,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "JoinRoomDto": {
+        "properties": {
+          "accepted_notice_version": {
+            "example": "1",
+            "type": "string"
+          },
+          "device_id": {
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          },
+          "name": {
+            "example": "Meera",
+            "maxLength": 24,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "accepted_notice_version"
+        ],
+        "type": "object"
+      },
+      "LevelResultDto": {
+        "properties": {
+          "cleared": {
+            "example": true,
+            "type": "boolean"
+          },
+          "new_level": {
+            "example": 4,
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "cleared",
+          "new_level"
+        ],
+        "type": "object"
+      },
+      "LoginDto": {
+        "properties": {
+          "email": {
+            "description": "Email address (required for email provider)",
+            "example": "user@example.com",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "id_token": {
+            "description": "OAuth ID token (required for google/apple providers)",
+            "type": "string"
+          },
+          "merge_guest_id": {
+            "description": "Guest ID to merge into the authenticated user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "type": "string"
+          },
+          "password": {
+            "description": "Password (required for email provider)",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          },
+          "provider": {
+            "description": "Authentication provider",
+            "enum": [
+              "google",
+              "apple",
+              "email"
+            ],
+            "example": "google",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
+      "LogoutDto": {
+        "properties": {
+          "refresh_token": {
+            "description": "Refresh token to revoke",
+            "example": "rt_abc123...",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refresh_token"
+        ],
+        "type": "object"
+      },
+      "MergeGuestDto": {
+        "properties": {
+          "guest_access_token": {
+            "description": "Guest access JWT proving ownership of guest_id",
+            "type": "string"
+          },
+          "guest_id": {
+            "description": "Guest ID to merge into the authenticated user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "type": "string"
+          }
+        },
+        "required": [
+          "guest_id",
+          "guest_access_token"
+        ],
+        "type": "object"
+      },
+      "OAuthSignupDto": {
+        "properties": {
+          "display_name": {
+            "description": "Optional display name override",
+            "maxLength": 24,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id_token": {
+            "description": "OAuth ID token",
+            "type": "string"
+          },
+          "merge_guest_id": {
+            "description": "Guest ID to merge into the new user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "google",
+              "apple"
+            ],
+            "example": "google",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "id_token"
+        ],
+        "type": "object"
+      },
+      "PurchaseItemDto": {
+        "properties": {
+          "item_id": {
+            "example": "theme_dusk",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "type": "object"
+      },
+      "PutFeaturedBadgesDto": {
+        "properties": {
+          "badge_ids": {
+            "example": [
+              "first_run",
+              "ten_km_club"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "badge_ids"
+        ],
+        "type": "object"
+      },
+      "RefreshDto": {
+        "properties": {
+          "refresh_token": {
+            "description": "Refresh token to rotate",
+            "example": "rt_abc123...",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refresh_token"
+        ],
+        "type": "object"
+      },
+      "RegisterDeviceDto": {
+        "properties": {
+          "platform": {
+            "enum": [
+              "ios",
+              "android"
+            ],
+            "example": "android",
+            "type": "string"
+          },
+          "token": {
+            "example": "fcm_token_example_1234567890",
+            "maxLength": 512,
+            "minLength": 10,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "token"
+        ],
+        "type": "object"
+      },
+      "ResetPasswordDto": {
+        "properties": {
+          "new_password": {
+            "description": "New password (8-128 characters)",
+            "maxLength": 128,
+            "minLength": 8,
+            "type": "string"
+          },
+          "token": {
+            "description": "Single-use password reset token",
+            "maxLength": 256,
+            "minLength": 16,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ],
+        "type": "object"
+      },
+      "RestorePurchaseItemDto": {
+        "properties": {
+          "product_id": {
+            "example": "pro_monthly",
+            "type": "string"
+          },
+          "purchase_token": {
+            "example": "fake:active:30",
+            "type": "string"
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "google"
+            ],
+            "example": "google",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store",
+          "product_id",
+          "purchase_token"
+        ],
+        "type": "object"
+      },
+      "RestoreSubscriptionsDto": {
+        "properties": {
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/RestorePurchaseItemDto"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ShareListItemDto": {
+        "properties": {
+          "created_at": {
+            "example": "2026-12-10T10:00:00.000Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "image_url": {
+            "example": "http://localhost:3007/s/AbCdEf1234/image.png",
+            "type": "string"
+          },
+          "include": {
+            "example": [
+              "route",
+              "pace"
+            ],
+            "items": {
+              "enum": [
+                "route",
+                "pace",
+                "coins",
+                "podium"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "run",
+              "race"
+            ],
+            "example": "run",
+            "type": "string"
+          },
+          "ref_id": {
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "share_id": {
+            "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "theme": {
+            "example": "default",
+            "type": "string"
+          },
+          "token": {
+            "example": "AbCdEf1234",
+            "type": "string"
+          },
+          "url": {
+            "example": "http://localhost:3007/s/AbCdEf1234",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_id",
+          "token",
+          "kind",
+          "ref_id",
+          "include",
+          "theme",
+          "url",
+          "image_url",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ShareListResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShareListItemDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SkipLevelsDto": {
+        "properties": {
+          "from_level": {
+            "example": 1,
+            "minimum": 1,
+            "type": "number"
+          },
+          "levels": {
+            "example": 2,
+            "minimum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "from_level",
+          "levels"
+        ],
+        "type": "object"
+      },
+      "StreakFreezeDto": {
+        "properties": {
+          "date": {
+            "description": "Missed UTC date in YYYY-MM-DD format",
+            "example": "2026-12-09",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "type": "object"
+      },
+      "SubmitActivityDto": {
+        "properties": {
+          "activity_type": {
+            "enum": [
+              "run",
+              "walk",
+              "treadmill"
+            ],
+            "example": "run",
+            "type": "string"
+          },
+          "app_version": {
+            "example": "1.4.0",
+            "nullable": true,
+            "type": "object"
+          },
+          "client_run_id": {
+            "description": "Client-generated idempotency ID (must equal Idempotency-Key header)",
+            "example": "run-2026-12-01-001",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9-]{8,64}$",
+            "type": "string"
+          },
+          "device_model": {
+            "example": "Pixel 8",
+            "nullable": true,
+            "type": "object"
+          },
+          "distance_m": {
+            "description": "Distance in metres (required for treadmill via distance_m or reported_distance_m)",
+            "example": 5000,
+            "maximum": 250000,
+            "minimum": 0,
+            "type": "number"
+          },
+          "duration_s": {
+            "description": "Active duration in seconds (required for treadmill; must not exceed ended_at - started_at by > 5 s)",
+            "example": 1500,
+            "maximum": 86400,
+            "minimum": 1,
+            "type": "number"
+          },
+          "ended_at": {
+            "example": "2026-12-02T05:25:00.000Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "mock_location": {
+            "description": "Client mock-location telemetry flag (defaults to false)",
+            "example": false,
+            "nullable": true,
+            "type": "object"
+          },
+          "reported_distance_m": {
+            "description": "Client-reported distance in metres (alias supported alongside distance_m for treadmill)",
+            "example": 5000,
+            "maximum": 250000,
+            "minimum": 0,
+            "type": "number"
+          },
+          "room_id": {
+            "description": "Optional room identifier for run and walk (rejected for treadmill)",
+            "example": "room_42",
+            "nullable": true,
+            "type": "object"
+          },
+          "source": {
+            "description": "Treadmill telemetry source (required for treadmill)",
+            "example": "manual",
+            "type": "string"
+          },
+          "started_at": {
+            "example": "2026-12-02T05:00:00.000Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "steps": {
+            "description": "Non-negative integer step count (required for walk)",
+            "example": 4200,
+            "minimum": 0,
+            "type": "number"
+          },
+          "track": {
+            "description": "GPS track points (required for run and walk; 2 to 20,000 points)",
+            "items": {
+              "$ref": "#/components/schemas/TrackPointDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "client_run_id",
+          "activity_type",
+          "started_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
+      "SubmitActivityResponseDto": {
+        "properties": {
+          "activity_id": {
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+            "type": "string"
+          },
+          "estimated_coins": {
+            "example": 40,
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "verified",
+              "rejected"
+            ],
+            "example": "pending",
+            "type": "string"
+          }
+        },
+        "required": [
+          "activity_id",
+          "status",
+          "estimated_coins"
+        ],
+        "type": "object"
+      },
+      "TrackPointDto": {
+        "properties": {
+          "acc": {
+            "description": "Horizontal accuracy in metres [0, 1000]",
+            "example": 8.5,
+            "type": "number"
+          },
+          "alt": {
+            "description": "Altitude in metres",
+            "example": 215.2,
+            "type": "number"
+          },
+          "lat": {
+            "description": "WGS84 latitude in [-90, 90]",
+            "example": 28.6139,
+            "type": "number"
+          },
+          "lng": {
+            "description": "WGS84 longitude in [-180, 180]",
+            "example": 77.209,
+            "type": "number"
+          },
+          "t": {
+            "description": "Elapsed seconds from activity start (>= 0, strictly increasing)",
+            "example": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lng",
+          "t"
+        ],
+        "type": "object"
+      },
+      "UpdateAreaRanksDto": {
+        "properties": {
+          "area": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AreaInputDto"
+              }
+            ],
+            "description": "Required when enabling unless a stored area already exists; omitted/null when disabling.",
+            "nullable": true
+          },
+          "enabled": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "UpdateNotificationPrefsDto": {
+        "properties": {
+          "push_enabled": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "push_enabled"
+        ],
+        "type": "object"
+      },
+      "UpdateProfileDto": {
+        "properties": {
+          "birth_year": {
+            "description": "Birth year (sanity range 1900..current year)",
+            "example": 1996,
+            "maximum": 2026,
+            "minimum": 1900,
+            "type": "number"
+          },
+          "consents": {
+            "$ref": "#/components/schemas/ConsentsUpdateDto"
+          },
+          "display_name": {
+            "description": "New display name",
+            "example": "Jane Doe",
+            "maxLength": 24,
+            "minLength": 1,
+            "type": "string"
+          },
+          "height_cm": {
+            "description": "Height in centimeters",
+            "example": 172,
+            "maximum": 280,
+            "minimum": 50,
+            "type": "number"
+          },
+          "height_unit": {
+            "description": "Preferred height display unit",
+            "enum": [
+              "cm",
+              "ft"
+            ],
+            "example": "cm",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateRoomDto": {
+        "properties": {
+          "slots": {
+            "example": 3,
+            "maximum": 20,
+            "minimum": 2,
+            "type": "number"
+          }
+        },
+        "required": [
+          "slots"
+        ],
+        "type": "object"
+      },
+      "VerifySubscriptionDto": {
+        "properties": {
+          "product_id": {
+            "example": "pro_monthly",
+            "type": "string"
+          },
+          "purchase_token": {
+            "example": "fake:active:30",
+            "type": "string"
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "google"
+            ],
+            "example": "google",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store",
+          "product_id",
+          "purchase_token"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Unified OpenAPI specification for ChaloBhaage microservices routed through api-gateway.",
+    "title": "ChaloBhaage API Gateway — Unified API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "gateway_HealthController_live",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Gateway process is alive"
+          }
+        },
+        "summary": "Gateway liveness probe",
+        "tags": [
+          "Gateway"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "gateway_HealthController_ready",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Gateway dependencies are ready"
+          },
+          "503": {
+            "description": "Gateway dependencies are not ready"
+          }
+        },
+        "summary": "Gateway readiness probe (JWKS + Redis)",
+        "tags": [
+          "Gateway"
+        ]
+      }
+    },
+    "/s/{token}": {
+      "get": {
+        "operationId": "share_PublicSharesController_getPublicPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "example": "AbCdEf1234",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HTML share page"
+          },
+          "404": {
+            "description": "NOT_FOUND (unknown or revoked)"
+          }
+        },
+        "summary": "Public HTML page with Open Graph tags and card image",
+        "tags": [
+          "Share"
+        ]
+      }
+    },
+    "/s/{token}/image.png": {
+      "get": {
+        "operationId": "share_PublicSharesController_getPublicImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "example": "AbCdEf1234",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG image binary"
+          },
+          "404": {
+            "description": "NOT_FOUND (unknown or revoked)"
+          }
+        },
+        "summary": "Public PNG card image stream",
+        "tags": [
+          "Share"
+        ]
+      }
+    },
+    "/v1/activities": {
+      "get": {
+        "operationId": "activity_ActivitiesController_listActivities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "enum": [
+                "run",
+                "walk",
+                "treadmill"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "verified",
+                "needs_review",
+                "rejected"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guest callers forbidden"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED: Invalid filter or tampered cursor"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List activities for the authenticated user with keyset pagination (users only)",
+        "tags": [
+          "Activity"
+        ]
+      },
+      "post": {
+        "description": "Accepts uncompressed or gzip-compressed JSON payloads up to configured size limits. Authenticated guests and users are allowed; owner_id and owner_type are always derived from JWT.",
+        "operationId": "activity_ActivitiesController_submitActivity",
+        "parameters": [
+          {
+            "description": "Optional request trace ID propagated to logs and outbox events.",
+            "in": "header",
+            "name": "x-trace-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Set to gzip when sending gzip-compressed JSON body.",
+            "in": "header",
+            "name": "Content-Encoding",
+            "required": false,
+            "schema": {
+              "enum": [
+                "gzip",
+                "identity"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Client-generated idempotency key; must equal client_run_id.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "example": "run-2026-12-01-001",
+              "maxLength": 64,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "run": {
+                  "summary": "Outdoor Run (GPS track)",
+                  "value": {
+                    "activity_type": "run",
+                    "app_version": "1.4.0",
+                    "client_run_id": "run-2026-12-01-001",
+                    "device_model": "Pixel 8",
+                    "duration_s": 1500,
+                    "ended_at": "2026-12-02T05:25:00.000Z",
+                    "reported_distance_m": 5000,
+                    "room_id": "room_weekly_5k",
+                    "started_at": "2026-12-02T05:00:00.000Z",
+                    "track": [
+                      {
+                        "acc": 6,
+                        "alt": 215,
+                        "lat": 28.6139,
+                        "lng": 77.209,
+                        "t": 0
+                      },
+                      {
+                        "acc": 8,
+                        "alt": 217,
+                        "lat": 28.6184,
+                        "lng": 77.209,
+                        "t": 150
+                      }
+                    ]
+                  }
+                },
+                "treadmill": {
+                  "summary": "Indoor Treadmill (no GPS track, room_id omitted)",
+                  "value": {
+                    "activity_type": "treadmill",
+                    "app_version": "1.4.0",
+                    "client_run_id": "tm-2026-12-01-001",
+                    "device_model": "iPhone 15",
+                    "distance_m": 3000,
+                    "duration_s": 1200,
+                    "ended_at": "2026-12-02T07:20:00.000Z",
+                    "source": "manual",
+                    "started_at": "2026-12-02T07:00:00.000Z"
+                  }
+                },
+                "walk": {
+                  "summary": "Outdoor Walk (GPS track + steps)",
+                  "value": {
+                    "activity_type": "walk",
+                    "client_run_id": "walk-2026-12-01-001",
+                    "duration_s": 1800,
+                    "ended_at": "2026-12-02T06:30:00.000Z",
+                    "started_at": "2026-12-02T06:00:00.000Z",
+                    "steps": 3400,
+                    "track": [
+                      {
+                        "acc": 5,
+                        "lat": 28.6139,
+                        "lng": 77.209,
+                        "t": 0
+                      },
+                      {
+                        "acc": 7,
+                        "lat": 28.6155,
+                        "lng": 77.209,
+                        "t": 600
+                      }
+                    ]
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SubmitActivityDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitActivityResponseDto"
+                }
+              }
+            },
+            "description": "Idempotent replay returning existing submission summary"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitActivityResponseDto"
+                }
+              }
+            },
+            "description": "Activity accepted for verification"
+          },
+          "400": {
+            "description": "BAD_REQUEST: Invalid JSON or malformed gzip stream"
+          },
+          "401": {
+            "description": "UNAUTHORIZED: Missing or invalid bearer token"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT or CLIENT_RUN_ID_TAKEN"
+          },
+          "413": {
+            "description": "TRACK_TOO_LARGE: Body exceeds byte cap"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA: Invalid Content-Type or Content-Encoding"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED: Payload or domain rule failure"
+          },
+          "429": {
+            "description": "RATE_LIMITED: Pending activity cap exceeded"
+          },
+          "503": {
+            "description": "STORAGE_UNAVAILABLE: Object storage failed (sets Retry-After header)",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested retry delay in seconds",
+                "schema": {
+                  "example": "30",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit a finished run, walk, or treadmill activity",
+        "tags": [
+          "Activity"
+        ]
+      }
+    },
+    "/v1/activities/summary": {
+      "get": {
+        "operationId": "activity_ActivitiesController_getSummary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivitySummaryDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guest callers forbidden"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED: Invalid date filter"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get verified activity summary for the authenticated user (users only)",
+        "tags": [
+          "Activity"
+        ]
+      }
+    },
+    "/v1/activities/{id}": {
+      "delete": {
+        "operationId": "activity_ActivitiesController_deleteActivity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted (or already deleted)"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guest callers forbidden"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete an activity and remove its stored track object (users only, idempotent)",
+        "tags": [
+          "Activity"
+        ]
+      },
+      "get": {
+        "operationId": "activity_ActivitiesController_getActivity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ActivityDetailDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ActivityNeedsReviewDto"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get a single activity belonging to the authenticated caller (guest or user)",
+        "tags": [
+          "Activity"
+        ]
+      }
+    },
+    "/v1/activities/{id}/appeal": {
+      "post": {
+        "operationId": "verification_AppealsController_createAppeal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAppealDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Appeal created"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED for guests"
+          },
+          "404": {
+            "description": "NOT_FOUND if activity missing or not owned"
+          },
+          "409": {
+            "description": "NOT_APPEALABLE or APPEAL_EXISTS"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit an appeal for a flagged activity (users only, owner only)",
+        "tags": [
+          "Verification"
+        ]
+      }
+    },
+    "/v1/appeals/{id}": {
+      "get": {
+        "operationId": "verification_AppealsController_getAppeal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Appeal status timeline"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get appeal status timeline (owner only; no internal notes or reasons)",
+        "tags": [
+          "Verification"
+        ]
+      }
+    },
+    "/v1/auth/forgot-password": {
+      "post": {
+        "description": "Generates a single-use expiring reset token for matching email accounts without leaking account existence. Always returns 202.",
+        "operationId": "identity_AuthController_forgotPassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Reset request accepted"
+          },
+          "422": {
+            "description": "Invalid email format"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        },
+        "summary": "Request password reset link",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "description": "Authenticates user and returns fresh access and refresh tokens.",
+        "operationId": "identity_AuthController_login",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated successfully"
+          },
+          "401": {
+            "description": "Invalid credentials or unauthenticated"
+          },
+          "429": {
+            "description": "Rate limit exceeded (5 failed attempts)"
+          }
+        },
+        "summary": "Log in with Email, Google, or Apple",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "description": "Revokes the session family corresponding to the given refresh token.",
+        "operationId": "identity_AuthController_logout",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Logged out successfully"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Log out and revoke session family",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "description": "Invalidates presented refresh token and issues a new pair. If already-used token is presented, revokes entire family.",
+        "operationId": "identity_AuthController_refresh",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "New token pair issued"
+          },
+          "401": {
+            "description": "Invalid, expired, or reused refresh token"
+          }
+        },
+        "summary": "Rotate refresh token",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/auth/reset-password": {
+      "post": {
+        "description": "Consumes reset token, updates password, and revokes all active user sessions.",
+        "operationId": "identity_AuthController_resetPassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Password reset succeeded"
+          },
+          "400": {
+            "description": "Invalid, expired, or already-used reset token"
+          },
+          "422": {
+            "description": "Password validation failed"
+          }
+        },
+        "summary": "Reset password with single-use token",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/auth/signup": {
+      "post": {
+        "description": "Creates a new user account. When merge_guest_id is provided, request must contain guest Bearer token to authorize merge.",
+        "operationId": "identity_AuthController_signup",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/EmailSignupDto"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OAuthSignupDto"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "User account created"
+          },
+          "403": {
+            "description": "Guest token mismatch during merge"
+          },
+          "409": {
+            "description": "Email already taken or guest already merged"
+          }
+        },
+        "summary": "Sign up with Google, Apple, or Email/Password",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/config": {
+      "get": {
+        "operationId": "config_PublicConfigController_getPublicConfig",
+        "parameters": [
+          {
+            "description": "Cached ETag value",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active public config with ETag and Cache-Control"
+          },
+          "304": {
+            "description": "Not Modified when If-None-Match matches ETag"
+          }
+        },
+        "summary": "Get active public gameplay and shop configuration",
+        "tags": [
+          "Config"
+        ]
+      }
+    },
+    "/v1/devices": {
+      "post": {
+        "operationId": "notification_DevicesController_registerDevice",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDeviceDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Device token registered (token masked in response)"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "422": {
+            "description": "Validation failed"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Register or reassign a push device token for the caller",
+        "tags": [
+          "Notification"
+        ]
+      }
+    },
+    "/v1/devices/{token}": {
+      "delete": {
+        "operationId": "notification_DevicesController_removeDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Token removed or not owned by caller"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove a device token owned by the caller (idempotent 204)",
+        "tags": [
+          "Notification"
+        ]
+      }
+    },
+    "/v1/guests": {
+      "post": {
+        "description": "Creates a new guest profile or reuses an existing active one for the same device_id. Returns JWT access token and refresh token.",
+        "operationId": "identity_GuestsController_createGuest",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGuestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Existing active guest reused with fresh tokens"
+          },
+          "201": {
+            "description": "New guest created"
+          }
+        },
+        "summary": "Create or reuse a guest account on first app launch",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/leaderboard": {
+      "get": {
+        "description": "Returns extended leaderboard response (scope, scopeKey, label, me, items, nextCursor) while preserving backward-compatible entries/caller fields.",
+        "operationId": "progression_ProgressionController_getLeaderboard",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "run",
+              "enum": [
+                "run",
+                "walk"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "Legacy alias for mode",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "enum": [
+                "run",
+                "walk"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "global",
+              "enum": [
+                "global",
+                "distance_10k",
+                "city",
+                "state",
+                "country"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque keyset pagination cursor from nextCursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "caller": {
+                        "rank": 2,
+                        "rating": 1320,
+                        "tier": "specialist",
+                        "user_id": "u_01J..."
+                      },
+                      "entries": [
+                        {
+                          "rank": 1,
+                          "rating": 1410,
+                          "tier": "specialist",
+                          "user_id": "u_01J..."
+                        }
+                      ],
+                      "items": [
+                        {
+                          "avatarUrl": null,
+                          "displayName": "Riya",
+                          "elo": 1410,
+                          "isMe": false,
+                          "rank": 1,
+                          "tier": "specialist",
+                          "userId": "u_01J..."
+                        }
+                      ],
+                      "label": "City",
+                      "limit": 20,
+                      "me": {
+                        "delta": 1,
+                        "elo": 1320,
+                        "rank": 2,
+                        "total": 25
+                      },
+                      "nextCursor": null,
+                      "scope": "city",
+                      "scopeKey": "IN:karnataka:bengaluru",
+                      "type": "run"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Leaderboard page"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get paginated leaderboard by mode (run|walk) and scope (global|distance_10k|city|state|country)",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/levels": {
+      "get": {
+        "operationId": "progression_LevelsController_getLevels",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List progression levels, states, and skip eligibility",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/levels/skip": {
+      "post": {
+        "operationId": "progression_LevelsController_skipLevels",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkipLevelsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "402": {
+            "description": "INSUFFICIENT_COINS"
+          },
+          "403": {
+            "description": "SKIP_ABOVE_CEILING | PREMIUM_REQUIRED | LEVELS_BLOCKED | ACCOUNT_REQUIRED"
+          },
+          "409": {
+            "description": "LEVEL_MISMATCH | IDEMPOTENCY_CONFLICT"
+          },
+          "422": {
+            "description": "MAX_SKIP_EXCEEDED | IDEMPOTENCY_KEY_REQUIRED | VALIDATION_FAILED"
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Skip one or more levels by spending coins via wallet saga",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/me": {
+      "delete": {
+        "description": "Marks account pending_deletion after a 7-day grace period without revoking active sessions. Returns { status, scheduled_for }.",
+        "operationId": "identity_MeController_deleteMe",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Deletion scheduled (pending_deletion)"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Schedule account deletion",
+        "tags": [
+          "Identity"
+        ]
+      },
+      "get": {
+        "description": "Returns profile details for the authenticated user or guest token.",
+        "operationId": "identity_MeController_getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Profile retrieved"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get current user or guest profile",
+        "tags": [
+          "Identity"
+        ]
+      },
+      "patch": {
+        "description": "Updates display name (1-24 chars), height, birth year, and consent flags for user tokens. Guests receive 403 Forbidden.",
+        "operationId": "identity_MeController_updateMe",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Profile updated"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update current user profile and consents",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/me/badges": {
+      "get": {
+        "operationId": "progression_ProgressionController_getMyBadges",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get earned and available badges for authenticated user",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/me/badges/featured": {
+      "put": {
+        "operationId": "progression_ProgressionController_setFeaturedBadges",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutFeaturedBadgesDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "BADGE_NOT_EARNED | VALIDATION_FAILED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Set up to 3 earned featured badges",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/me/cancel-deletion": {
+      "post": {
+        "description": "Cancels a pending grace-period account deletion and restores active status.",
+        "operationId": "identity_MeController_cancelDeletion",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Deletion cancelled; account is active"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cancel scheduled account deletion",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/me/export": {
+      "get": {
+        "description": "Emits subject.export.requested event and returns an export ticket.",
+        "operationId": "identity_MeController_requestExport",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Export requested"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Request data export",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/me/level-access": {
+      "get": {
+        "operationId": "verification_MeLevelAccessController_getMyLevelAccess",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Check whether the authenticated subject can access ranked levels",
+        "tags": [
+          "Verification"
+        ]
+      }
+    },
+    "/v1/me/merge-guest": {
+      "post": {
+        "description": "Validates ownership of guest_access_token, queues account.merged event, and is idempotent on repeat calls.",
+        "operationId": "identity_MeController_mergeGuest",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeGuestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Guest merge queued"
+          },
+          "403": {
+            "description": "Forbidden for guests or guest token mismatch"
+          },
+          "404": {
+            "description": "Guest not found or expired"
+          },
+          "409": {
+            "description": "Guest already merged into another account"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Merge an existing guest account into the authenticated user",
+        "tags": [
+          "Identity"
+        ]
+      }
+    },
+    "/v1/me/profile": {
+      "get": {
+        "operationId": "progression_ProgressionController_getMyProfile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get authenticated user progression profile",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/notification-prefs": {
+      "get": {
+        "operationId": "notification_NotificationPrefsController_getPrefs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Current push notification preferences"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get push notification preferences for the caller",
+        "tags": [
+          "Notification"
+        ]
+      },
+      "put": {
+        "operationId": "notification_NotificationPrefsController_updatePrefs",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationPrefsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated push notification preferences"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "422": {
+            "description": "Validation failed"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update push notification preferences for the caller",
+        "tags": [
+          "Notification"
+        ]
+      }
+    },
+    "/v1/profile/area-ranks": {
+      "patch": {
+        "description": "Stores approximate city/state/country only (no GPS coordinates). Disabling removes stored area and excludes the user from area leaderboards immediately.",
+        "operationId": "progression_ProfileController_updateAreaRanks",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAreaRanksDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "area": {
+                        "city": "Bengaluru",
+                        "country": "IN",
+                        "state": "Karnataka"
+                      },
+                      "areaRanks": {
+                        "enabled": true,
+                        "items": []
+                      },
+                      "enabled": true,
+                      "profile": {}
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Updated consent, areaRanks, and full profile"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Enable or disable area-ranks consent and update approximate area (city, state, country ISO)",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/profile/me": {
+      "get": {
+        "operationId": "progression_ProfileController_getMyProfile",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "run",
+              "enum": [
+                "run",
+                "walk"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "areaRanks": {
+                        "enabled": true,
+                        "items": [
+                          {
+                            "caption": "of 214 runners",
+                            "delta": 2,
+                            "label": "City",
+                            "rank": 4,
+                            "scope": "city",
+                            "total": 214
+                          }
+                        ]
+                      },
+                      "badges": {
+                        "earnedCount": 2,
+                        "featured": [],
+                        "featuredLimit": 3,
+                        "locked": [],
+                        "recent": [],
+                        "totalCount": 7
+                      },
+                      "levelProgress": {
+                        "levelId": "level_3",
+                        "objective": "3.0 km under 27:00",
+                        "order": 3,
+                        "progressLabel": "2.0 / 3.0 km",
+                        "progressPct": 67,
+                        "rewardCoins": 50,
+                        "title": "Level 3"
+                      },
+                      "personalBests": [
+                        {
+                          "id": "best_10k",
+                          "label": "Best 10K",
+                          "runId": "a_01J...",
+                          "unit": "time",
+                          "value": "48:12"
+                        }
+                      ],
+                      "ratings": {
+                        "run": {
+                          "elo": 1320,
+                          "eloToNextTier": 0,
+                          "nextTier": {
+                            "id": "specialist",
+                            "minElo": 1300,
+                            "name": "Specialist"
+                          },
+                          "requiredLevelForNextTier": 4,
+                          "requiresLevelsForNextTier": true,
+                          "tier": {
+                            "id": "pupil",
+                            "name": "Pupil",
+                            "order": 2
+                          },
+                          "tierProgressPct": 100
+                        },
+                        "walk": {
+                          "elo": 1200,
+                          "eloToNextTier": 0,
+                          "nextTier": {
+                            "id": "pupil",
+                            "minElo": 1100,
+                            "name": "Pupil"
+                          },
+                          "requiredLevelForNextTier": 2,
+                          "requiresLevelsForNextTier": true,
+                          "tier": {
+                            "id": "newbie",
+                            "name": "Newbie",
+                            "order": 1
+                          },
+                          "tierProgressPct": 100
+                        }
+                      },
+                      "records": {
+                        "currentLevel": 3,
+                        "currentStreakDays": 3,
+                        "highestLevelCleared": 2,
+                        "levelsClearedCount": 2,
+                        "longestStreakDays": 7,
+                        "raceWins": 1,
+                        "totalDistanceKm": 42.5
+                      },
+                      "user": {
+                        "avatarUrl": null,
+                        "displayName": "Aarav",
+                        "id": "u_01J...",
+                        "isPro": false
+                      }
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Full user profile contract"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get full mobile profile payload (ratings, tier progression, area ranks, records, personal bests, badges, level progress)",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/rooms": {
+      "post": {
+        "operationId": "room_RoomsController_createRoom",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoomDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Room created with host as first member"
+          },
+          "403": {
+            "description": "Guests cannot create rooms (ACCOUNT_REQUIRED)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a race room (signed-in users only)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/by-code/{code}": {
+      "get": {
+        "operationId": "room_RoomsController_getRoomByCode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public room metadata and notice"
+          },
+          "404": {
+            "description": "Room not found"
+          }
+        },
+        "summary": "Public room summary by share code (no member data)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{code}/join": {
+      "post": {
+        "operationId": "room_RoomsController_joinRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRoomDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Joined room"
+          },
+          "409": {
+            "description": "ROOM_FULL, ROOM_LOCKED, or NAME_TAKEN"
+          },
+          "422": {
+            "description": "NOTICE_NOT_ACCEPTED or validation error"
+          }
+        },
+        "summary": "Join a room as user, guest, or unauthenticated (mints guest_token)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}": {
+      "get": {
+        "operationId": "room_RoomsController_getRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Room state and member list"
+          },
+          "404": {
+            "description": "Room not found or caller is not a member"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get room lobby/state details (members only, 404 for others)",
+        "tags": [
+          "Room"
+        ]
+      },
+      "patch": {
+        "operationId": "room_RoomsController_updateRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoomDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Room slots updated"
+          },
+          "403": {
+            "description": "Only host can update room"
+          },
+          "409": {
+            "description": "SLOTS_BELOW_JOINED or ROOM_LOCKED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update room slots in lobby (host only)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}/finish": {
+      "post": {
+        "operationId": "room_RoomsController_finishRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishRoomDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Member finish recorded"
+          },
+          "409": {
+            "description": "ROOM_LOCKED if race has not started"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Record member finish and finalize room when all finished or left",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}/leave": {
+      "post": {
+        "operationId": "room_RoomsController_leaveRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Left room"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Leave a room (hands over host if host leaves)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}/members/{member_id}": {
+      "delete": {
+        "operationId": "room_RoomsController_removeMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Member removed"
+          },
+          "403": {
+            "description": "Only host can remove members"
+          },
+          "422": {
+            "description": "CANNOT_REMOVE_SELF"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove a member in lobby (host only, not self)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}/rematch": {
+      "post": {
+        "operationId": "room_RoomsController_rematchRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Rematch room created"
+          },
+          "403": {
+            "description": "Only host can create a rematch"
+          },
+          "409": {
+            "description": "ROOM_LOCKED if room is not finished"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a new room with the same settings (host, finished room only)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}/results": {
+      "get": {
+        "operationId": "room_RoomsController_getResults",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ranked room results with WINNER award"
+          },
+          "404": {
+            "description": "Room not found or caller is not a member"
+          },
+          "409": {
+            "description": "ROOM_NOT_FINISHED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get final race results (members only)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}/start": {
+      "post": {
+        "operationId": "room_RoomsController_startRoom",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Countdown started with go_at and live_mode"
+          },
+          "403": {
+            "description": "Only host can start room"
+          },
+          "409": {
+            "description": "ROOM_NOT_FULL or ROOM_LOCKED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Start countdown (host only, when can_start is true)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/shares": {
+      "get": {
+        "operationId": "share_SharesController_listOwnShares",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareListResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guests forbidden"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active share cards owned by the caller",
+        "tags": [
+          "Share"
+        ]
+      },
+      "post": {
+        "operationId": "share_SharesController_createShare",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShareDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateShareResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guests forbidden"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED or NOT_SHAREABLE"
+          },
+          "502": {
+            "description": "RENDER_FAILED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create and render a share card for a verified run or finished race",
+        "tags": [
+          "Share"
+        ]
+      }
+    },
+    "/v1/shares/{id}": {
+      "delete": {
+        "operationId": "share_SharesController_revokeShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked (or already revoked)"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED: Guests forbidden"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke a share card and delete its stored PNG (idempotent)",
+        "tags": [
+          "Share"
+        ]
+      }
+    },
+    "/v1/shop/items": {
+      "get": {
+        "operationId": "wallet_ShopController_getItems",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "items": [
+                        {
+                          "available_from": null,
+                          "available_to": null,
+                          "can_buy": true,
+                          "cannot_buy_reason": null,
+                          "category": "card_theme",
+                          "description": "Warm dusk gradient theme for your run share cards.",
+                          "id": "theme_dusk",
+                          "is_consumable": false,
+                          "is_pro_only": false,
+                          "max_owned": 1,
+                          "name": "Dusk",
+                          "owned": false,
+                          "owned_quantity": 0,
+                          "preview": {
+                            "colors": [
+                              "#2D1B4E",
+                              "#F97316"
+                            ],
+                            "icon_key": "card_theme_dusk"
+                          },
+                          "price": 150,
+                          "sort_order": 10,
+                          "type": "card_theme"
+                        }
+                      ],
+                      "version": 1
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Active items inside availability window ordered by sort_order."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active shop items with per-user ownership and eligibility fields",
+        "tags": [
+          "Wallet"
+        ]
+      }
+    },
+    "/v1/shop/owned": {
+      "get": {
+        "operationId": "wallet_ShopController_getOwned",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "items": [
+                        {
+                          "category": "card_theme",
+                          "description": "Warm dusk gradient theme for your run share cards.",
+                          "equippable": true,
+                          "equipped": true,
+                          "id": "pu_01J...",
+                          "is_consumable": false,
+                          "item_id": "theme_dusk",
+                          "item_type": "card_theme",
+                          "name": "Dusk",
+                          "preview": {
+                            "colors": [
+                              "#2D1B4E",
+                              "#F97316"
+                            ],
+                            "icon_key": "card_theme_dusk"
+                          },
+                          "price": 150,
+                          "purchased_at": "2026-12-18T10:00:00.000Z",
+                          "quantity": 1
+                        }
+                      ]
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Owned items with equip state and aggregated consumable quantities."
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED for guests."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List items owned by the authenticated user (consumables aggregated with quantity)",
+        "tags": [
+          "Wallet"
+        ]
+      }
+    },
+    "/v1/shop/owned/{item_id}/equip": {
+      "put": {
+        "operationId": "wallet_ShopController_equipOwned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquipItemDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated list of owned items."
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED (guests) or ITEM_NOT_OWNED."
+          },
+          "404": {
+            "description": "ITEM_NOT_FOUND."
+          },
+          "422": {
+            "description": "ITEM_NOT_EQUIPPABLE (e.g. consumables)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Equip or un-equip an owned non-consumable item (users only)",
+        "tags": [
+          "Wallet"
+        ]
+      }
+    },
+    "/v1/shop/purchase": {
+      "post": {
+        "operationId": "wallet_ShopController_purchase",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseItemDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "balance": 350,
+                      "balance_after": 350,
+                      "balance_before": 500,
+                      "category": "card_theme",
+                      "item": {
+                        "available_from": null,
+                        "available_to": null,
+                        "can_buy": false,
+                        "cannot_buy_reason": "owned",
+                        "category": "card_theme",
+                        "description": "Warm dusk gradient theme for your run share cards.",
+                        "id": "theme_dusk",
+                        "is_consumable": false,
+                        "is_pro_only": false,
+                        "max_owned": 1,
+                        "name": "Dusk",
+                        "owned": true,
+                        "owned_quantity": 1,
+                        "preview": {
+                          "colors": [
+                            "#2D1B4E",
+                            "#F97316"
+                          ],
+                          "icon_key": "card_theme_dusk"
+                        },
+                        "price": 150,
+                        "sort_order": 10,
+                        "type": "card_theme"
+                      },
+                      "item_id": "theme_dusk",
+                      "item_type": "card_theme",
+                      "ledger_id": "l_01J...",
+                      "price": 150,
+                      "purchase_id": "pu_01J...",
+                      "purchased_at": "2026-12-18T10:00:00.000Z",
+                      "replayed": false
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Purchase succeeded (or replayed idempotently)."
+          },
+          "402": {
+            "description": "INSUFFICIENT_COINS (includes details.shortfall, available, required)."
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED (guests) or PRO_REQUIRED (non-Pro user on Pro-only item)."
+          },
+          "404": {
+            "description": "ITEM_NOT_FOUND."
+          },
+          "409": {
+            "description": "ALREADY_OWNED, MAX_REACHED, ITEM_UNAVAILABLE, or IDEMPOTENCY_CONFLICT."
+          },
+          "422": {
+            "description": "IDEMPOTENCY_KEY_REQUIRED."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Purchase a shop item atomically (users only)",
+        "tags": [
+          "Wallet"
+        ]
+      }
+    },
+    "/v1/streak/freeze": {
+      "post": {
+        "operationId": "progression_ProgressionController_applyStreakFreeze",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreakFreezeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "NO_FREEZES_AVAILABLE | VALIDATION_FAILED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Apply a streak freeze to a missed UTC day within the last 7 days",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/subscription": {
+      "get": {
+        "operationId": "subscription_SubscriptionController_getSubscription",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get authenticated user subscription and premium status",
+        "tags": [
+          "Subscription"
+        ]
+      }
+    },
+    "/v1/subscription/restore": {
+      "post": {
+        "operationId": "subscription_SubscriptionController_restore",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreSubscriptionsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Re-verify and rebind only the caller own store purchases",
+        "tags": [
+          "Subscription"
+        ]
+      }
+    },
+    "/v1/subscription/verify": {
+      "post": {
+        "operationId": "subscription_SubscriptionController_verify",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifySubscriptionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Verify a store purchase token and recompute premium status",
+        "tags": [
+          "Subscription"
+        ]
+      }
+    },
+    "/v1/wallet": {
+      "get": {
+        "operationId": "wallet_WalletController_getWallet",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "available": 250,
+                      "balance": 250,
+                      "currency": "coins",
+                      "held": 40,
+                      "held_explanation": "Coins from flagged runs stay on hold until verification or appeal review completes.",
+                      "recent": [
+                        {
+                          "at": "2026-12-18T10:00:00.000Z",
+                          "badge_label": "Held",
+                          "delta": 40,
+                          "id": "l_01J...",
+                          "reason": "run_verified",
+                          "ref": {
+                            "id": "act_01J...",
+                            "type": "activity"
+                          },
+                          "ref_id": "act_01J...",
+                          "status": "held",
+                          "title": "Run reward",
+                          "type": "run_reward"
+                        }
+                      ]
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Wallet summary with available balance, held amount, explanation, and currency."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get authenticated subject wallet balance, available, held explanation, and recent ledger",
+        "tags": [
+          "Wallet"
+        ]
+      }
+    },
+    "/v1/wallet/ledger": {
+      "get": {
+        "operationId": "wallet_WalletController_getLedger",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "items": [
+                        {
+                          "at": "2026-12-18T10:00:00.000Z",
+                          "badge_label": "Released",
+                          "delta": 40,
+                          "id": "l_01J...",
+                          "reason": "run_verified",
+                          "ref": {
+                            "id": "act_01J...",
+                            "type": "activity"
+                          },
+                          "ref_id": "act_01J...",
+                          "status": "released",
+                          "title": "Run reward",
+                          "type": "run_reward"
+                        }
+                      ],
+                      "next_cursor": null
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Paginated ledger items with display type, status, title, badge_label, and ref."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Paginate authenticated subject ledger with signed keyset cursor",
+        "tags": [
+          "Wallet"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "ChaloBhaage API Gateway",
+      "url": "http://localhost:3000"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Guest creation, OAuth/email authentication, token refresh/logout, and user profile (/v1/guests, /v1/auth/*, /v1/me*).",
+      "name": "Identity"
+    },
+    {
+      "description": "Run, walk, and treadmill activity submission, history, summaries, and deletion (/v1/activities*).",
+      "name": "Activity"
+    },
+    {
+      "description": "Anti-cheat level access checks and activity verification appeals (/v1/me/level-access, /v1/appeals*, /v1/activities/{id}/appeal).",
+      "name": "Verification"
+    },
+    {
+      "description": "Coin wallet balance, ledger, shop catalog, owned items, and purchases (/v1/wallet*, /v1/shop*).",
+      "name": "Wallet"
+    },
+    {
+      "description": "Levels, level skips, user progression profile, badges, leaderboard, and streak freezes (/v1/levels*, /v1/me/profile, /v1/me/badges*, /v1/leaderboard, /v1/streak/*).",
+      "name": "Progression"
+    },
+    {
+      "description": "Multiplayer race rooms lifecycle and standings (/v1/rooms*). WebSocket upgrades at WS /rooms/* are not shown in REST Swagger.",
+      "name": "Room"
+    },
+    {
+      "description": "Share card creation/deletion and public Open Graph / PNG share links (/v1/shares*, /s/*).",
+      "name": "Share"
+    },
+    {
+      "description": "Subscription status, Apple/Google receipt verification, and restore (/v1/subscription*).",
+      "name": "Subscription"
+    },
+    {
+      "description": "Public published gameplay & shop configuration (/v1/config).",
+      "name": "Config"
+    },
+    {
+      "description": "Device push token registration and notification preferences (/v1/devices*, /v1/notification-prefs).",
+      "name": "Notification"
+    },
+    {
+      "description": "API Gateway liveness and readiness probes.",
+      "name": "Gateway"
+    }
+  ]
+}
