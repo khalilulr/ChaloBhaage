@@ -38,8 +38,9 @@ export class MeController {
 
   @Patch()
   @ApiOperation({
-    summary: 'Update current user display name',
-    description: 'Updates display name for user tokens. Guests receive 403 Forbidden.',
+    summary: 'Update current user display name, avatar URL, or area ranks consent',
+    description:
+      'Updates display name, avatar_url, or consent_area_ranks for user tokens. Guests receive 403 Forbidden.',
   })
   @ApiResponse({ status: 200, description: 'Profile updated' })
   @ApiResponse({ status: 403, description: 'Forbidden for guests' })

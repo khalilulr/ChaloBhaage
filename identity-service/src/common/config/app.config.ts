@@ -46,6 +46,8 @@ export default registerAs('app', () => {
       graceDays: parseInt(process.env.DELETION_GRACE_DAYS ?? '7', 10),
     },
 
+    internalApiToken: process.env.INTERNAL_API_TOKEN ?? '',
+
     otel: {
       serviceName: process.env.OTEL_SERVICE_NAME ?? 'identity-service',
       exporterEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? '',

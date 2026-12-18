@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { ValidationPipe } from '@nestjs/common';
+import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
@@ -52,7 +52,12 @@ async function bootstrap() {
 
   // ── API versioning (prefix /v1) ───────────────────────────────────────────
   app.setGlobalPrefix('v1', {
-    exclude: ['health/live', 'health/ready', '.well-known/jwks.json'],
+    exclude: [
+      { path: 'health/live', method: RequestMethod.GET },
+      { path: 'health/ready', method: RequestMethod.GET },
+      { path: '.well-known/jwks.json', method: RequestMethod.GET },
+      { path: 'internal/(.*)', method: RequestMethod.ALL },
+    ],
   });
 
   // ── Swagger / OpenAPI ─────────────────────────────────────────────────────
