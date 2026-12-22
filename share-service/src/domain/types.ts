@@ -40,7 +40,7 @@ export interface ShareThemeColors {
 
 export interface PodiumEntry {
   rank: number;
-  name: string;
+  field_size?: number;
   finish_s?: number | null;
   distance_m?: number | null;
   tied?: boolean;

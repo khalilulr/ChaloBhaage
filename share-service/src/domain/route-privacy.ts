@@ -89,12 +89,35 @@ function defaultCryptoRng(): number {
 }
 
 /**
+ * Deterministic CSPRNG-seeded PRNG (SHA-256 counter mode) so every card created from the
+ * same source activity/race produces the exact same offset & jittered silhouette.
+ * Prevents averaging multiple cards from the same run to recover the true route.
+ */
+export function createSeededRng(seed: string): () => number {
+  let counter = 0;
+  let buf: Buffer = Buffer.alloc(0);
+  let offset = 0;
+
+  return () => {
+    if (offset + 4 > buf.length) {
+      buf = crypto.createHash('sha256').update(`${seed}:${counter}`).digest();
+      counter += 1;
+      offset = 0;
+    }
+    const val = buf.readUInt32BE(offset);
+    offset += 4;
+    return val / 0x1_0000_0000;
+  };
+}
+
+/**
  * Converts a raw Google Encoded Polyline into privacy-safe `[0..1, 0..1]` points:
  * 1. Trims start and end by `trimMeters`.
  * 2. Downsamples to `maxPoints`.
  * 3. Projects into local tangent plane, strips origin & Earth units, normalizes to `0..1`.
- * 4. Applies a random offset and slight jitter (`jitterRatio`) so two cards from the same
- *    route do not expose identical start/end normalized coordinates.
+ * 4. Applies a deterministic offset and jitter (`jitterRatio`) seeded from the source id
+ *    (when `seed` is provided) so repeated cards from the same route share one identical
+ *    silhouette and cannot be averaged to recover the true route.
  */
 export function buildPrivacySafeRoutePreview(
   routePolyline: string | null | undefined,
@@ -102,6 +125,7 @@ export function buildPrivacySafeRoutePreview(
     trimMeters?: number;
     maxPoints?: number;
     jitterRatio?: number;
+    seed?: string | null;
     rng?: () => number;
   } = {},
 ): RoutePreview {
@@ -117,7 +141,9 @@ export function buildPrivacySafeRoutePreview(
   const trimMeters = opts.trimMeters ?? 150;
   const maxPoints = opts.maxPoints ?? 48;
   const jitterRatio = Math.max(0, Math.min(0.1, opts.jitterRatio ?? 0.03));
-  const rng = opts.rng ?? defaultCryptoRng;
+  const rng =
+    opts.rng ??
+    (opts.seed && opts.seed.trim().length > 0 ? createSeededRng(opts.seed) : defaultCryptoRng);
 
   const trimmed = trimRoutePoints(rawPoints, trimMeters);
   if (trimmed.length < 2) {
@@ -201,4 +227,35 @@ export function formatDateOnlyIso(dateIso?: string | null): string {
     return '';
   }
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Generates a privacy-safe public title strictly from card type and date only.
+ * Never uses user-written activity titles, room names, or place names.
+ */
+export function buildServerPublicTitle(
+  kind: 'run' | 'race',
+  opts: { activityType?: string | null; dateIso?: string | null } = {},
+): string {
+  const typeLabel =
+    kind === 'race'
+      ? 'Race'
+      : opts.activityType === 'walk'
+        ? 'Walk'
+        : opts.activityType === 'treadmill'
+          ? 'Treadmill'
+          : 'Run';
+
+  const dateIso = opts.dateIso ? new Date(opts.dateIso) : null;
+  if (!dateIso || Number.isNaN(dateIso.getTime())) {
+    return sanitizePublicTitle(typeLabel === 'Race' ? 'Race Card' : `Verified ${typeLabel}`);
+  }
+
+  const dateShort = dateIso.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  return sanitizePublicTitle(`${typeLabel} · ${dateShort}`, typeLabel);
 }

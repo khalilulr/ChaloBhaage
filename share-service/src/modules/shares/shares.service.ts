@@ -9,6 +9,7 @@ import { generateShareId, generateShareToken } from '../../common/ids/generate-i
 import { MetricsService } from '../../common/metrics/metrics.service';
 import {
   buildPrivacySafeRoutePreview,
+  buildServerPublicTitle,
   CardRenderError,
   DEFAULT_THEME_COLORS,
   formatDateOnlyIso,
@@ -311,6 +312,7 @@ export class SharesService {
         trimMeters: runtime.route_trim_m,
         maxPoints: runtime.route_max_points,
         jitterRatio: runtime.route_jitter_ratio,
+        seed: `run:${activityId}`,
       });
       const distanceM =
         activity.computed_distance_m ?? activity.distance_m ?? activity.reported_distance_m ?? 0;
@@ -323,10 +325,10 @@ export class SharesService {
         reason: null,
         type: 'run' as const,
         preview: {
-          title: sanitizePublicTitle(
-            activity.title?.trim() || this.defaultRunTitle(activity.type),
-            this.defaultRunTitle(activity.type),
-          ),
+          title: buildServerPublicTitle('run', {
+            activityType: activity.type,
+            dateIso: activity.started_at,
+          }),
           date: formatDateOnlyIso(activity.started_at),
           distance_label: formatDistanceKm(distanceM),
           pace_label: formatPace(paceVal),
@@ -421,11 +423,15 @@ export class SharesService {
       trimMeters: runtime.route_trim_m,
       maxPoints: runtime.route_max_points,
       jitterRatio: runtime.route_jitter_ratio,
+      seed: `race:${targetRoomId}`,
     });
     const hasCoins =
       typeof callerResult.coins_awarded === 'number' && callerResult.coins_awarded > 0;
     const hasPodium = Number.isInteger(callerResult.rank) && callerResult.rank >= 1;
-    const podiumLabel = hasPodium ? `#${callerResult.rank}${callerResult.tied ? 'T' : ''}` : null;
+    const fieldSize = room.results.length;
+    const podiumLabel = hasPodium
+      ? `#${callerResult.rank}${callerResult.tied ? 'T' : ''} of ${fieldSize}`
+      : null;
     const existing = await this.findLatestActiveCard(subject.sub, 'race', targetRoomId);
 
     return {
@@ -433,7 +439,7 @@ export class SharesService {
       reason: null,
       type: 'race' as const,
       preview: {
-        title: sanitizePublicTitle(room.title?.trim() || 'ChaloBhaage Race', 'ChaloBhaage Race'),
+        title: buildServerPublicTitle('race', { dateIso: room.finished_at ?? null }),
         date: formatDateOnlyIso(room.finished_at ?? null),
         distance_label: formatDistanceKm(callerResult.distance_m),
         pace_label: formatPace(computedPace),
@@ -563,9 +569,11 @@ export class SharesService {
         throw AppException.activityNotVerified('Only verified runs can be shared.');
       }
 
-      const fallbackTitle = this.defaultRunTitle(activity.type);
       rawData = {
-        title: sanitizePublicTitle(activity.title?.trim() || fallbackTitle, fallbackTitle),
+        title: buildServerPublicTitle('run', {
+          activityType: activity.type,
+          dateIso: activity.started_at,
+        }),
         distanceM:
           activity.computed_distance_m ?? activity.distance_m ?? activity.reported_distance_m ?? 0,
         durationS: activity.duration_s,
@@ -616,19 +624,21 @@ export class SharesService {
         (durationS !== null && callerResult.distance_m > 0
           ? durationS / (callerResult.distance_m / 1000)
           : null);
-      const podiumEntries: PodiumEntry[] = [...room.results]
-        .sort((a, b) => a.rank - b.rank)
-        .slice(0, 3)
-        .map((entry, idx) => ({
-          rank: entry.rank,
-          name: sanitizePublicTitle(entry.name?.trim() || `Runner ${idx + 1}`, `Runner ${idx + 1}`),
-          finish_s: entry.finish_s,
-          distance_m: entry.distance_m,
-          tied: entry.tied,
-        }));
+      const hasPodium = Number.isInteger(callerResult.rank) && callerResult.rank >= 1;
+      const podiumEntries: PodiumEntry[] = hasPodium
+        ? [
+            {
+              rank: callerResult.rank,
+              field_size: room.results.length,
+              finish_s: callerResult.finish_s,
+              distance_m: callerResult.distance_m,
+              tied: callerResult.tied,
+            },
+          ]
+        : [];
 
       rawData = {
-        title: sanitizePublicTitle(room.title?.trim() || 'ChaloBhaage Race', 'ChaloBhaage Race'),
+        title: buildServerPublicTitle('race', { dateIso: room.finished_at ?? null }),
         distanceM: callerResult.distance_m,
         durationS,
         avgPaceSPerKm: computedPace,
@@ -644,6 +654,7 @@ export class SharesService {
       trimMeters: runtime.route_trim_m,
       maxPoints: runtime.route_max_points,
       jitterRatio: runtime.route_jitter_ratio,
+      seed: `${kind}:${refId}`,
     });
 
     if (resolvedOptions.podium && (kind !== 'race' || rawData.podium.length === 0)) {
@@ -978,6 +989,7 @@ export class SharesService {
       trimMeters: 150,
       maxPoints: 48,
       jitterRatio: 0.03,
+      seed: `${dto.kind}:${dto.ref_id}`,
     });
     const opts = includesToOptions(include, null);
 
@@ -1264,14 +1276,6 @@ export class SharesService {
     };
   }
 
-  private defaultRunTitle(activityType: string): string {
-    return activityType === 'walk'
-      ? 'Verified Walk'
-      : activityType === 'treadmill'
-        ? 'Verified Treadmill'
-        : 'Verified Run';
-  }
-
   private async buildRunCardInput(
     callerId: string,
     activityId: string,
@@ -1296,11 +1300,12 @@ export class SharesService {
       throw AppException.notShareable('Only verified activities can be shared.');
     }
 
-    const defaultTitle = this.defaultRunTitle(activity.type);
-
     return {
       kind: 'run',
-      title: activity.title?.trim() ? activity.title : defaultTitle,
+      title: buildServerPublicTitle('run', {
+        activityType: activity.type,
+        dateIso: activity.started_at,
+      }),
       include,
       theme,
       distance_m:
@@ -1363,24 +1368,22 @@ export class SharesService {
         ? durationS / (callerResult.distance_m / 1000)
         : null);
 
-    const podium = [...room.results]
-      .sort((a, b) => a.rank - b.rank)
-      .slice(0, 3)
-      .map((entry, idx) => ({
-        rank: entry.rank,
-        name: entry.name?.trim() ? entry.name : `Runner ${idx + 1}`,
-        finish_s: entry.finish_s,
-        distance_m: entry.distance_m,
-        tied: entry.tied,
-      }));
+    const hasPodium = Number.isInteger(callerResult.rank) && callerResult.rank >= 1;
+    const podium: PodiumEntry[] = hasPodium
+      ? [
+          {
+            rank: callerResult.rank,
+            field_size: room.results.length,
+            finish_s: callerResult.finish_s,
+            distance_m: callerResult.distance_m,
+            tied: callerResult.tied,
+          },
+        ]
+      : [];
 
     return {
       kind: 'race',
-      title: room.title?.trim()
-        ? room.title
-        : callerResult.name?.trim()
-          ? `${callerResult.name} Race`
-          : 'ChaloBhaage Race',
+      title: buildServerPublicTitle('race', { dateIso: room.finished_at ?? null }),
       include,
       theme,
       distance_m: callerResult.distance_m,

@@ -110,9 +110,9 @@ describe('Share card renderer', () => {
         kind: 'race',
         include: ['podium'],
         podium: [
-          { rank: 1, name: 'Aarav', finish_s: 1210 },
-          { rank: 2, name: 'Meera', finish_s: 1245 },
-          { rank: 3, name: 'Kabir', finish_s: 1300 },
+          { rank: 1, field_size: 5, finish_s: 1210 },
+          { rank: 2, field_size: 5, finish_s: 1245 },
+          { rank: 3, field_size: 5, finish_s: 1300 },
         ],
       }),
     );
@@ -120,8 +120,9 @@ describe('Share card renderer', () => {
     expect(podiumOnlySvg).not.toContain('PACE');
     expect(podiumOnlySvg).not.toContain('COINS');
     expect(podiumOnlySvg).toContain('PODIUM');
-    expect(podiumOnlySvg).toContain('#1');
-    expect(podiumOnlySvg).toContain('Aarav');
+    expect(podiumOnlySvg).toContain('#1 of 5');
+    expect(podiumOnlySvg).not.toContain('#2 of 5');
+    expect(podiumOnlySvg).not.toContain('#3 of 5');
 
     const minimalPng = await renderShareCard(baseInput({ include: [] }));
     expect(minimalPng.subarray(0, 8)).toEqual(PNG_MAGIC);
@@ -170,9 +171,8 @@ describe('Share card renderer', () => {
     expect(verticalPng.subarray(0, 8)).toEqual(PNG_MAGIC);
   });
 
-  it('truncates long titles and podium names and escapes XML characters', async () => {
+  it('truncates long titles, omits runner names in podium, and escapes XML characters', async () => {
     const longTitle = 'SuperUltraMarathonRunnerWithAnExceptionallyLongDisplayName & <Team>';
-    const longMember = 'RunnerWithAnExtremelyLongNameThatMustNotOverflow';
 
     expect(truncateLabel(longTitle, 24).length).toBeLessThanOrEqual(24);
     expect(truncateLabel(longTitle, 24)).toMatch(/\.\.\.$/);
@@ -183,23 +183,23 @@ describe('Share card renderer', () => {
         title: longTitle,
         include: ['podium'],
         podium: [
-          { rank: 1, name: `${longMember} <1>`, finish_s: 980 },
-          { rank: 2, name: 'Short & Sweet', finish_s: 1005 },
+          { rank: 1, field_size: 4, finish_s: 980 },
+          { rank: 2, field_size: 4, finish_s: 1005 },
         ],
       }),
     );
 
     expect(svg).not.toContain(longTitle);
-    expect(svg).not.toContain(longMember);
     expect(svg).toContain('...');
-    expect(svg).toContain('Short &amp; Sweet');
+    expect(svg).toContain('#1 of 4');
+    expect(svg).not.toContain('#2 of 4');
 
     const png = await renderShareCard(
       baseInput({
         kind: 'race',
         title: longTitle,
         include: ['podium'],
-        podium: [{ rank: 1, name: `${longMember} <1>`, finish_s: 980 }],
+        podium: [{ rank: 1, field_size: 4, finish_s: 980 }],
       }),
     );
     expect(png.subarray(0, 8)).toEqual(PNG_MAGIC);
@@ -245,10 +245,10 @@ describe('Share card renderer', () => {
       baseInput({
         kind: 'race',
         include: ['podium'],
-        podium: [{ rank: 1, name: 'Runner One', distance_m: 5000, tied: true }],
+        podium: [{ rank: 1, field_size: 3, distance_m: 5000, tied: true }],
       }),
     );
-    expect(tiedSvg).toContain('#1T');
+    expect(tiedSvg).toContain('#1T of 3');
     expect(tiedSvg).toContain('5.00 KM');
   });
 });

@@ -25,6 +25,7 @@ import { SubjectPurgeService } from '../events/subject-purge.service';
 import { ShareExpiryJob } from '../jobs/share-expiry.job';
 import { CARD_STORAGE, CardStorage } from '../storage/card-storage.interface';
 import { CardRendererService } from './card-renderer.service';
+import { PublicSharesController } from './public-shares.controller';
 import { ShareRateLimitService } from './rate-limit.service';
 import { ShareCardsController } from './share-cards.controller';
 import { ShareConfigService } from './share-config.service';
@@ -305,7 +306,7 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
             avg_pace_s_per_km: 293,
             coins_awarded: 40,
             route_polyline: LONG_POLYLINE,
-            title: '28.6139, 77.2090 u_alice Morning Run',
+            title: 'Lodhi Garden 05:34 AM 28.6139, 77.2090 u_alice Morning Run',
           },
           a_no_coins: {
             id: 'a_no_coins',
@@ -461,7 +462,7 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
     } as unknown as ProcessedEventsService;
 
     const moduleRef = await Test.createTestingModule({
-      controllers: [ShareCardsController],
+      controllers: [ShareCardsController, PublicSharesController],
       providers: [
         ShareConfigService,
         SharesService,
@@ -592,7 +593,8 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
     );
     expect(okRace.status).toBe(200);
     expect(okRace.body.data.eligible).toBe(true);
-    expect(okRace.body.data.preview.podium_label).toBe('#1');
+    expect(okRace.body.data.preview.podium_label).toBe('#1 of 2');
+    expect(okRace.body.data.preview.title).toBe('Race · 11 Dec 2026');
     expect(okRace.body.data.available_toggles.podium).toBe(true);
   });
 
@@ -830,18 +832,20 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
     expect(trimmed[0]).not.toEqual(rawDecoded[0]);
     expect(trimmed[trimmed.length - 1]).not.toEqual(rawDecoded[rawDecoded.length - 1]);
 
-    // Two cards generated from the exact same route polyline must not expose identical start/end points
-    const preview1 = buildPrivacySafeRoutePreview(LONG_POLYLINE);
-    const preview2 = buildPrivacySafeRoutePreview(LONG_POLYLINE);
-    expect(preview1.points.length).toBeGreaterThanOrEqual(2);
-    expect(preview2.points.length).toBe(preview1.points.length);
-    for (const [x, y] of preview1.points) {
+    // Fixed seed per activity: repeated previews/cards from the same run produce the exact same
+    // silhouette so multiple cards cannot be averaged to recover the true route.
+    const sameA = buildPrivacySafeRoutePreview(LONG_POLYLINE, { seed: 'run:a_run_ok' });
+    const sameB = buildPrivacySafeRoutePreview(LONG_POLYLINE, { seed: 'run:a_run_ok' });
+    const other = buildPrivacySafeRoutePreview(LONG_POLYLINE, { seed: 'run:a_other' });
+    expect(sameA.points.length).toBeGreaterThanOrEqual(2);
+    expect(sameB.points).toEqual(sameA.points);
+    expect(other.points[0]).not.toEqual(sameA.points[0]);
+    for (const [x, y] of sameA.points) {
       expect(x).toBeGreaterThanOrEqual(0);
       expect(x).toBeLessThanOrEqual(1);
       expect(y).toBeGreaterThanOrEqual(0);
       expect(y).toBeLessThanOrEqual(1);
     }
-    expect(preview1.points[0]).not.toEqual(preview2.points[0]);
 
     const res = await request(app.getHttpServer())
       .post('/v1/share-cards')
@@ -854,14 +858,58 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
     expect(res.status).toBe(201);
 
     const cardJson = JSON.stringify(res.body.data);
-    // Date only (no time-of-day HH:MM:SS), no raw coordinates, no owner_id
+    // Server-generated title from type + date only: user-written title, place name & time never appear
+    expect(res.body.data.title).toBe('Run · 10 Dec 2026');
     expect(res.body.data.date).toBe('2026-12-10');
+    expect(cardJson).not.toContain('Lodhi Garden');
+    expect(cardJson).not.toContain('Morning Run');
+    expect(cardJson).not.toContain('05:34');
     expect(cardJson).not.toContain('05:34:56');
     expect(cardJson).not.toContain('u_alice');
     expect(cardJson).not.toMatch(/28\.61|77\.20/);
+    expect(lastSvgRendered).not.toContain('Lodhi Garden');
+    expect(lastSvgRendered).not.toContain('Morning Run');
     expect(lastSvgRendered).not.toContain('u_alice');
     expect(lastSvgRendered).not.toMatch(/28\.61|77\.20/);
     expect(lastSvgRendered).not.toMatch(/05:34/);
     expect(lastSvgRendered).not.toMatch(/\b(lat|lng|latitude|longitude)\b/i);
+
+    // Public HTML/OG for the run card also never exposes user title, place name, time, or owner ID
+    const runToken = String(res.body.data.url).split('/').pop()!;
+    const runHtml = await request(app.getHttpServer()).get(`/s/${runToken}`);
+    expect(runHtml.status).toBe(200);
+    expect(runHtml.text).not.toContain('Lodhi Garden');
+    expect(runHtml.text).not.toContain('05:34');
+    expect(runHtml.text).not.toContain('u_alice');
+
+    // Race card podium privacy: shows "#1 of 2" only, never other runners' names or room title
+    const raceRes = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Idempotency-Key', 'priv_race_1')
+      .send({
+        room_id: 'r_ok',
+        theme_id: 'chalk',
+        options: { route: true, pace: true, coins: true, podium: true },
+      });
+    expect(raceRes.status).toBe(201);
+    expect(raceRes.body.data.title).toBe('Race · 11 Dec 2026');
+    const raceJson = JSON.stringify(raceRes.body.data);
+    expect(raceJson).not.toContain('Runner A');
+    expect(raceJson).not.toContain('Runner B');
+    expect(raceJson).not.toContain('u_carol');
+    expect(raceJson).not.toContain('Evening 5K');
+    expect(lastSvgRendered).toContain('#1 of 2');
+    expect(lastSvgRendered).not.toContain('Runner A');
+    expect(lastSvgRendered).not.toContain('Runner B');
+    expect(lastSvgRendered).not.toContain('u_carol');
+    expect(lastSvgRendered).not.toContain('Evening 5K');
+
+    const raceToken = String(raceRes.body.data.url).split('/').pop()!;
+    const raceHtml = await request(app.getHttpServer()).get(`/s/${raceToken}`);
+    expect(raceHtml.status).toBe(200);
+    expect(raceHtml.text).not.toContain('Runner A');
+    expect(raceHtml.text).not.toContain('Runner B');
+    expect(raceHtml.text).not.toContain('u_carol');
+    expect(raceHtml.text).not.toContain('Evening 5K');
   });
 });

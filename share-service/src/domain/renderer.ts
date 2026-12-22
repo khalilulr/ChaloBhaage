@@ -458,39 +458,39 @@ function buildPodiumSection(
   podium: readonly PodiumEntry[] | undefined,
   topY: number,
 ): string {
-  const entries = (podium ?? []).slice(0, 3);
-  const boxH = Math.max(160, 76 + entries.length * 56);
+  const ownerEntry = podium && podium.length > 0 ? podium[0] : null;
+  const boxH = 160;
   const parts: string[] = [
     `<rect x="72" y="${topY}" width="936" height="${boxH}" rx="20" fill="${palette.surface}" stroke="${palette.border}" stroke-width="2"/>`,
     `<text x="104" y="${topY + 48}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="3" fill="${palette.mutedText}">PODIUM</text>`,
   ];
 
-  if (entries.length === 0) {
+  if (!ownerEntry) {
     parts.push(
       `<text x="104" y="${topY + 110}" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="700" fill="${palette.text}">NO FINISHERS</text>`,
     );
     return parts.join('\n  ');
   }
 
-  entries.forEach((entry, idx) => {
-    const rowY = topY + 102 + idx * 54;
-    const rankColor = entry.rank === 1 ? palette.accent : palette.text;
-    const displayName = escapeXml(
-      truncateLabel(sanitizePublicTitle(entry.name || 'Runner', 'Runner'), 18),
-    );
-    const metric = escapeXml(formatPodiumMetric(entry));
-    const rankLabel = `#${entry.rank}${entry.tied ? 'T' : ''}`;
+  const rowY = topY + 112;
+  const rankColor = ownerEntry.rank === 1 ? palette.accent : palette.text;
+  const fieldSize =
+    ownerEntry.field_size && Number.isInteger(ownerEntry.field_size) && ownerEntry.field_size > 0
+      ? ownerEntry.field_size
+      : null;
+  const positionLabel = escapeXml(
+    fieldSize
+      ? `#${ownerEntry.rank}${ownerEntry.tied ? 'T' : ''} of ${fieldSize}`
+      : `#${ownerEntry.rank}${ownerEntry.tied ? 'T' : ''}`,
+  );
+  const metric = escapeXml(formatPodiumMetric(ownerEntry));
 
-    parts.push(
-      `<text x="104" y="${rowY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="800" fill="${rankColor}">${rankLabel}</text>`,
-    );
-    parts.push(
-      `<text x="196" y="${rowY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="700" fill="${palette.text}">${displayName}</text>`,
-    );
-    parts.push(
-      `<text x="976" y="${rowY}" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="700" fill="${palette.mutedText}">${metric}</text>`,
-    );
-  });
+  parts.push(
+    `<text x="104" y="${rowY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="42" font-weight="800" fill="${rankColor}">${positionLabel}</text>`,
+  );
+  parts.push(
+    `<text x="976" y="${rowY}" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="32" font-weight="700" fill="${palette.mutedText}">${metric}</text>`,
+  );
 
   return parts.join('\n  ');
 }
