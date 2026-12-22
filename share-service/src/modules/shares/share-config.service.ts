@@ -147,13 +147,16 @@ export class ShareConfigService {
     }
 
     return {
-      themes: themes.map((t) => ({
-        id: t.id,
-        name: t.name,
-        shop_item_id: t.shop_item_id ?? null,
-        price: t.shop_item_id ? (shopPriceMap.get(t.shop_item_id) ?? null) : null,
-        colors: parseThemeColors(t.colors),
-      })),
+      themes: themes.map((t) => {
+        const shopPrice = t.shop_item_id ? (shopPriceMap.get(t.shop_item_id) ?? null) : null;
+        return {
+          id: t.id,
+          name: t.name,
+          shop_item_id: t.shop_item_id && shopPrice !== null ? t.shop_item_id : null,
+          price: shopPrice,
+          colors: parseThemeColors(t.colors),
+        };
+      }),
       toggles: runtime.toggles,
       card: runtime.card,
       public_base_url: runtime.public_base_url,

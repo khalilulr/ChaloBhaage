@@ -546,6 +546,30 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
     expect(res.body.data.card).toEqual({ width: 1080, height: 1350 });
   });
 
+  it('returns shop_item_id=null and price=null when a theme shop item is missing from wallet-service', async () => {
+    shareThemes.push({
+      id: 'aurora',
+      name: 'Aurora',
+      shop_item_id: 'theme_aurora',
+      colors: { background: '#052E16' },
+      is_active: true,
+      sort_order: 30,
+    });
+    try {
+      const res = await request(app.getHttpServer()).get('/v1/share-cards/config');
+      expect(res.status).toBe(200);
+      const aurora = res.body.data.themes.find((t: { id: string }) => t.id === 'aurora');
+      expect(aurora).toMatchObject({
+        id: 'aurora',
+        shop_item_id: null,
+        price: null,
+      });
+    } finally {
+      const idx = shareThemes.findIndex((t) => t.id === 'aurora');
+      if (idx >= 0) shareThemes.splice(idx, 1);
+    }
+  });
+
   it('checks all eligibility reasons cleanly and returns normalized preview for verified runs and races', async () => {
     const missing = await request(app.getHttpServer()).get(
       '/v1/share-cards/eligibility?activity_id=a_unknown',
