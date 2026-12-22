@@ -570,6 +570,66 @@ function validateShopItems(raw: unknown, errors: ValidationErrorDetail[]): void 
   }
 }
 
+function validateAreaScopes(raw: unknown, errors: ValidationErrorDetail[]): void {
+  if (raw === undefined) {
+    return;
+  }
+  if (!Array.isArray(raw)) {
+    pushError(errors, 'area_scopes', 'type', 'area_scopes must be an array.');
+    return;
+  }
+
+  const seenScopes = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    const prefix = `area_scopes[${i}]`;
+    if (!isPlainObject(item)) {
+      pushError(errors, prefix, 'type', `${prefix} must be an object.`);
+      continue;
+    }
+
+    if (!isNonEmptyString(item.scope)) {
+      pushError(
+        errors,
+        `${prefix}.scope`,
+        'non_empty_string',
+        `${prefix}.scope must be non-empty.`,
+      );
+    } else if (seenScopes.has(item.scope)) {
+      pushError(
+        errors,
+        `${prefix}.scope`,
+        'duplicate_scope',
+        `Duplicate area scope "${item.scope}".`,
+      );
+    } else {
+      seenScopes.add(item.scope);
+    }
+
+    if (!isNonEmptyString(item.label)) {
+      pushError(
+        errors,
+        `${prefix}.label`,
+        'non_empty_string',
+        `${prefix}.label must be non-empty.`,
+      );
+    }
+
+    if (!isNonNegativeInteger(item.order)) {
+      pushError(
+        errors,
+        `${prefix}.order`,
+        'non_negative_integer',
+        `${prefix}.order must be an integer >= 0.`,
+      );
+    }
+
+    if (typeof item.enabled !== 'boolean') {
+      pushError(errors, `${prefix}.enabled`, 'boolean', `${prefix}.enabled must be a boolean.`);
+    }
+  }
+}
+
 function validateCrossSectionRules(
   levels: ParsedLevelSummary | null,
   settings: ParsedSettingsSummary | null,
@@ -660,6 +720,7 @@ export function validateConfigSnapshot(snapshot: unknown): ValidationResult {
   const tierKeys = validateRankTiers(snapshot.rank_tiers, errors);
   validateBadges(snapshot.badges, errors);
   validateShopItems(snapshot.shop_items, errors);
+  validateAreaScopes(snapshot.area_scopes, errors);
   validateCrossSectionRules(levels, settings, tierKeys, errors);
 
   return {
@@ -694,6 +755,9 @@ export function validateConfigSection(section: ConfigSection, body: unknown): Va
       break;
     case 'shop_items':
       validateShopItems(body, errors);
+      break;
+    case 'area_scopes':
+      validateAreaScopes(body, errors);
       break;
   }
 

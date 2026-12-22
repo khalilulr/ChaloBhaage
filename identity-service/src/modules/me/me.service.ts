@@ -14,6 +14,8 @@ export interface UserProfileResponse {
   id: string;
   type: 'user';
   display_name: string;
+  avatar_url: string | null;
+  consent_area_ranks: boolean;
   email: string | null;
   premium: boolean;
   created_at: string;
@@ -26,6 +28,35 @@ export interface GuestProfileResponse {
 }
 
 export type ProfileResponse = UserProfileResponse | GuestProfileResponse;
+
+export interface InternalPublicUserDto {
+  id: string;
+  display_name: string;
+  avatar_url: string | null;
+  premium: boolean;
+  consent_area_ranks: boolean;
+}
+
+function formatUserProfile(user: {
+  id: string;
+  displayName: string;
+  avatarUrl: string | null;
+  consentAreaRanks: boolean;
+  email: string | null;
+  premium: boolean;
+  createdAt: Date;
+}): UserProfileResponse {
+  return {
+    id: user.id,
+    type: 'user',
+    display_name: user.displayName,
+    avatar_url: user.avatarUrl ?? null,
+    consent_area_ranks: user.consentAreaRanks,
+    email: user.email,
+    premium: user.premium,
+    created_at: user.createdAt.toISOString(),
+  };
+}
 
 @Injectable()
 export class MeService {
@@ -48,14 +79,7 @@ export class MeService {
       if (!user) {
         throw new AppException(ErrorCode.NOT_FOUND, 'User account not found');
       }
-      return {
-        id: user.id,
-        type: 'user',
-        display_name: user.displayName,
-        email: user.email,
-        premium: user.premium,
-        created_at: user.createdAt.toISOString(),
-      };
+      return formatUserProfile(user);
     } else {
       const guest = await this.guestRepo.findById(subject.id);
       if (!guest || guest.status !== 'active') {
@@ -71,7 +95,7 @@ export class MeService {
 
   async updateProfile(
     subject: RequestSubject,
-    data: { display_name?: string },
+    data: { display_name?: string; avatar_url?: string | null; consent_area_ranks?: boolean },
   ): Promise<UserProfileResponse> {
     if (subject.type !== 'user') {
       throw new AppException(ErrorCode.FORBIDDEN, 'Guests cannot update user profile');
@@ -79,15 +103,40 @@ export class MeService {
 
     const updated = await this.userRepo.updateProfile(subject.id, {
       displayName: data.display_name,
+      avatarUrl: data.avatar_url,
+      consentAreaRanks: data.consent_area_ranks,
     });
 
+    return formatUserProfile(updated);
+  }
+
+  async getPublicProfilesByIds(ids: string[]): Promise<InternalPublicUserDto[]> {
+    const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].slice(0, 200);
+    const rows = await this.userRepo.findPublicProfilesByIds(uniqueIds);
+    return rows.map((u) => ({
+      id: u.id,
+      display_name: u.displayName,
+      avatar_url: u.avatarUrl ?? null,
+      premium: u.premium,
+      consent_area_ranks: u.consentAreaRanks,
+    }));
+  }
+
+  async updateAreaConsentInternal(
+    userId: string,
+    consentAreaRanks: boolean,
+  ): Promise<InternalPublicUserDto> {
+    const user = await this.userRepo.findById(userId);
+    if (!user) {
+      throw new AppException(ErrorCode.NOT_FOUND, 'User account not found');
+    }
+    const updated = await this.userRepo.updateProfile(userId, { consentAreaRanks });
     return {
       id: updated.id,
-      type: 'user',
       display_name: updated.displayName,
-      email: updated.email,
+      avatar_url: updated.avatarUrl ?? null,
       premium: updated.premium,
-      created_at: updated.createdAt.toISOString(),
+      consent_area_ranks: updated.consentAreaRanks,
     };
   }
 

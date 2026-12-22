@@ -127,5 +127,11 @@
       "description": "Win a multiplayer race",
       "rule": { "type": "race_wins_gte", "value": 1 }
     }
+  ],
+  "area_scopes": [
+    { "scope": "city", "label": "City", "order": 1, "enabled": true },
+    { "scope": "state", "label": "State", "order": 2, "enabled": true },
+    { "scope": "country", "label": "Country", "order": 3, "enabled": true },
+    { "scope": "distance_10k", "label": "10K Distance", "order": 4, "enabled": true }
   ]
 }

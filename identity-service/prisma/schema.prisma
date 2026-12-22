@@ -18,17 +18,19 @@ datasource db {
 // ---------------------------------------------------------------------------
 
 model User {
-  id            String    @id
-  email         String?   @unique @db.Citext // citext in DB – created in 0001_init
-  emailVerified Boolean   @default(false) @map("email_verified")
-  displayName   String    @map("display_name")
-  authProvider  String    @map("auth_provider")
-  providerSub   String?   @map("provider_sub")
-  passwordHash  String?   @map("password_hash")
-  premium       Boolean   @default(false)
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  id               String    @id
+  email            String?   @unique @db.Citext // citext in DB – created in 0001_init
+  emailVerified    Boolean   @default(false) @map("email_verified")
+  displayName      String    @map("display_name")
+  avatarUrl        String?   @map("avatar_url")
+  consentAreaRanks Boolean   @default(false) @map("consent_area_ranks")
+  authProvider     String    @map("auth_provider")
+  providerSub      String?   @map("provider_sub")
+  passwordHash     String?   @map("password_hash")
+  premium          Boolean   @default(false)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   guestsMergedInto Guest[]
 

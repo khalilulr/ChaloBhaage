@@ -81,17 +81,56 @@ export class UserRepository {
     });
   }
 
+  async findPublicProfilesByIds(
+    ids: string[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<
+    Array<{
+      id: string;
+      displayName: string;
+      avatarUrl: string | null;
+      premium: boolean;
+      consentAreaRanks: boolean;
+    }>
+  > {
+    if (ids.length === 0) {
+      return [];
+    }
+    const client = tx ?? this.prisma;
+    return client.user.findMany({
+      where: {
+        id: { in: ids },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        displayName: true,
+        avatarUrl: true,
+        premium: true,
+        consentAreaRanks: true,
+      },
+    });
+  }
+
   async updateProfile(
     id: string,
-    data: { displayName?: string },
+    data: { displayName?: string; avatarUrl?: string | null; consentAreaRanks?: boolean },
     tx?: Prisma.TransactionClient,
   ): Promise<User> {
     const client = tx ?? this.prisma;
+    const updateData: Prisma.UserUpdateInput = {};
+    if (data.displayName !== undefined) {
+      updateData.displayName = data.displayName;
+    }
+    if (data.avatarUrl !== undefined) {
+      updateData.avatarUrl = data.avatarUrl;
+    }
+    if (data.consentAreaRanks !== undefined) {
+      updateData.consentAreaRanks = data.consentAreaRanks;
+    }
     return client.user.update({
       where: { id },
-      data: {
-        displayName: data.displayName,
-      },
+      data: updateData,
     });
   }
 
@@ -110,6 +149,8 @@ export class UserRepository {
       data: {
         email: null,
         displayName: 'Deleted user',
+        avatarUrl: null,
+        consentAreaRanks: false,
         providerSub: null,
         passwordHash: null,
       },

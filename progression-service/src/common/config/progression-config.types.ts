@@ -79,6 +79,13 @@ export interface BadgeConfig {
   rule: BadgeRuleConfig;
 }
 
+export interface AreaScopeConfig {
+  scope: string;
+  label: string;
+  order: number;
+  enabled: boolean;
+}
+
 export interface ProgressionConfig {
   version: number;
   coin_skip_ceiling: number;
@@ -90,4 +97,5 @@ export interface ProgressionConfig {
   tiers: TierConfig[];
   walk_tier_cap: string;
   badges: BadgeConfig[];
+  area_scopes?: AreaScopeConfig[];
 }
