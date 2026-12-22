@@ -13,24 +13,8 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   { method: string; path: string; protocol?: 'http' | 'ws' }
 > = {
   'identity-guests-create': { method: 'POST', path: '/v1/guests' },
-  'identity-auth-forgot-password': {
-    method: 'POST',
-    path: '/v1/auth/forgot-password',
-  },
-  'identity-auth-reset-password': {
-    method: 'POST',
-    path: '/v1/auth/reset-password',
-  },
   'identity-auth': { method: 'POST', path: '/v1/auth/login' },
   'identity-me': { method: 'GET', path: '/v1/me' },
-  'identity-me-cancel-deletion': {
-    method: 'POST',
-    path: '/v1/me/cancel-deletion',
-  },
-  'identity-me-merge-guest': {
-    method: 'POST',
-    path: '/v1/me/merge-guest',
-  },
   'identity-me-export': { method: 'GET', path: '/v1/me/export' },
   'progression-me-profile': { method: 'GET', path: '/v1/me/profile' },
   'progression-profile-area-ranks': {
@@ -176,31 +160,7 @@ describe('ROUTE_TABLE', () => {
         'verification',
       );
       expect(matchRoute('GET', '/v1/me')?.upstream).toBe('identity');
-      expect(matchRoute('POST', '/v1/me/cancel-deletion')?.upstream).toBe(
-        'identity',
-      );
-      expect(matchRoute('POST', '/v1/me/merge-guest')?.upstream).toBe(
-        'identity',
-      );
-      expect(matchRoute('POST', '/v1/me/merge-guest')?.auth).toBe('token');
       expect(matchRoute('GET', '/v1/me/export')?.upstream).toBe('identity');
-    });
-
-    it('routes /v1/auth/forgot-password and /reset-password as public rate-limited routes', () => {
-      const forgot = matchRoute('POST', '/v1/auth/forgot-password');
-      expect(forgot?.id).toBe('identity-auth-forgot-password');
-      expect(forgot?.auth).toBe('public');
-      expect(forgot?.rateLimit).toEqual({
-        bucket: 'identity-auth-password-reset',
-        limit: 10,
-        windowMs: 60_000,
-        keyBy: 'ip',
-      });
-
-      const reset = matchRoute('POST', '/v1/auth/reset-password');
-      expect(reset?.id).toBe('identity-auth-reset-password');
-      expect(reset?.auth).toBe('public');
-      expect(reset?.rateLimit.limit).toBe(10);
     });
 
     it('matches query strings cleanly without breaking exact paths', () => {

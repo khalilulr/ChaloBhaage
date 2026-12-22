@@ -573,20 +573,6 @@
         ],
         "type": "object"
       },
-      "ForgotPasswordDto": {
-        "properties": {
-          "email": {
-            "description": "Account email address",
-            "example": "user@example.com",
-            "maxLength": 254,
-            "type": "string"
-          }
-        },
-        "required": [
-          "email"
-        ],
-        "type": "object"
-      },
       "JoinRoomDto": {
         "properties": {
           "accept_notice_version": {
@@ -687,24 +673,6 @@
         ],
         "type": "object"
       },
-      "MergeGuestDto": {
-        "properties": {
-          "guest_access_token": {
-            "description": "Guest access JWT proving ownership of guest_id",
-            "type": "string"
-          },
-          "guest_id": {
-            "description": "Guest ID to merge into the authenticated user account",
-            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            "type": "string"
-          }
-        },
-        "required": [
-          "guest_id",
-          "guest_access_token"
-        ],
-        "type": "object"
-      },
       "OAuthSignupDto": {
         "properties": {
           "display_name": {
@@ -802,27 +770,6 @@
         "required": [
           "platform",
           "token"
-        ],
-        "type": "object"
-      },
-      "ResetPasswordDto": {
-        "properties": {
-          "new_password": {
-            "description": "New password (8-128 characters)",
-            "maxLength": 128,
-            "minLength": 8,
-            "type": "string"
-          },
-          "token": {
-            "description": "Single-use password reset token",
-            "maxLength": 256,
-            "minLength": 16,
-            "type": "string"
-          }
-        },
-        "required": [
-          "token",
-          "new_password"
         ],
         "type": "object"
       },
@@ -1874,38 +1821,6 @@
         ]
       }
     },
-    "/v1/auth/forgot-password": {
-      "post": {
-        "description": "Generates a single-use expiring reset token for matching email accounts without leaking account existence. Always returns 202.",
-        "operationId": "identity_AuthController_forgotPassword",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ForgotPasswordDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "description": "Reset request accepted"
-          },
-          "422": {
-            "description": "Invalid email format"
-          },
-          "429": {
-            "description": "Rate limit exceeded"
-          }
-        },
-        "summary": "Request password reset link",
-        "tags": [
-          "Identity"
-        ]
-      }
-    },
     "/v1/auth/login": {
       "post": {
         "description": "Authenticates user and returns fresh access and refresh tokens.",
@@ -1993,38 +1908,6 @@
           }
         },
         "summary": "Rotate refresh token",
-        "tags": [
-          "Identity"
-        ]
-      }
-    },
-    "/v1/auth/reset-password": {
-      "post": {
-        "description": "Consumes reset token, updates password, and revokes all active user sessions.",
-        "operationId": "identity_AuthController_resetPassword",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResetPasswordDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Password reset succeeded"
-          },
-          "400": {
-            "description": "Invalid, expired, or already-used reset token"
-          },
-          "422": {
-            "description": "Password validation failed"
-          }
-        },
-        "summary": "Reset password with single-use token",
         "tags": [
           "Identity"
         ]
@@ -2569,30 +2452,6 @@
         ]
       }
     },
-    "/v1/me/cancel-deletion": {
-      "post": {
-        "description": "Cancels a pending grace-period account deletion and restores active status.",
-        "operationId": "identity_MeController_cancelDeletion",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Deletion cancelled; account is active"
-          },
-          "403": {
-            "description": "Forbidden for guests"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Cancel scheduled account deletion",
-        "tags": [
-          "Identity"
-        ]
-      }
-    },
     "/v1/me/export": {
       "get": {
         "description": "Emits subject.export.requested event and returns an export ticket.",
@@ -2634,46 +2493,6 @@
         "summary": "Check whether the authenticated subject can access ranked levels",
         "tags": [
           "Verification"
-        ]
-      }
-    },
-    "/v1/me/merge-guest": {
-      "post": {
-        "description": "Validates ownership of guest_access_token, queues account.merged event, and is idempotent on repeat calls.",
-        "operationId": "identity_MeController_mergeGuest",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MergeGuestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "description": "Guest merge queued"
-          },
-          "403": {
-            "description": "Forbidden for guests or guest token mismatch"
-          },
-          "404": {
-            "description": "Guest not found or expired"
-          },
-          "409": {
-            "description": "Guest already merged into another account"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Merge an existing guest account into the authenticated user",
-        "tags": [
-          "Identity"
         ]
       }
     },
