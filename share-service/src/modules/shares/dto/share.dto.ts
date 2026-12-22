@@ -1,11 +1,27 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
 import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import {
+  NormalizedPoint,
   SHARE_INCLUDE_OPTIONS,
   SHARE_KINDS,
+  SHARE_STATUSES,
   SHARE_THEMES,
   ShareIncludeOption,
   ShareKind,
+  ShareStatus,
   ShareTheme,
 } from '../../../domain';
 
@@ -76,4 +92,133 @@ export class ShareListItemDto {
 export class ShareListResponseDto {
   @ApiProperty({ type: [ShareListItemDto] })
   items!: ShareListItemDto[];
+}
+
+export class ShareCardOptionsDto {
+  @ApiPropertyOptional({ default: true, example: true })
+  @IsOptional()
+  @IsBoolean()
+  route?: boolean;
+
+  @ApiPropertyOptional({ default: true, example: true })
+  @IsOptional()
+  @IsBoolean()
+  pace?: boolean;
+
+  @ApiPropertyOptional({ default: false, example: true })
+  @IsOptional()
+  @IsBoolean()
+  coins?: boolean;
+
+  @ApiPropertyOptional({ default: false, example: false })
+  @IsOptional()
+  @IsBoolean()
+  podium?: boolean;
+}
+
+export class CreateShareCardDto {
+  @ApiPropertyOptional({ example: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  activity_id?: string;
+
+  @ApiPropertyOptional({ example: 'rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  room_id?: string;
+
+  @ApiPropertyOptional({ example: 'rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  race_id?: string;
+
+  @ApiPropertyOptional({ default: 'chalk', example: 'chalk' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  theme_id?: string;
+
+  @ApiProperty({ type: ShareCardOptionsDto })
+  @ValidateNested()
+  @Type(() => ShareCardOptionsDto)
+  options!: ShareCardOptionsDto;
+}
+
+export class ListShareCardsQueryDto {
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50, example: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit?: number;
+
+  @ApiPropertyOptional({ example: 'eyJjIjoiMjAyNi0xMi0xMFQxMDowMDowMC4wMDBaIiwiaSI6InNoXzAxIn0' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  cursor?: string;
+
+  @ApiPropertyOptional({ enum: SHARE_STATUSES, example: 'active' })
+  @IsOptional()
+  @IsIn(SHARE_STATUSES)
+  status?: ShareStatus;
+}
+
+export class ShareCardEligibilityQueryDto {
+  @ApiPropertyOptional({ example: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  activity_id?: string;
+
+  @ApiPropertyOptional({ example: 'rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  room_id?: string;
+
+  @ApiPropertyOptional({ example: 'rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  race_id?: string;
+}
+
+export interface ShareCardItemPayload {
+  id: string;
+  share_id: string;
+  type: ShareKind;
+  title: string;
+  date: string;
+  distance_label: string;
+  route_preview: {
+    points: NormalizedPoint[];
+  };
+  theme_id: string;
+  options: {
+    route: boolean;
+    pace: boolean;
+    coins: boolean;
+    podium: boolean;
+  };
+  url: string;
+  image_url: string | null;
+  status: ShareStatus;
+  thumbnail: {
+    background: string;
+    route_stroke: string;
+  };
+  created_at: string;
+  existing?: boolean;
 }
