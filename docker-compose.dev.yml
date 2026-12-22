@@ -411,6 +411,8 @@ services:
       INTERNAL_API_TOKEN: ${SHARE_INTERNAL_API_TOKEN}
       ACTIVITY_URL: http://activity-service:3002
       ROOM_URL: http://room-service:3006
+      WALLET_URL: http://wallet-service:3004
+      WALLET_INTERNAL_TOKEN: ${WALLET_INTERNAL_API_TOKEN}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
       UPSTREAM_TIMEOUT_MS: "5000"
       S3_ENDPOINT: ${S3_ENDPOINT}
