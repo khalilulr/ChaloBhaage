@@ -946,8 +946,8 @@
       "StreakFreezeDto": {
         "properties": {
           "date": {
-            "description": "Missed UTC date in YYYY-MM-DD format",
-            "example": "2026-12-09",
+            "description": "Missed date in user timezone (YYYY-MM-DD)",
+            "example": "2026-12-21",
             "type": "string"
           }
         },
@@ -1199,6 +1199,19 @@
         },
         "required": [
           "slots"
+        ],
+        "type": "object"
+      },
+      "UpdateStreakTimezoneDto": {
+        "properties": {
+          "timezone": {
+            "description": "IANA timezone identifier",
+            "example": "Asia/Kolkata",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timezone"
         ],
         "type": "object"
       },
@@ -3730,13 +3743,124 @@
         ]
       }
     },
+    "/v1/streak": {
+      "get": {
+        "operationId": "progression_ProgressionController_getStreak",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "calendar": [
+                        {
+                          "can_freeze": false,
+                          "date": "2026-11-25",
+                          "status": "missed"
+                        }
+                      ],
+                      "calendar_leading_offset_days": 2,
+                      "current_streak_days": 12,
+                      "freezes": {
+                        "available": 2,
+                        "freezable_dates": [
+                          "2026-12-21"
+                        ],
+                        "price": 100,
+                        "protect_window_days": 7,
+                        "shop_item_id": "streak_freeze"
+                      },
+                      "legend": [
+                        {
+                          "label": "Active",
+                          "status": "active"
+                        },
+                        {
+                          "label": "Missed",
+                          "status": "missed"
+                        },
+                        {
+                          "label": "Freeze used",
+                          "status": "freeze"
+                        },
+                        {
+                          "label": "Rest day",
+                          "status": "rest"
+                        },
+                        {
+                          "label": "Today",
+                          "status": "today_pending"
+                        },
+                        {
+                          "label": "Upcoming",
+                          "status": "future"
+                        }
+                      ],
+                      "longest_streak_days": 21,
+                      "timezone": "Asia/Kolkata",
+                      "today": "2026-12-22",
+                      "week": {
+                        "active_days": 6,
+                        "start_date": "2026-12-21",
+                        "total_days": 7
+                      }
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Streak summary, 28-day calendar (oldest first), and freeze inventory."
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Server-driven Streak screen data (28-day calendar ending today, week summary, freezes inventory & freezable dates)",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
     "/v1/streak/freeze": {
       "post": {
         "operationId": "progression_ProgressionController_applyStreakFreeze",
         "parameters": [
           {
             "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
             "name": "x-trace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
             "required": true,
             "schema": {
               "type": "string"
@@ -3755,13 +3879,43 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "calendar_day": {
+                        "can_freeze": false,
+                        "date": "2026-12-21",
+                        "status": "freeze"
+                      },
+                      "current_days": 12,
+                      "current_streak_days": 12,
+                      "date": "2026-12-21",
+                      "freezes_available": 1,
+                      "freezes_remaining": 1,
+                      "longest_days": 21,
+                      "longest_streak_days": 21,
+                      "replayed": false
+                    },
+                    "error": null
+                  }
+                }
+              }
+            },
+            "description": "Freeze applied (or idempotent replay returned without consuming a second freeze)."
           },
           "403": {
             "description": "ACCOUNT_REQUIRED"
           },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT"
+          },
           "422": {
-            "description": "NO_FREEZES_AVAILABLE | VALIDATION_FAILED"
+            "description": "NO_FREEZES_AVAILABLE | DATE_NOT_FREEZABLE (details.reason: outside_window | already_protected | not_missed | too_old) | IDEMPOTENCY_KEY_REQUIRED | VALIDATION_FAILED"
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE"
           }
         },
         "security": [
@@ -3769,7 +3923,43 @@
             "bearer": []
           }
         ],
-        "summary": "Apply a streak freeze to a missed UTC day within the last 7 days",
+        "summary": "Use a streak freeze for a missed freezable date in user timezone (idempotent with Idempotency-Key)",
+        "tags": [
+          "Progression"
+        ]
+      }
+    },
+    "/v1/streak/timezone": {
+      "patch": {
+        "operationId": "progression_ProgressionController_updateStreakTimezone",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStreakTimezoneDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated streak view in new timezone."
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update the user IANA timezone used for streak day boundaries",
         "tags": [
           "Progression"
         ]
