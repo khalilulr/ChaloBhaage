@@ -103,11 +103,53 @@ export class AccountMergeService {
       });
     }
 
+    const guestHeldHolds = await tx.hold.findMany({
+      where: { owner_id: guest_id, state: 'held' },
+      select: {
+        id: true,
+        activity_id: true,
+        activity_type: true,
+        amount: true,
+        ledger_id: true,
+      },
+    });
+
     await tx.$executeRaw`
       UPDATE "holds"
       SET "owner_id" = ${user_id}, "owner_type" = 'user'
       WHERE "owner_id" = ${guest_id} AND "state" = 'held'
     `;
+
+    // Keep guest ledger auditable (mark guest held entry reversed on merge) while moving visible held entry to user
+    for (const hold of guestHeldHolds) {
+      if (!hold.ledger_id || hold.amount <= 0) {
+        continue;
+      }
+      await this.ledgerService.reverseHeldEntryInTx(tx, {
+        ledger_id: hold.ledger_id,
+        resolution: 'merged_to_user',
+      });
+      const reason =
+        hold.activity_type === 'walk'
+          ? 'walk_verified'
+          : hold.activity_type === 'treadmill'
+            ? 'treadmill_verified'
+            : 'run_verified';
+      const userHeld = await this.ledgerService.createHeldEntryInTx(tx, {
+        owner_id: user_id,
+        owner_type: 'user',
+        amount: hold.amount,
+        reason,
+        ref_id: hold.activity_id,
+        idempotency_key: `act:${hold.activity_id}:merged:${merge_id}`,
+        meta: { hold_id: hold.id, source_guest_id: guest_id },
+        status_reason: 'activity_flagged',
+      });
+      await tx.hold.update({
+        where: { id: hold.id },
+        data: { ledger_id: userHeld.ledger_id },
+      });
+    }
 
     await this.mergeBaselines(tx, guest_id, user_id);
     await this.mergeTiers(tx, guest_id, user_id);
@@ -216,24 +258,47 @@ export class AccountMergeService {
     guestId: string,
     userId: string,
   ): Promise<void> {
-    await tx.$executeRaw`
-      UPDATE "purchases" p
-      SET "owner_id" = ${userId}
-      WHERE p."owner_id" = ${guestId}
-        AND (
-          p."item_type" = 'streak_freeze'
-          OR NOT EXISTS (
-            SELECT 1 FROM "purchases" u
-            WHERE u."owner_id" = ${userId}
-              AND u."item_id" = p."item_id"
-              AND u."item_type" <> 'streak_freeze'
-          )
-        )
-    `;
+    const guestPurchases = await tx.purchase.findMany({
+      where: { owner_id: guestId },
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+    });
 
-    await tx.$executeRaw`
-      DELETE FROM "purchases"
-      WHERE "owner_id" = ${guestId}
-    `;
+    if (guestPurchases.length === 0) {
+      return;
+    }
+
+    const itemIds = Array.from(new Set(guestPurchases.map((p) => p.item_id)));
+    const shopItems = await tx.shopItem.findMany({
+      where: { id: { in: itemIds } },
+      select: { id: true, is_consumable: true, max_owned: true },
+    });
+    const itemMap = new Map(shopItems.map((i) => [i.id, i]));
+
+    for (const gp of guestPurchases) {
+      const item = itemMap.get(gp.item_id);
+      const maxOwned =
+        item !== undefined ? item.max_owned : gp.item_type === 'streak_freeze' ? null : 1;
+
+      if (maxOwned !== null) {
+        const userOwnedCount = await tx.purchase.count({
+          where: { owner_id: userId, item_id: gp.item_id },
+        });
+        if (userOwnedCount >= maxOwned) {
+          await tx.purchase.delete({ where: { id: gp.id } });
+          continue;
+        }
+      }
+
+      await tx.purchase.update({
+        where: { id: gp.id },
+        data: { owner_id: userId },
+      });
+    }
+
+    // Also reassign any consumable usage audit records from guest to user
+    await tx.consumableUsage.updateMany({
+      where: { owner_id: guestId },
+      data: { owner_id: userId },
+    });
   }
 }

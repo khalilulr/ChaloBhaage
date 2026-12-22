@@ -103,16 +103,24 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
 
   beforeEach(async () => {
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "purchases", "ledger", "balances", "holds", "pace_baselines", "owner_tiers", "outbox", "processed_events", "wallet_aliases", "reconciliation_runs" RESTART IDENTITY CASCADE`,
+      `TRUNCATE TABLE "consumable_usages", "user_equipped", "shop_item_audit_logs", "ledger_status_history", "purchases", "ledger", "balances", "holds", "pace_baselines", "owner_tiers", "outbox", "processed_events", "wallet_aliases", "reconciliation_runs" RESTART IDENTITY CASCADE`,
     );
   });
 
   async function assertAllBalancesMatchLedger(): Promise<void> {
     const balances = await prisma.balance.findMany();
     const sums = await prisma.$queryRaw<Array<{ owner_id: string; total: number }>>`
-      SELECT "owner_id", COALESCE(SUM("delta"), 0)::int AS "total"
-      FROM "ledger"
-      GROUP BY "owner_id"
+      SELECT l."owner_id", COALESCE(SUM(l."delta"), 0)::int AS "total"
+      FROM "ledger" l
+      LEFT JOIN LATERAL (
+        SELECT h."status"
+        FROM "ledger_status_history" h
+        WHERE h."ledger_id" = l."id"
+        ORDER BY h."created_at" DESC, h."id" DESC
+        LIMIT 1
+      ) ls ON TRUE
+      WHERE COALESCE(ls."status", 'completed') IN ('completed', 'released')
+      GROUP BY l."owner_id"
     `;
     const sumMap = new Map(sums.map((s) => [s.owner_id, s.total]));
 
@@ -465,7 +473,7 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
         item_id: 'route_amber',
         idempotency_key: 'shop-2',
       }),
-    ).rejects.toMatchObject({ code: ErrorCode.ITEM_ALREADY_OWNED });
+    ).rejects.toMatchObject({ code: ErrorCode.ALREADY_OWNED });
 
     await shopService.purchase({
       owner_id: 'u_hold',
@@ -480,6 +488,54 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
       idempotency_key: 'shop-4',
     });
     expect(p4.balance).toBe(80);
+    await assertAllBalancesMatchLedger();
+  });
+
+  it('(f) held coins appear in ledger, are non-spendable, and transition cleanly to released or reversed', async () => {
+    await holdsService.handleActivityFlagged({
+      activity_id: 'act_flag_spend',
+      owner_id: 'u_hold_vis',
+      owner_type: 'user',
+      type: 'run',
+      distance_m: 10000,
+      duration_s: 3000,
+      avg_pace_s_per_km: 300,
+    });
+    expect(await ledgerService.getBalance('u_hold_vis')).toBe(0);
+
+    // Held coins cannot be spent on shop items
+    await expect(
+      shopService.purchase({
+        owner_id: 'u_hold_vis',
+        owner_type: 'user',
+        item_id: 'route_amber',
+        idempotency_key: 'buy-with-held',
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.INSUFFICIENT_COINS });
+
+    // Forfeited hold stays visible as 'reversed' and keeps balance 0 (safe to re-run)
+    await holdsService.handleAppealResolved({
+      activity_id: 'act_flag_spend',
+      appeal_id: 'ap_forfeit',
+      user_id: 'u_hold_vis',
+      outcome: 'upheld',
+    });
+    await holdsService.handleAppealResolved({
+      activity_id: 'act_flag_spend',
+      appeal_id: 'ap_forfeit_replay',
+      user_id: 'u_hold_vis',
+      outcome: 'upheld',
+    });
+    const forfeitedHold = await prisma.hold.findUniqueOrThrow({
+      where: { activity_id: 'act_flag_spend' },
+    });
+    expect(forfeitedHold.ledger_id).toBeTruthy();
+    const statuses = await prisma.ledgerStatusHistory.findMany({
+      where: { ledger_id: forfeitedHold.ledger_id! },
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+    });
+    expect(statuses.map((s) => s.status)).toEqual(['held', 'reversed']);
+    expect(await ledgerService.getBalance('u_hold_vis')).toBe(0);
     await assertAllBalancesMatchLedger();
   });
 
@@ -601,7 +657,7 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
                   idempotency_key: `prop-p-${seq}`,
                 });
               } catch (err) {
-                expect([ErrorCode.INSUFFICIENT_COINS, ErrorCode.ITEM_ALREADY_OWNED]).toContain(
+                expect([ErrorCode.INSUFFICIENT_COINS, ErrorCode.ALREADY_OWNED]).toContain(
                   (err as AppException).code,
                 );
               }
@@ -613,5 +669,104 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
       ),
       { numRuns: 15 },
     );
+  });
+
+  it('(g) 0003 and 0004 migrations up, down, and re-up preserve schema integrity and seed shop_items', async () => {
+    const baseUri = container.getConnectionUri();
+    const migUrl = baseUri.replace(/\/[^/?]+(\?|$)/, '/wallet_mig_verify$1');
+    const serviceRoot = path.resolve(__dirname, '..');
+    const prismaCli = path.join(serviceRoot, 'node_modules/prisma/build/index.js');
+    const schemaPath = path.join(serviceRoot, 'prisma/schema.prisma');
+    const down0003Path = path.join(
+      serviceRoot,
+      'prisma/migrations/0003_shop_catalogue_ledger_status_and_equip/down.sql',
+    );
+    const down0004Path = path.join(
+      serviceRoot,
+      'prisma/migrations/0004_consumable_usage_revert/down.sql',
+    );
+
+    await prisma.$executeRawUnsafe('DROP DATABASE IF EXISTS "wallet_mig_verify"');
+    await prisma.$executeRawUnsafe('CREATE DATABASE "wallet_mig_verify"');
+
+    const { PrismaClient } = await import('@prisma/client');
+    try {
+      // 1. Migrate up (0001 -> 0002 -> 0003 -> 0004)
+      execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
+        cwd: serviceRoot,
+        env: { ...process.env, DATABASE_URL: migUrl },
+        stdio: 'pipe',
+      });
+
+      const migPrisma = new PrismaClient({ datasources: { db: { url: migUrl } } });
+      await migPrisma.$connect();
+      try {
+        const seeded = await migPrisma.shopItem.findMany({
+          orderBy: { sort_order: 'asc' },
+          select: { id: true },
+        });
+        expect(seeded.map((r) => r.id)).toEqual(['theme_dusk', 'route_amber', 'streak_freeze']);
+
+        // 2. Execute 0004 down.sql then 0003 down.sql and remove both from _prisma_migrations
+        execFileSync(
+          process.execPath,
+          [prismaCli, 'db', 'execute', '--file', down0004Path, '--schema', schemaPath],
+          {
+            cwd: serviceRoot,
+            env: { ...process.env, DATABASE_URL: migUrl },
+            stdio: 'pipe',
+          },
+        );
+        const colBefore0003Down = await migPrisma.$queryRawUnsafe<Array<{ column_name: string }>>(
+          `SELECT column_name FROM information_schema.columns WHERE table_name = 'consumable_usages' AND column_name = 'reverted_at'`,
+        );
+        expect(colBefore0003Down).toEqual([]);
+
+        execFileSync(
+          process.execPath,
+          [prismaCli, 'db', 'execute', '--file', down0003Path, '--schema', schemaPath],
+          {
+            cwd: serviceRoot,
+            env: { ...process.env, DATABASE_URL: migUrl },
+            stdio: 'pipe',
+          },
+        );
+        await migPrisma.$executeRawUnsafe(
+          `DELETE FROM "_prisma_migrations" WHERE "migration_name" IN ('0003_shop_catalogue_ledger_status_and_equip', '0004_consumable_usage_revert')`,
+        );
+
+        const shopTableCheck = await migPrisma.$queryRawUnsafe<Array<{ regclass: string | null }>>(
+          `SELECT to_regclass('public.shop_items')::text AS regclass`,
+        );
+        expect(shopTableCheck[0].regclass).toBeNull();
+      } finally {
+        await migPrisma.$disconnect();
+      }
+
+      // 3. Re-up 0003 and 0004 cleanly
+      execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
+        cwd: serviceRoot,
+        env: { ...process.env, DATABASE_URL: migUrl },
+        stdio: 'pipe',
+      });
+
+      const reupPrisma = new PrismaClient({ datasources: { db: { url: migUrl } } });
+      await reupPrisma.$connect();
+      try {
+        const reseeded = await reupPrisma.shopItem.findMany({
+          orderBy: { sort_order: 'asc' },
+          select: { id: true },
+        });
+        expect(reseeded.map((r) => r.id)).toEqual(['theme_dusk', 'route_amber', 'streak_freeze']);
+        const colAfterReup = await reupPrisma.$queryRawUnsafe<Array<{ column_name: string }>>(
+          `SELECT column_name FROM information_schema.columns WHERE table_name = 'consumable_usages' AND column_name = 'reverted_at'`,
+        );
+        expect(colAfterReup.map((r) => r.column_name)).toEqual(['reverted_at']);
+      } finally {
+        await reupPrisma.$disconnect();
+      }
+    } finally {
+      await prisma.$executeRawUnsafe('DROP DATABASE IF EXISTS "wallet_mig_verify"');
+    }
   });
 });

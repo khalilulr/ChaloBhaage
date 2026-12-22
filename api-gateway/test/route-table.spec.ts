@@ -25,7 +25,9 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   'progression-me-badges': { method: 'GET', path: '/v1/me/badges' },
   'progression-levels': { method: 'GET', path: '/v1/levels/3' },
   'progression-leaderboard': { method: 'GET', path: '/v1/leaderboard' },
-  'progression-streak': { method: 'POST', path: '/v1/streak/restore' },
+  'progression-streak-root': { method: 'GET', path: '/v1/streak' },
+  'progression-streak-freeze': { method: 'POST', path: '/v1/streak/freeze' },
+  'progression-streak': { method: 'PATCH', path: '/v1/streak/timezone' },
   'verification-me-level-access': {
     method: 'GET',
     path: '/v1/me/level-access',
@@ -38,7 +40,13 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   'activity-upload': { method: 'POST', path: '/v1/activities' },
   'activity-other': { method: 'GET', path: '/v1/activities/act_1' },
   'wallet-main': { method: 'GET', path: '/v1/wallet/balance' },
+  'wallet-shop-equip': {
+    method: 'PUT',
+    path: '/v1/shop/owned/theme_dusk/equip',
+  },
   'wallet-shop': { method: 'POST', path: '/v1/shop/buy' },
+  'room-config': { method: 'GET', path: '/v1/rooms/config' },
+  'room-lookup': { method: 'GET', path: '/v1/rooms/lookup' },
   'room-by-code': { method: 'GET', path: '/v1/rooms/by-code/ABCD12' },
   'room-join': { method: 'POST', path: '/v1/rooms/ABCD12/join' },
   'room-other': { method: 'POST', path: '/v1/rooms' },
@@ -80,6 +88,22 @@ describe('ROUTE_TABLE', () => {
   );
 
   describe('first-match-wins precedence & specificity', () => {
+    it('routes GET /v1/streak and rate-limited POST /v1/streak/freeze to progression (3005)', () => {
+      const getStreak = matchRoute('GET', '/v1/streak');
+      expect(getStreak?.id).toBe('progression-streak-root');
+      expect(getStreak?.upstream).toBe('progression');
+      expect(getStreak?.auth).toBe('token');
+
+      const freeze = matchRoute('POST', '/v1/streak/freeze');
+      expect(freeze?.id).toBe('progression-streak-freeze');
+      expect(freeze?.rateLimit).toEqual({
+        bucket: 'streak-freeze',
+        limit: 10,
+        windowMs: 60_000,
+        keyBy: 'user',
+      });
+    });
+
     it('routes POST /v1/activities/{id}/appeal to verification (3003) instead of activity (3002)', () => {
       const matched = matchRoute('POST', '/v1/activities/act_42/appeal');
       expect(matched?.upstream).toBe('verification');

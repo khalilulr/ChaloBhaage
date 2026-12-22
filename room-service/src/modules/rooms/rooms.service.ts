@@ -1,7 +1,9 @@
+import * as crypto from 'crypto';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { Member, Prisma, Room } from '@prisma/client';
 import { AppConfig } from '../../common/config/app.config';
+import { RoomConfigService } from '../../common/config/room-config.service';
 import { RequestSubject } from '../../common/decorators/current-subject.decorator';
 import { AppException } from '../../common/errors/app.exception';
 import { JwtVerifierService } from '../../common/guards/jwt-verifier.service';
@@ -9,32 +11,40 @@ import {
   generateEventId,
   generateGuestDeviceId,
   generateMemberId,
+  generateNoticeAcceptanceId,
+  generateRoomEventId,
   generateRoomId,
 } from '../../common/ids/generate-id';
 import {
-  COUNTDOWN_MS,
   LiveMode,
   ROOM_PALETTE,
   RankedResult,
   RoomMode,
+  RoomSettingsConfig,
   RoomStatus,
   SubjectType,
   WS_CLOSE_FORBIDDEN,
   buildRoomLink,
+  buildRoomTitle,
   canStartRoom,
+  colorKeyForColor,
   computeDistanceFinishSeconds,
   computeGoAt,
   computeTimedEndAt,
   decideLiveMode,
   deriveRoomStatus,
+  extractInitial,
+  formatUiTarget,
   generateRoomCode,
   isNameTaken,
   isValidRoomCode,
   normalizeRoomCode,
   pickNextColor,
   rankRaceResults,
+  resolveUiTargetToInternal,
   selectNextHost,
   shouldRoomFinish,
+  validateInternalTargetValue,
   validateMemberName,
   validateSlotUpdate,
 } from '../../domain';
@@ -55,13 +65,19 @@ interface LockedRoomRow {
   host_member_id: string | null;
   mode: string;
   target_value: number;
+  title: string | null;
   slots: number;
   status: string;
   live_mode: string | null;
+  notice_version: string | null;
+  event_version: number;
   go_at: Date | null;
   created_by: string;
   created_at: Date;
+  last_activity_at: Date;
   finished_at: Date | null;
+  closed_at: Date | null;
+  closed_reason: string | null;
 }
 
 interface FinalizedRoomPayload {
@@ -72,6 +88,7 @@ interface FinalizedRoomPayload {
 }
 
 const MAX_CODE_RETRIES = 5;
+const LOOKUP_RATE_LIMIT_PER_MIN = 20;
 
 function isPrismaUniqueError(err: unknown, constraintHint?: string): boolean {
   if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') {
@@ -88,6 +105,18 @@ function isPrismaUniqueError(err: unknown, constraintHint?: string): boolean {
   return err.message.includes(constraintHint);
 }
 
+function hashPayload(value: unknown): string {
+  return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function mapLookupStatus(
+  status: RoomStatus,
+): 'lobby' | 'countdown' | 'running' | 'finished' | 'closed' {
+  if (status === 'live') return 'running';
+  if (status === 'cancelled') return 'closed';
+  return status;
+}
+
 @Injectable()
 export class RoomsService implements OnModuleDestroy {
   private readonly logger = new Logger(RoomsService.name);
@@ -99,6 +128,7 @@ export class RoomsService implements OnModuleDestroy {
     private readonly txHelper: TransactionHelper,
     private readonly redis: RedisService,
     private readonly config: AppConfig,
+    private readonly roomConfigService: RoomConfigService,
     private readonly jwtVerifier: JwtVerifierService,
     private readonly identityClient: IdentityClientService,
     private readonly contractValidator: ContractValidatorService,
@@ -115,34 +145,312 @@ export class RoomsService implements OnModuleDestroy {
     this.finishTimers.clear();
   }
 
-  async createRoom(subject: RequestSubject, dto: CreateRoomDto) {
-    const rawHostName = dto.host_name ?? dto.name ?? 'Host';
-    const nameCheck = validateMemberName(rawHostName);
+  async getRecentRooms(subject: RequestSubject, limit = 3) {
+    const cfg = await this.roomConfigService.getSettings();
+    const clampedLimit = Math.min(20, Math.max(1, limit));
+
+    const memberRows = await this.prisma.member.findMany({
+      where: {
+        subject_id: subject.sub,
+        removed: false,
+        room: { status: 'finished' },
+      },
+      include: {
+        room: {
+          include: {
+            results: true,
+          },
+        },
+      },
+      orderBy: [{ room: { finished_at: 'desc' } }, { room: { created_at: 'desc' } }],
+      take: clampedLimit,
+    });
+
+    const items = memberRows.map((m) => {
+      const r = m.room;
+      const mode = r.mode as RoomMode;
+      const uiTarget = formatUiTarget(mode, r.target_value);
+      const myResult = r.results.find((res) => res.member_id === m.id);
+      const runnerCount = r.results.length;
+      const canRematch =
+        subject.sub_type === 'user' && cfg.race_types.some((rt) => rt.type === mode);
+
+      return {
+        room_id: r.id,
+        code: r.code,
+        title: r.title ?? buildRoomTitle(mode, r.target_value),
+        race_type: mode,
+        target: uiTarget.target,
+        unit: uiTarget.unit,
+        target_value: r.target_value,
+        slots: r.slots,
+        finished_at: r.finished_at ? r.finished_at.toISOString() : null,
+        my_position: myResult?.rank ?? null,
+        runner_count: runnerCount,
+        can_rematch: canRematch,
+      };
+    });
+
+    return { items };
+  }
+
+  async lookupRoom(
+    rawCode: string,
+    rawAuthHeader: string | string[] | undefined,
+    clientIp: string,
+  ) {
+    let callerId: string | null = null;
+    const bearer = this.jwtVerifier.extractBearerToken(rawAuthHeader);
+    if (bearer) {
+      try {
+        const subj = await this.jwtVerifier.verifyToken(bearer);
+        callerId = subj.sub;
+      } catch {
+        callerId = null;
+      }
+    }
+
+    const ipRate = await this.redis.consumeRateLimit(
+      `rl:room:lookup:ip:${clientIp}`,
+      LOOKUP_RATE_LIMIT_PER_MIN,
+      60,
+    );
+    if (!ipRate.allowed) {
+      throw AppException.rateLimited(ipRate.retryAfterS);
+    }
+    if (callerId) {
+      const userRate = await this.redis.consumeRateLimit(
+        `rl:room:lookup:user:${callerId}`,
+        LOOKUP_RATE_LIMIT_PER_MIN,
+        60,
+      );
+      if (!userRate.allowed) {
+        throw AppException.rateLimited(userRate.retryAfterS);
+      }
+    }
+
+    const code = normalizeRoomCode(rawCode);
+    const cfg = await this.roomConfigService.getSettings();
+    if (!isValidRoomCode(code, cfg.code_length)) {
+      throw AppException.roomNotFound();
+    }
+
+    const room = await this.prisma.room.findUnique({
+      where: { code },
+      include: {
+        members: {
+          where: { left_at: null, removed: false },
+          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+    if (!room) {
+      throw AppException.roomNotFound();
+    }
+
+    const now = new Date();
+    const effectiveStatus = await this.reconcileClockStatus(room, room.members, now);
+    const hostMember = room.members.find((m) => m.id === room.host_member_id);
+    const mappedStatus = mapLookupStatus(effectiveStatus);
+    const joined = room.members.length;
+    const livePositions =
+      decideLiveMode(room.members.map((m) => ({ subjectType: m.subject_type as SubjectType }))) ===
+      'live';
+
+    let cannotJoinReason: null | 'full' | 'locked' | 'started' | 'closed' = null;
+    if (mappedStatus === 'closed' || mappedStatus === 'finished') {
+      cannotJoinReason = 'closed';
+    } else if (mappedStatus === 'countdown' || mappedStatus === 'running') {
+      cannotJoinReason = 'started';
+    } else if (joined >= room.slots) {
+      cannotJoinReason = 'full';
+    }
+
+    const mode = room.mode as RoomMode;
+    return {
+      room_id: room.id,
+      code: room.code,
+      title: room.title ?? buildRoomTitle(mode, room.target_value),
+      host_display_name: hostMember?.name ?? 'Runner',
+      joined,
+      slots: room.slots,
+      live_positions: livePositions,
+      status: mappedStatus,
+      joinable: cannotJoinReason === null,
+      cannot_join_reason: cannotJoinReason,
+    };
+  }
+
+  async createRoom(subject: RequestSubject, dto: CreateRoomDto, idempotencyKeyHeader?: string) {
+    const cfg = await this.roomConfigService.getSettings();
+    const isModernCreate =
+      dto.race_type !== undefined ||
+      dto.target !== undefined ||
+      dto.accept_notice_version !== undefined;
+
+    const trimmedKey = typeof idempotencyKeyHeader === 'string' ? idempotencyKeyHeader.trim() : '';
+
+    if (isModernCreate && trimmedKey.length === 0) {
+      throw AppException.idempotencyKeyRequired();
+    }
+
+    const raceType: RoomMode | undefined = dto.race_type ?? dto.mode;
+    if (raceType !== 'distance' && raceType !== 'timed') {
+      throw AppException.validationFailed('race_type must be distance or timed.', [
+        { field: 'race_type', rule: 'IS_IN', message: 'race_type must be distance or timed.' },
+      ]);
+    }
+
+    if (dto.slots < cfg.slots.min || dto.slots > cfg.slots.max) {
+      if (dto.slots < cfg.slots.min) {
+        throw AppException.slotsTooLow(1, cfg.slots.min);
+      }
+      throw AppException.validationFailed(
+        `slots must be between ${cfg.slots.min} and ${cfg.slots.max}.`,
+        [{ field: 'slots', rule: 'RANGE', message: 'slots out of configured bounds' }],
+      );
+    }
+
+    let resolvedTargetValue: number;
+    if (dto.target !== undefined) {
+      const targetCheck = resolveUiTargetToInternal(raceType, dto.target, cfg);
+      if (!targetCheck.valid) {
+        throw AppException.validationFailed(targetCheck.reason, [
+          { field: 'target', rule: 'RANGE', message: targetCheck.reason },
+        ]);
+      }
+      resolvedTargetValue = targetCheck.targetValue;
+    } else if (dto.target_value !== undefined) {
+      const targetCheck = validateInternalTargetValue(raceType, dto.target_value, cfg);
+      if (!targetCheck.valid) {
+        throw AppException.validationFailed(targetCheck.reason, [
+          { field: 'target_value', rule: 'RANGE', message: targetCheck.reason },
+        ]);
+      }
+      resolvedTargetValue = dto.target_value;
+    } else {
+      throw AppException.validationFailed('target is required.', [
+        { field: 'target', rule: 'REQUIRED', message: 'target or target_value is required.' },
+      ]);
+    }
+
+    const noticeVersion = cfg.notice.version;
+    if (isModernCreate && dto.accept_notice_version !== noticeVersion) {
+      throw AppException.noticeRequired(noticeVersion);
+    }
+
+    let resolvedHostName = dto.host_name ?? dto.name;
+    if (!resolvedHostName || resolvedHostName.trim().length === 0) {
+      resolvedHostName = (await this.identityClient.getUserDisplayName(subject.sub)) ?? 'Host';
+    }
+    const nameCheck = validateMemberName(
+      resolvedHostName,
+      cfg.runner_name.min,
+      cfg.runner_name.max,
+    );
     if (!nameCheck.valid) {
       throw AppException.validationFailed(nameCheck.reason, [
         { field: 'host_name', rule: 'LENGTH', message: nameCheck.reason },
       ]);
     }
 
+    const requestHash = hashPayload({
+      race_type: raceType,
+      target_value: resolvedTargetValue,
+      slots: dto.slots,
+      accept_notice_version: dto.accept_notice_version ?? null,
+    });
+
+    if (trimmedKey.length > 0 && this.prisma.roomIdempotencyKey) {
+      const existingKey = await this.prisma.roomIdempotencyKey.findUnique({
+        where: {
+          scope_subject_id_idempotency_key: {
+            scope: 'create_room',
+            subject_id: subject.sub,
+            idempotency_key: trimmedKey,
+          },
+        },
+      });
+      if (existingKey) {
+        if (existingKey.request_hash !== requestHash) {
+          throw AppException.idempotencyConflict();
+        }
+        return existingKey.response_json as Record<string, unknown>;
+      }
+    }
+
+    const title = buildRoomTitle(raceType, resolvedTargetValue);
+
     for (let attempt = 0; attempt < MAX_CODE_RETRIES; attempt++) {
       const roomId = generateRoomId();
       const memberId = generateMemberId();
-      const code = generateRoomCode();
+      const code = generateRoomCode(cfg.code_length);
 
       try {
         const created = await this.txHelper.runInTransaction(async (tx) => {
+          await tx.$executeRaw`
+            SELECT pg_advisory_xact_lock(hashtext(${`subject_open_room:${subject.sub}`}))
+          `;
+
+          if (trimmedKey.length > 0 && tx.roomIdempotencyKey) {
+            const existingKey = await tx.roomIdempotencyKey.findUnique({
+              where: {
+                scope_subject_id_idempotency_key: {
+                  scope: 'create_room',
+                  subject_id: subject.sub,
+                  idempotency_key: trimmedKey,
+                },
+              },
+            });
+            if (existingKey) {
+              if (existingKey.request_hash !== requestHash) {
+                throw AppException.idempotencyConflict();
+              }
+              return { replayResponse: existingKey.response_json as Record<string, unknown> };
+            }
+          }
+
+          const existingOpen = await tx.member.findFirst({
+            where: {
+              subject_id: subject.sub,
+              left_at: null,
+              removed: false,
+              room: { status: { in: ['lobby', 'countdown', 'live'] } },
+            },
+            include: { room: true },
+          });
+          if (existingOpen) {
+            const openEff = deriveRoomStatus(
+              existingOpen.room.status as RoomStatus,
+              existingOpen.room.go_at,
+              new Date(),
+              existingOpen.room.mode as RoomMode,
+              existingOpen.room.target_value,
+            );
+            if (openEff === 'lobby' || openEff === 'countdown' || openEff === 'live') {
+              throw AppException.alreadyInRoom(
+                existingOpen.room_id,
+                'You already have an active race room open.',
+              );
+            }
+          }
+
+          const now = new Date();
           const room = await tx.room.create({
             data: {
               id: roomId,
               code,
               host_member_id: memberId,
-              mode: dto.mode,
-              target_value: dto.target_value,
+              mode: raceType,
+              target_value: resolvedTargetValue,
+              title,
               slots: dto.slots,
               status: 'lobby',
               live_mode: null,
-              go_at: null,
+              notice_version: dto.accept_notice_version ?? noticeVersion,
+              event_version: 1,
               created_by: subject.sub,
+              last_activity_at: now,
             },
           });
 
@@ -155,21 +463,62 @@ export class RoomsService implements OnModuleDestroy {
               name: nameCheck.name,
               color: ROOM_PALETTE[0],
               premium: subject.premium,
+              connected: true,
+              last_seen_at: now,
+              notice_version: dto.accept_notice_version ?? noticeVersion,
+              notice_accepted_at: dto.accept_notice_version ? now : null,
             },
           });
 
-          return { room, members: [hostMember] };
+          if (dto.accept_notice_version && tx.roomNoticeAcceptance) {
+            await tx.roomNoticeAcceptance.upsert({
+              where: {
+                subject_id_version: {
+                  subject_id: subject.sub,
+                  version: dto.accept_notice_version,
+                },
+              },
+              create: {
+                id: generateNoticeAcceptanceId(),
+                subject_id: subject.sub,
+                version: dto.accept_notice_version,
+                accepted_at: now,
+              },
+              update: { accepted_at: now },
+            });
+          }
+
+          const responsePayload = this.buildRoomStatePayload(
+            room,
+            [hostMember],
+            subject.sub,
+            cfg,
+            now,
+          );
+
+          if (trimmedKey.length > 0 && tx.roomIdempotencyKey) {
+            await tx.roomIdempotencyKey.create({
+              data: {
+                scope: 'create_room',
+                subject_id: subject.sub,
+                idempotency_key: trimmedKey,
+                request_hash: requestHash,
+                room_id: room.id,
+                response_json: responsePayload as unknown as Prisma.InputJsonValue,
+                created_at: now,
+              },
+            });
+          }
+
+          return { room, members: [hostMember], responsePayload };
         });
 
-        await this.syncRedisState(created.room, created.members);
+        if ('replayResponse' in created && created.replayResponse) {
+          return created.replayResponse;
+        }
 
-        return {
-          room_id: created.room.id,
-          code: created.room.code,
-          link: buildRoomLink(this.config.publicBaseUrl, created.room.code),
-          status: created.room.status as RoomStatus,
-          member_id: memberId,
-        };
+        await this.syncRedisState(created.room, created.members);
+        return created.responsePayload;
       } catch (err) {
         if (isPrismaUniqueError(err, 'code') && attempt < MAX_CODE_RETRIES - 1) {
           continue;
@@ -182,8 +531,9 @@ export class RoomsService implements OnModuleDestroy {
   }
 
   async getRoomByCode(rawCode: string) {
+    const cfg = await this.roomConfigService.getSettings();
     const code = normalizeRoomCode(rawCode);
-    if (!isValidRoomCode(code)) {
+    if (!isValidRoomCode(code, cfg.code_length)) {
       throw AppException.notFound('Room');
     }
 
@@ -204,6 +554,7 @@ export class RoomsService implements OnModuleDestroy {
     const now = new Date();
     const effectiveStatus = await this.reconcileClockStatus(room, room.members, now);
     const hostMember = room.members.find((m) => m.id === room.host_member_id);
+    const noticeLines = this.config.explicitRoomNoticeLines ?? [cfg.notice.body];
 
     return {
       mode: room.mode as RoomMode,
@@ -213,27 +564,41 @@ export class RoomsService implements OnModuleDestroy {
       host_name: hostMember?.name ?? null,
       status: effectiveStatus,
       notice: {
-        version: this.config.roomNoticeVersion,
-        lines: this.config.roomNoticeLines,
+        version: cfg.notice.version,
+        lines: noticeLines,
       },
     };
   }
 
-  async joinRoom(rawCode: string, rawAuthHeader: string | string[] | undefined, dto: JoinRoomDto) {
-    if (dto.accepted_notice_version !== this.config.roomNoticeVersion) {
-      throw AppException.noticeNotAccepted(this.config.roomNoticeVersion);
+  async joinRoom(
+    rawCodeOrId: string,
+    rawAuthHeader: string | string[] | undefined,
+    dto: JoinRoomDto,
+  ) {
+    const cfg = await this.roomConfigService.getSettings();
+    const expectedNotice = cfg.notice.version;
+    const suppliedNotice = dto.accept_notice_version ?? dto.accepted_notice_version;
+
+    if (!suppliedNotice || suppliedNotice !== expectedNotice) {
+      if (dto.accept_notice_version !== undefined || dto.runner_name !== undefined) {
+        throw AppException.noticeRequired(expectedNotice);
+      }
+      throw AppException.noticeNotAccepted(expectedNotice);
     }
 
-    const nameCheck = validateMemberName(dto.name);
+    const rawName = dto.runner_name ?? dto.name ?? '';
+    const nameCheck = validateMemberName(rawName, cfg.runner_name.min, cfg.runner_name.max);
     if (!nameCheck.valid) {
       throw AppException.validationFailed(nameCheck.reason, [
-        { field: 'name', rule: 'LENGTH', message: nameCheck.reason },
+        { field: 'runner_name', rule: 'LENGTH', message: nameCheck.reason },
       ]);
     }
 
-    const code = normalizeRoomCode(rawCode);
-    if (!isValidRoomCode(code)) {
-      throw AppException.notFound('Room');
+    const trimmedInput = rawCodeOrId.trim();
+    const isByRoomId = trimmedInput.startsWith('rm_');
+    const normalizedCode = isByRoomId ? '' : normalizeRoomCode(trimmedInput);
+    if (!isByRoomId && !isValidRoomCode(normalizedCode, cfg.code_length)) {
+      throw AppException.roomNotFound();
     }
 
     let subject: RequestSubject;
@@ -255,9 +620,12 @@ export class RoomsService implements OnModuleDestroy {
 
     try {
       const result = await this.txHelper.runInTransaction(async (tx) => {
-        const room = await this.lockRoomByCode(tx, code);
+        const room = isByRoomId
+          ? await this.lockRoomById(tx, trimmedInput)
+          : await this.lockRoomByCode(tx, normalizedCode);
+
         if (!room) {
-          throw AppException.notFound('Room');
+          throw isByRoomId ? AppException.roomNotFound() : AppException.notFound('Room');
         }
 
         const now = new Date();
@@ -270,6 +638,33 @@ export class RoomsService implements OnModuleDestroy {
         );
         if (effectiveStatus !== 'lobby') {
           throw AppException.roomLocked('Room is no longer in lobby.');
+        }
+
+        // Prevent a runner from joining a second open room concurrently
+        const otherOpenMembership = await tx.member.findFirst({
+          where: {
+            subject_id: subject.sub,
+            room_id: { not: room.id },
+            left_at: null,
+            removed: false,
+            room: { status: { in: ['lobby', 'countdown', 'live'] } },
+          },
+          include: { room: true },
+        });
+        if (otherOpenMembership) {
+          const otherStatus = deriveRoomStatus(
+            otherOpenMembership.room.status as RoomStatus,
+            otherOpenMembership.room.go_at,
+            now,
+            otherOpenMembership.room.mode as RoomMode,
+            otherOpenMembership.room.target_value,
+          );
+          if (otherStatus === 'lobby' || otherStatus === 'countdown' || otherStatus === 'live') {
+            throw AppException.alreadyInRoom(
+              otherOpenMembership.room_id,
+              'Runner is already in another active room.',
+            );
+          }
         }
 
         const allMembers = await tx.member.findMany({
@@ -289,6 +684,9 @@ export class RoomsService implements OnModuleDestroy {
             room,
             member: alreadyActive,
             activeMembers,
+            eventVersion: room.event_version,
+            joinedNew: false,
+            now,
           };
         }
 
@@ -319,18 +717,82 @@ export class RoomsService implements OnModuleDestroy {
             name: nameCheck.name,
             color,
             premium: subject.premium,
+            connected: true,
+            last_seen_at: now,
+            notice_version: suppliedNotice,
+            notice_accepted_at: now,
+          },
+        });
+
+        if (tx.roomNoticeAcceptance) {
+          await tx.roomNoticeAcceptance.upsert({
+            where: {
+              subject_id_version: {
+                subject_id: subject.sub,
+                version: suppliedNotice,
+              },
+            },
+            create: {
+              id: generateNoticeAcceptanceId(),
+              subject_id: subject.sub,
+              version: suppliedNotice,
+              accepted_at: now,
+            },
+            update: { accepted_at: now },
+          });
+        }
+
+        const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'runner_joined', now, {
+          room_id: room.id,
+          runner: {
+            runner_id: member.id,
+            display_name: member.name,
+            initial: extractInitial(member.name),
+            is_host: member.id === room.host_member_id,
+            is_guest: member.subject_type === 'guest',
+            live_positions: member.subject_type !== 'guest',
+            color_key: colorKeyForColor(member.color),
+            color: member.color,
+            joined_at: member.joined_at.toISOString(),
           },
         });
 
         return {
-          room,
+          room: { ...room, event_version: eventVersion },
           member,
           activeMembers: [...activeMembers, member],
+          eventVersion,
+          joinedNew: true,
+          now,
         };
       });
 
       const snapshot = await this.syncRedisState(result.room, result.activeMembers);
-      await this.publishLobbySnapshot(snapshot);
+      if (result.joinedNew) {
+        await this.redis.publishRoomFanout({
+          roomId: result.room.id,
+          channel: 'main',
+          payload: {
+            type: 'runner_joined',
+            room_id: result.room.id,
+            version: result.eventVersion,
+            server_now_ms: result.now.getTime(),
+            runner: {
+              runner_id: result.member.id,
+              display_name: result.member.name,
+              initial: extractInitial(result.member.name),
+              is_host: result.member.id === result.room.host_member_id,
+              is_guest: result.member.subject_type === 'guest',
+              live_positions: result.member.subject_type !== 'guest',
+              color_key: colorKeyForColor(result.member.color),
+              color: result.member.color,
+              joined_at: result.member.joined_at.toISOString(),
+            },
+          },
+        });
+      }
+      await this.publishLobbySnapshot(snapshot, cfg, result.now);
+
       if (result.member.subject_type === 'guest') {
         await this.redis.publishRoomFanout({
           roomId: result.room.id,
@@ -340,21 +802,14 @@ export class RoomsService implements OnModuleDestroy {
         });
       }
 
-      const joined = result.activeMembers.length;
-      return {
-        room_id: result.room.id,
-        code: result.room.code,
-        member_id: result.member.id,
-        name: result.member.name,
-        color: result.member.color,
-        is_host: result.member.id === result.room.host_member_id,
-        is_guest: result.member.subject_type === 'guest',
-        joined,
-        slots: result.room.slots,
-        can_start: canStartRoom(joined, result.room.slots, result.room.status as RoomStatus),
-        status: result.room.status as RoomStatus,
-        ...(guestToken ? { guest_token: guestToken } : {}),
-      };
+      return this.buildRoomStatePayload(
+        result.room,
+        result.activeMembers,
+        subject.sub,
+        cfg,
+        result.now,
+        { guestToken },
+      );
     } catch (err) {
       if (isPrismaUniqueError(err, 'name')) {
         throw AppException.nameTaken();
@@ -364,6 +819,7 @@ export class RoomsService implements OnModuleDestroy {
   }
 
   async getRoom(roomId: string, subject: RequestSubject) {
+    const cfg = await this.roomConfigService.getSettings();
     const room = await this.prisma.room.findUnique({
       where: { id: roomId },
       include: {
@@ -385,39 +841,17 @@ export class RoomsService implements OnModuleDestroy {
       throw AppException.notFound('Room');
     }
 
-    const joined = activeMembers.length;
-    const waitingCount = Math.max(0, room.slots - joined);
-    const guestCount = activeMembers.filter((m) => m.subject_type === 'guest').length;
-
-    return {
-      room_id: room.id,
-      code: room.code,
-      link: buildRoomLink(this.config.publicBaseUrl, room.code),
-      mode: room.mode as RoomMode,
-      target_value: room.target_value,
-      status: effectiveStatus,
-      live_mode: room.live_mode as LiveMode | null,
-      go_at: room.go_at ? room.go_at.toISOString() : null,
-      server_time: now.toISOString(),
-      members: activeMembers.map((m) => ({
-        id: m.id,
-        name: m.name,
-        color: m.color,
-        is_host: m.id === room.host_member_id,
-        is_guest: m.subject_type === 'guest',
-      })),
-      waiting_slots: Array.from({ length: waitingCount }, () => ({ state: 'waiting' as const })),
-      joined,
-      slots: room.slots,
-      can_start: canStartRoom(joined, room.slots, effectiveStatus),
-      live_mode_if_started_now: decideLiveMode(
-        activeMembers.map((m) => ({ subjectType: m.subject_type as SubjectType })),
-      ),
-      guest_count: guestCount,
-    };
+    return this.buildRoomStatePayload(
+      { ...room, status: effectiveStatus },
+      activeMembers,
+      subject.sub,
+      cfg,
+      now,
+    );
   }
 
   async updateRoom(roomId: string, subject: RequestSubject, dto: UpdateRoomDto) {
+    const cfg = await this.roomConfigService.getSettings();
     const result = await this.txHelper.runInTransaction(async (tx) => {
       const room = await this.lockRoomById(tx, roomId);
       if (!room) {
@@ -434,13 +868,14 @@ export class RoomsService implements OnModuleDestroy {
         throw AppException.notFound('Room');
       }
       if (caller.id !== room.host_member_id) {
-        throw AppException.forbidden('Only the host can update room settings.');
+        throw AppException.notHost('Only the host can update room settings.');
       }
 
+      const now = new Date();
       const effectiveStatus = deriveRoomStatus(
         room.status as RoomStatus,
         room.go_at,
-        new Date(),
+        now,
         room.mode as RoomMode,
         room.target_value,
       );
@@ -448,36 +883,79 @@ export class RoomsService implements OnModuleDestroy {
         throw AppException.roomLocked('Room settings cannot be changed after start.');
       }
 
-      const slotCheck = validateSlotUpdate(dto.slots, activeMembers.length);
+      const slotCheck = validateSlotUpdate(
+        dto.slots,
+        activeMembers.length,
+        cfg.slots.min,
+        cfg.slots.max,
+      );
       if (!slotCheck.valid) {
         if (slotCheck.code === 'SLOTS_BELOW_JOINED') {
           throw AppException.slotsBelowJoined(activeMembers.length);
+        }
+        if (dto.slots < cfg.slots.min) {
+          throw AppException.slotsTooLow(activeMembers.length, cfg.slots.min);
         }
         throw AppException.validationFailed(slotCheck.reason);
       }
 
       const updatedRoom = await tx.room.update({
         where: { id: room.id },
-        data: { slots: dto.slots },
+        data: { slots: dto.slots, last_activity_at: now },
       });
 
-      return { room: updatedRoom, activeMembers };
+      const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'slots_changed', now, {
+        room_id: room.id,
+        slots: updatedRoom.slots,
+        joined: activeMembers.length,
+      });
+
+      return {
+        room: { ...updatedRoom, event_version: eventVersion },
+        activeMembers,
+        eventVersion,
+        now,
+      };
     });
 
     const snapshot = await this.syncRedisState(result.room, result.activeMembers);
-    await this.publishLobbySnapshot(snapshot);
+    const canStart = canStartRoom(
+      result.activeMembers.length,
+      result.room.slots,
+      result.room.status as RoomStatus,
+      {
+        minSlots: cfg.slots.min,
+        maxSlots: cfg.slots.max,
+        requireFullToStart: cfg.require_full_to_start,
+      },
+    );
 
-    const joined = result.activeMembers.length;
-    return {
-      room_id: result.room.id,
-      slots: result.room.slots,
-      joined,
-      can_start: canStartRoom(joined, result.room.slots, result.room.status as RoomStatus),
-      status: result.room.status as RoomStatus,
-    };
+    await this.redis.publishRoomFanout({
+      roomId: result.room.id,
+      channel: 'main',
+      payload: {
+        type: 'slots_changed',
+        room_id: result.room.id,
+        version: result.eventVersion,
+        slots: result.room.slots,
+        joined: result.activeMembers.length,
+        can_start: canStart,
+        server_now_ms: result.now.getTime(),
+      },
+    });
+    await this.publishLobbySnapshot(snapshot, cfg, result.now);
+
+    return this.buildRoomStatePayload(
+      result.room,
+      result.activeMembers,
+      subject.sub,
+      cfg,
+      result.now,
+    );
   }
 
   async removeMember(roomId: string, targetMemberId: string, subject: RequestSubject) {
+    const cfg = await this.roomConfigService.getSettings();
     const result = await this.txHelper.runInTransaction(async (tx) => {
       const room = await this.lockRoomById(tx, roomId);
       if (!room) {
@@ -494,13 +972,14 @@ export class RoomsService implements OnModuleDestroy {
         throw AppException.notFound('Room');
       }
       if (caller.id !== room.host_member_id) {
-        throw AppException.forbidden('Only the host can remove members.');
+        throw AppException.notHost('Only the host can remove members.');
       }
 
+      const now = new Date();
       const effectiveStatus = deriveRoomStatus(
         room.status as RoomStatus,
         room.go_at,
-        new Date(),
+        now,
         room.mode as RoomMode,
         room.target_value,
       );
@@ -519,48 +998,99 @@ export class RoomsService implements OnModuleDestroy {
 
       await tx.member.update({
         where: { id: target.id },
-        data: { removed: true, left_at: new Date() },
+        data: { removed: true, left_at: now, connected: false },
       });
 
       const remaining = activeMembers.filter((m) => m.id !== target.id);
-      return { room, remaining };
+      const reason = 'Removed from room by host.';
+      const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'runner_removed', now, {
+        room_id: room.id,
+        runner_id: targetMemberId,
+        reason,
+      });
+
+      return {
+        room: { ...room, event_version: eventVersion },
+        remaining,
+        targetName: target.name,
+        reason,
+        eventVersion,
+        now,
+      };
     });
 
     const snapshot = await this.syncRedisState(result.room, result.remaining);
     await this.redis.publishRoomFanout({
       roomId: result.room.id,
+      channel: 'main',
+      payload: {
+        type: 'runner_removed',
+        room_id: result.room.id,
+        version: result.eventVersion,
+        runner_id: targetMemberId,
+        display_name: result.targetName,
+        reason: result.reason,
+        server_now_ms: result.now.getTime(),
+      },
+    });
+    await this.redis.publishRoomFanout({
+      roomId: result.room.id,
       channel: 'control',
       closeMemberIds: [targetMemberId],
       closeCode: WS_CLOSE_FORBIDDEN,
-      closeReason: 'Removed from room by host.',
+      closeReason: result.reason,
     });
-    await this.publishLobbySnapshot(snapshot);
+    await this.publishLobbySnapshot(snapshot, cfg, result.now);
 
     const joined = result.remaining.length;
     return {
       room_id: result.room.id,
       removed_member_id: targetMemberId,
+      removed_runner_id: targetMemberId,
       joined,
       slots: result.room.slots,
-      can_start: canStartRoom(joined, result.room.slots, result.room.status as RoomStatus),
+      can_start: canStartRoom(joined, result.room.slots, result.room.status as RoomStatus, {
+        minSlots: cfg.slots.min,
+        maxSlots: cfg.slots.max,
+        requireFullToStart: cfg.require_full_to_start,
+      }),
+      version: result.eventVersion,
     };
   }
 
   async leaveRoom(roomId: string, subject: RequestSubject) {
+    const cfg = await this.roomConfigService.getSettings();
     const result = await this.txHelper.runInTransaction(async (tx) => {
       const room = await this.lockRoomById(tx, roomId);
       if (!room) {
         throw AppException.notFound('Room');
       }
 
-      const activeMembers = await tx.member.findMany({
-        where: { room_id: room.id, left_at: null, removed: false },
+      const allMembers = await tx.member.findMany({
+        where: { room_id: room.id },
         orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
       });
 
+      const activeMembers = allMembers.filter((m) => m.left_at === null && !m.removed);
       const caller = activeMembers.find((m) => m.subject_id === subject.sub);
+
       if (!caller) {
-        throw AppException.notFound('Room');
+        const previousMember = allMembers.find((m) => m.subject_id === subject.sub && !m.removed);
+        if (!previousMember) {
+          throw AppException.notFound('Room');
+        }
+        return {
+          alreadyLeft: true as const,
+          room,
+          remaining: activeMembers,
+          leftMemberId: previousMember.id,
+          effectiveStatus: room.status as RoomStatus,
+          newHostName: null as string | null,
+          hostTransferred: false,
+          closedRoom: false,
+          eventVersion: room.event_version,
+          now: new Date(),
+        };
       }
 
       const now = new Date();
@@ -574,15 +1104,27 @@ export class RoomsService implements OnModuleDestroy {
 
       await tx.member.update({
         where: { id: caller.id },
-        data: { left_at: now },
+        data: { left_at: now, connected: false },
       });
 
       const remaining = activeMembers.filter((m) => m.id !== caller.id);
       let nextHostId = room.host_member_id;
       let nextStatus: RoomStatus = effectiveStatus;
       let finishedAt = room.finished_at;
+      let closedAt = room.closed_at;
+      let closedReason = room.closed_reason;
+      let hostTransferred = false;
+      let newHostName: string | null = null;
+      let closedRoom = false;
 
-      if (room.host_member_id === caller.id) {
+      if (remaining.length === 0 && effectiveStatus === 'lobby') {
+        nextHostId = null;
+        nextStatus = 'cancelled';
+        finishedAt = now;
+        closedAt = now;
+        closedReason = 'empty';
+        closedRoom = true;
+      } else if (room.host_member_id === caller.id) {
         nextHostId = selectNextHost(
           remaining.map((m) => ({
             id: m.id,
@@ -595,9 +1137,15 @@ export class RoomsService implements OnModuleDestroy {
           caller.id,
         );
 
-        if (!nextHostId && effectiveStatus === 'lobby') {
+        if (nextHostId) {
+          hostTransferred = true;
+          newHostName = remaining.find((m) => m.id === nextHostId)?.name ?? null;
+        } else if (effectiveStatus === 'lobby') {
           nextStatus = 'cancelled';
           finishedAt = now;
+          closedAt = now;
+          closedReason = 'empty';
+          closedRoom = true;
         }
       }
 
@@ -607,14 +1155,69 @@ export class RoomsService implements OnModuleDestroy {
           host_member_id: nextHostId,
           status: nextStatus === 'finished' ? room.status : nextStatus,
           finished_at: finishedAt,
+          closed_at: closedAt,
+          closed_reason: closedReason,
+          last_activity_at: now,
         },
       });
 
-      return { room: updatedRoom, remaining, leftMemberId: caller.id, effectiveStatus };
+      let eventVersion = await this.recordRoomEventInTx(tx, room.id, 'runner_left', now, {
+        room_id: room.id,
+        runner_id: caller.id,
+      });
+
+      if (hostTransferred && nextHostId) {
+        eventVersion = await this.recordRoomEventInTx(tx, room.id, 'host_changed', now, {
+          room_id: room.id,
+          new_host_runner_id: nextHostId,
+          new_host_name: newHostName ?? 'Host',
+        });
+      }
+
+      if (closedRoom) {
+        eventVersion = await this.recordRoomEventInTx(tx, room.id, 'room.closed', now, {
+          room_id: room.id,
+          reason: closedReason ?? 'empty',
+        });
+      }
+
+      return {
+        alreadyLeft: false as const,
+        room: { ...updatedRoom, event_version: eventVersion },
+        remaining,
+        leftMemberId: caller.id,
+        effectiveStatus,
+        newHostName,
+        hostTransferred,
+        closedRoom,
+        eventVersion,
+        now,
+      };
     });
+
+    if (result.alreadyLeft) {
+      return {
+        room_id: result.room.id,
+        left_member_id: result.leftMemberId,
+        host_member_id: result.room.host_member_id,
+        status: result.room.status as RoomStatus,
+        already_left: true,
+      };
+    }
 
     const snapshot = await this.syncRedisState(result.room, result.remaining);
     if (result.room.status === 'cancelled') {
+      await this.redis.publishRoomFanout({
+        roomId: result.room.id,
+        channel: 'main',
+        payload: {
+          type: 'room.closed',
+          room_id: result.room.id,
+          version: result.eventVersion,
+          reason: result.room.closed_reason ?? 'empty',
+          server_now_ms: result.now.getTime(),
+        },
+      });
       await this.redis.expireRoomKeysAfterFinish(
         result.room.id,
         result.remaining.map((m) => m.id),
@@ -624,7 +1227,7 @@ export class RoomsService implements OnModuleDestroy {
         channel: 'control',
         closeMemberIds: [result.leftMemberId, ...result.remaining.map((m) => m.id)],
         closeCode: WS_CLOSE_FORBIDDEN,
-        closeReason: 'Room cancelled.',
+        closeReason: 'Room closed.',
       });
     } else if (result.room.status === 'lobby') {
       await this.redis.publishRoomFanout({
@@ -634,7 +1237,32 @@ export class RoomsService implements OnModuleDestroy {
         closeCode: WS_CLOSE_FORBIDDEN,
         closeReason: 'Left room.',
       });
-      await this.publishLobbySnapshot(snapshot);
+      await this.redis.publishRoomFanout({
+        roomId: result.room.id,
+        channel: 'main',
+        payload: {
+          type: 'runner_left',
+          room_id: result.room.id,
+          version: result.hostTransferred ? result.eventVersion - 1 : result.eventVersion,
+          runner_id: result.leftMemberId,
+          server_now_ms: result.now.getTime(),
+        },
+      });
+      if (result.hostTransferred && result.room.host_member_id) {
+        await this.redis.publishRoomFanout({
+          roomId: result.room.id,
+          channel: 'main',
+          payload: {
+            type: 'host_changed',
+            room_id: result.room.id,
+            version: result.eventVersion,
+            new_host_runner_id: result.room.host_member_id,
+            new_host_name: result.newHostName ?? 'Host',
+            server_now_ms: result.now.getTime(),
+          },
+        });
+      }
+      await this.publishLobbySnapshot(snapshot, cfg, result.now);
     } else {
       const progress = await this.redis.getMemberProgress(result.room.id, result.leftMemberId);
       await this.redis.setMemberPresence(result.room.id, result.leftMemberId, {
@@ -663,14 +1291,40 @@ export class RoomsService implements OnModuleDestroy {
       left_member_id: result.leftMemberId,
       host_member_id: latestRoom?.host_member_id ?? result.room.host_member_id,
       status: (latestRoom?.status ?? result.room.status) as RoomStatus,
+      already_left: false,
     };
   }
 
-  async startRoom(roomId: string, subject: RequestSubject) {
+  async startRoom(roomId: string, subject: RequestSubject, idempotencyKeyHeader?: string) {
+    const cfg = await this.roomConfigService.getSettings();
+    const countdownMs = Math.max(1000, cfg.countdown_seconds * 1000);
+    const trimmedKey = typeof idempotencyKeyHeader === 'string' ? idempotencyKeyHeader.trim() : '';
+
     const result = await this.txHelper.runInTransaction(async (tx) => {
       const room = await this.lockRoomById(tx, roomId);
       if (!room) {
         throw AppException.notFound('Room');
+      }
+
+      if (trimmedKey.length > 0 && tx.roomIdempotencyKey) {
+        const existingKey = await tx.roomIdempotencyKey.findUnique({
+          where: {
+            scope_subject_id_idempotency_key: {
+              scope: 'start_room',
+              subject_id: subject.sub,
+              idempotency_key: trimmedKey,
+            },
+          },
+        });
+        if (existingKey) {
+          if (existingKey.room_id !== roomId) {
+            throw AppException.idempotencyConflict();
+          }
+          return {
+            replayResponse: existingKey.response_json as Record<string, unknown>,
+            startedNew: false as const,
+          };
+        }
       }
 
       const activeMembers = await tx.member.findMany({
@@ -683,20 +1337,51 @@ export class RoomsService implements OnModuleDestroy {
         throw AppException.notFound('Room');
       }
       if (caller.id !== room.host_member_id) {
-        throw AppException.forbidden('Only the host can start the race.');
+        throw AppException.notHost('Only the host can start the race.');
       }
 
       const now = new Date();
-      const effectiveStatus = deriveRoomStatus(room.status as RoomStatus, room.go_at, now);
-      if (effectiveStatus !== 'lobby') {
-        throw AppException.roomLocked('Room has already started or ended.');
+      const effectiveStatus = deriveRoomStatus(
+        room.status as RoomStatus,
+        room.go_at,
+        now,
+        room.mode as RoomMode,
+        room.target_value,
+      );
+
+      // Idempotent start if already in countdown
+      if (effectiveStatus === 'countdown' && room.go_at) {
+        const replayResponse = {
+          room_id: room.id,
+          status: 'countdown' as const,
+          live_mode: room.live_mode as LiveMode,
+          live_positions_mode: room.live_mode as LiveMode,
+          go_at: room.go_at.toISOString(),
+          server_time: now.toISOString(),
+          start_at_ms: room.go_at.getTime(),
+          server_now_ms: now.getTime(),
+          seconds: cfg.countdown_seconds,
+          version: room.event_version,
+          replayed: true,
+        };
+        return { replayResponse, startedNew: false as const };
       }
 
-      if (!canStartRoom(activeMembers.length, room.slots, 'lobby')) {
+      if (effectiveStatus !== 'lobby') {
+        throw AppException.roomAlreadyStarted('Race has already started or ended.');
+      }
+
+      if (
+        !canStartRoom(activeMembers.length, room.slots, 'lobby', {
+          minSlots: cfg.slots.min,
+          maxSlots: cfg.slots.max,
+          requireFullToStart: cfg.require_full_to_start,
+        })
+      ) {
         throw AppException.roomNotFull();
       }
 
-      const goAt = computeGoAt(now, COUNTDOWN_MS);
+      const goAt = computeGoAt(now, countdownMs);
       const liveMode = decideLiveMode(
         activeMembers.map((m) => ({ subjectType: m.subject_type as SubjectType })),
       );
@@ -707,11 +1392,61 @@ export class RoomsService implements OnModuleDestroy {
           status: 'countdown',
           go_at: goAt,
           live_mode: liveMode,
+          last_activity_at: now,
         },
       });
 
-      return { room: updatedRoom, activeMembers, serverTime: now, goAt, liveMode };
+      const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'room.countdown', now, {
+        room_id: room.id,
+        start_at_ms: goAt.getTime(),
+        server_now_ms: now.getTime(),
+        seconds: cfg.countdown_seconds,
+        go_at: goAt.toISOString(),
+        live_mode: liveMode,
+      });
+
+      const responsePayload = {
+        room_id: updatedRoom.id,
+        status: 'countdown' as const,
+        live_mode: liveMode,
+        live_positions_mode: liveMode,
+        go_at: goAt.toISOString(),
+        server_time: now.toISOString(),
+        start_at_ms: goAt.getTime(),
+        server_now_ms: now.getTime(),
+        seconds: cfg.countdown_seconds,
+        version: eventVersion,
+      };
+
+      if (trimmedKey.length > 0 && tx.roomIdempotencyKey) {
+        await tx.roomIdempotencyKey.create({
+          data: {
+            scope: 'start_room',
+            subject_id: subject.sub,
+            idempotency_key: trimmedKey,
+            request_hash: roomId,
+            room_id: room.id,
+            response_json: responsePayload as unknown as Prisma.InputJsonValue,
+            created_at: now,
+          },
+        });
+      }
+
+      return {
+        startedNew: true as const,
+        room: { ...updatedRoom, event_version: eventVersion },
+        activeMembers,
+        serverTime: now,
+        goAt,
+        liveMode,
+        eventVersion,
+        responsePayload,
+      };
     });
+
+    if (!result.startedNew) {
+      return result.replayResponse;
+    }
 
     await this.syncRedisState(result.room, result.activeMembers);
     const nowMs = result.serverTime.getTime();
@@ -731,17 +1466,39 @@ export class RoomsService implements OnModuleDestroy {
         closeReason: 'Paths channel unavailable in results_only rooms.',
       });
     }
+
+    // Legacy `countdown` payload + `room.countdown` versioned event
     await this.redis.publishRoomFanout({
       roomId: result.room.id,
       channel: 'main',
       payload: {
         type: 'countdown',
         room_id: result.room.id,
+        version: result.eventVersion,
         go_at: result.goAt.toISOString(),
         server_time: result.serverTime.toISOString(),
+        start_at_ms: result.goAt.getTime(),
+        server_now_ms: nowMs,
+        seconds: cfg.countdown_seconds,
         live_mode: result.liveMode,
+        live_positions_mode: result.liveMode,
       },
     });
+    await this.redis.publishRoomFanout({
+      roomId: result.room.id,
+      channel: 'main',
+      payload: {
+        type: 'room.countdown',
+        room_id: result.room.id,
+        version: result.eventVersion,
+        start_at_ms: result.goAt.getTime(),
+        server_now_ms: nowMs,
+        seconds: cfg.countdown_seconds,
+        go_at: result.goAt.toISOString(),
+        live_positions_mode: result.liveMode,
+      },
+    });
+
     this.scheduleCountdownTransition(result.room.id, result.goAt);
     if (result.room.mode === 'timed') {
       this.scheduleTimedFinish(
@@ -750,13 +1507,7 @@ export class RoomsService implements OnModuleDestroy {
       );
     }
 
-    return {
-      room_id: result.room.id,
-      status: 'countdown' as const,
-      live_mode: result.liveMode,
-      go_at: result.goAt.toISOString(),
-      server_time: result.serverTime.toISOString(),
-    };
+    return result.responsePayload;
   }
 
   async finishMember(roomId: string, subject: RequestSubject, dto: FinishRoomDto, traceId = '') {
@@ -828,7 +1579,6 @@ export class RoomsService implements OnModuleDestroy {
         } else if (existingResult?.finish_s !== null && existingResult?.finish_s !== undefined) {
           finishS = existingResult.finish_s;
         } else if (distanceM >= room.target_value && room.go_at !== null) {
-          // Server-observed time from go_at when reported distance first reaches target; ignore dto.duration_s
           finishS = computeDistanceFinishSeconds(now.getTime(), room.go_at.getTime());
         }
       }
@@ -1035,7 +1785,7 @@ export class RoomsService implements OnModuleDestroy {
       throw AppException.notFound('Room');
     }
     if (caller.id !== room.host_member_id) {
-      throw AppException.forbidden('Only the host can start a rematch.');
+      throw AppException.notHost('Only the host can start a rematch.');
     }
     if (effectiveStatus !== 'finished') {
       throw AppException.roomLocked('Rematch is only allowed on a finished room.');
@@ -1055,6 +1805,249 @@ export class RoomsService implements OnModuleDestroy {
       slots: room.slots,
       rematch_of: room.id,
     };
+  }
+
+  async removeSilentLobbyMember(
+    roomId: string,
+    memberId: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    const cfg = await this.roomConfigService.getSettings();
+    const out = await this.txHelper.runInTransaction(async (tx) => {
+      const room = await this.lockRoomById(tx, roomId);
+      if (!room || room.status !== 'lobby') {
+        return null;
+      }
+      const activeMembers = await tx.member.findMany({
+        where: { room_id: room.id, left_at: null, removed: false },
+        orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+      });
+      const target = activeMembers.find((m) => m.id === memberId);
+      if (!target) {
+        return null;
+      }
+
+      await tx.member.update({
+        where: { id: target.id },
+        data: { left_at: now, connected: false, disconnected_at: target.disconnected_at ?? now },
+      });
+
+      const remaining = activeMembers.filter((m) => m.id !== target.id);
+      let nextHostId = room.host_member_id;
+      let nextStatus: RoomStatus = 'lobby';
+      let closedAt: Date | null = null;
+      let closedReason: string | null = null;
+      let finishedAt: Date | null = null;
+      let hostTransferred = false;
+      let newHostName: string | null = null;
+
+      if (remaining.length === 0) {
+        nextHostId = null;
+        nextStatus = 'cancelled';
+        closedAt = now;
+        finishedAt = now;
+        closedReason = 'empty';
+      } else if (room.host_member_id === target.id) {
+        nextHostId = selectNextHost(
+          remaining.map((m) => ({
+            id: m.id,
+            subjectId: m.subject_id,
+            subjectType: m.subject_type as SubjectType,
+            joinedAt: m.joined_at,
+            leftAt: m.left_at,
+            removed: m.removed,
+          })),
+          target.id,
+        );
+        if (nextHostId) {
+          hostTransferred = true;
+          newHostName = remaining.find((m) => m.id === nextHostId)?.name ?? null;
+        } else {
+          nextStatus = 'cancelled';
+          closedAt = now;
+          finishedAt = now;
+          closedReason = 'empty';
+        }
+      }
+
+      const updatedRoom = await tx.room.update({
+        where: { id: room.id },
+        data: {
+          host_member_id: nextHostId,
+          status: nextStatus,
+          closed_at: closedAt,
+          finished_at: finishedAt,
+          closed_reason: closedReason,
+          last_activity_at: now,
+        },
+      });
+
+      let eventVersion = await this.recordRoomEventInTx(tx, room.id, 'runner_left', now, {
+        room_id: room.id,
+        runner_id: target.id,
+        reason: 'presence_timeout',
+      });
+      if (hostTransferred && nextHostId) {
+        eventVersion = await this.recordRoomEventInTx(tx, room.id, 'host_changed', now, {
+          room_id: room.id,
+          new_host_runner_id: nextHostId,
+          new_host_name: newHostName ?? 'Host',
+        });
+      }
+      if (nextStatus === 'cancelled') {
+        eventVersion = await this.recordRoomEventInTx(tx, room.id, 'room.closed', now, {
+          room_id: room.id,
+          reason: closedReason ?? 'empty',
+        });
+      }
+
+      return {
+        room: { ...updatedRoom, event_version: eventVersion },
+        remaining,
+        targetId: target.id,
+        hostTransferred,
+        newHostName,
+        eventVersion,
+      };
+    });
+
+    if (!out) return false;
+
+    const snapshot = await this.syncRedisState(out.room, out.remaining);
+    await this.redis.setMemberPresence(out.room.id, out.targetId, {
+      state: 'left',
+      connected: false,
+      last_seen_ms: now.getTime(),
+    });
+    await this.redis.publishRoomFanout({
+      roomId: out.room.id,
+      channel: 'control',
+      closeMemberIds: [out.targetId],
+      closeCode: WS_CLOSE_FORBIDDEN,
+      closeReason: 'Removed from lobby due to disconnect timeout.',
+    });
+
+    if (out.room.status === 'cancelled') {
+      await this.redis.publishRoomFanout({
+        roomId: out.room.id,
+        channel: 'main',
+        payload: {
+          type: 'room.closed',
+          room_id: out.room.id,
+          version: out.eventVersion,
+          reason: out.room.closed_reason ?? 'empty',
+          server_now_ms: now.getTime(),
+        },
+      });
+      await this.redis.expireRoomKeysAfterFinish(
+        out.room.id,
+        out.remaining.map((m) => m.id),
+      );
+    } else {
+      await this.redis.publishRoomFanout({
+        roomId: out.room.id,
+        channel: 'main',
+        payload: {
+          type: 'runner_left',
+          room_id: out.room.id,
+          version: out.hostTransferred ? out.eventVersion - 1 : out.eventVersion,
+          runner_id: out.targetId,
+          reason: 'presence_timeout',
+          server_now_ms: now.getTime(),
+        },
+      });
+      if (out.hostTransferred && out.room.host_member_id) {
+        await this.redis.publishRoomFanout({
+          roomId: out.room.id,
+          channel: 'main',
+          payload: {
+            type: 'host_changed',
+            room_id: out.room.id,
+            version: out.eventVersion,
+            new_host_runner_id: out.room.host_member_id,
+            new_host_name: out.newHostName ?? 'Host',
+            server_now_ms: now.getTime(),
+          },
+        });
+      }
+      await this.publishLobbySnapshot(snapshot, cfg, now);
+    }
+
+    return true;
+  }
+
+  async closeIdleLobbies(now = new Date(), batchSize = 100): Promise<number> {
+    const cfg = await this.roomConfigService.getSettings();
+    const cutoff = new Date(now.getTime() - cfg.lobby_idle_timeout_s * 1000);
+    const staleRooms = await this.prisma.room.findMany({
+      where: {
+        status: 'lobby',
+        last_activity_at: { lt: cutoff },
+      },
+      take: Math.max(1, batchSize),
+      orderBy: [{ last_activity_at: 'asc' }],
+    });
+
+    let closed = 0;
+    for (const stale of staleRooms) {
+      const done = await this.txHelper.runInTransaction(async (tx) => {
+        const room = await this.lockRoomById(tx, stale.id);
+        if (!room || room.status !== 'lobby' || room.last_activity_at >= cutoff) {
+          return null;
+        }
+        const activeMembers = await tx.member.findMany({
+          where: { room_id: room.id, left_at: null, removed: false },
+        });
+        const updatedRoom = await tx.room.update({
+          where: { id: room.id },
+          data: {
+            status: 'cancelled',
+            closed_at: now,
+            finished_at: now,
+            closed_reason: 'idle_timeout',
+            last_activity_at: now,
+          },
+        });
+        const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'room.closed', now, {
+          room_id: room.id,
+          reason: 'idle_timeout',
+        });
+        return {
+          room: { ...updatedRoom, event_version: eventVersion },
+          activeMembers,
+          eventVersion,
+        };
+      });
+
+      if (!done) continue;
+      closed += 1;
+      await this.syncRedisState(done.room, done.activeMembers);
+      await this.redis.publishRoomFanout({
+        roomId: done.room.id,
+        channel: 'main',
+        payload: {
+          type: 'room.closed',
+          room_id: done.room.id,
+          version: done.eventVersion,
+          reason: 'idle_timeout',
+          server_now_ms: now.getTime(),
+        },
+      });
+      await this.redis.expireRoomKeysAfterFinish(
+        done.room.id,
+        done.activeMembers.map((m) => m.id),
+      );
+      if (done.activeMembers.length > 0) {
+        await this.redis.publishRoomFanout({
+          roomId: done.room.id,
+          channel: 'control',
+          closeMemberIds: done.activeMembers.map((m) => m.id),
+          closeCode: WS_CLOSE_FORBIDDEN,
+          closeReason: 'Lobby closed due to inactivity.',
+        });
+      }
+    }
+    return closed;
   }
 
   async tryFinalizeRoom(roomId: string, traceId = ''): Promise<boolean> {
@@ -1115,25 +2108,13 @@ export class RoomsService implements OnModuleDestroy {
         status: 'countdown',
         go_at: { lte: now },
       },
-      include: {
-        members: {
-          where: { left_at: null, removed: false },
-          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
-        },
-      },
       take: 100,
     });
 
     let promoted = 0;
     for (const room of dueRooms) {
-      const updated = await this.prisma.room.updateMany({
-        where: { id: room.id, status: 'countdown' },
-        data: { status: 'live' },
-      });
-      if (updated.count > 0) {
-        promoted += 1;
-        await this.syncRedisState({ ...room, status: 'live' }, room.members);
-      }
+      const didPromote = await this.promoteSingleRoom(room.id, now);
+      if (didPromote) promoted += 1;
     }
 
     await this.finalizeElapsedTimedRooms(now);
@@ -1160,6 +2141,55 @@ export class RoomsService implements OnModuleDestroy {
       if (done) finalizedCount += 1;
     }
     return finalizedCount;
+  }
+
+  async promoteSingleRoom(roomId: string, now = new Date()): Promise<boolean> {
+    const promoted = await this.txHelper.runInTransaction(async (tx) => {
+      const room = await this.lockRoomById(tx, roomId);
+      if (!room || room.status !== 'countdown' || !room.go_at || room.go_at > now) {
+        return null;
+      }
+
+      const activeMembers = await tx.member.findMany({
+        where: { room_id: room.id, left_at: null, removed: false },
+        orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+      });
+
+      const updated = await tx.room.update({
+        where: { id: room.id },
+        data: { status: 'live', last_activity_at: now },
+      });
+      const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'room.started', now, {
+        room_id: room.id,
+        start_at_ms: room.go_at.getTime(),
+        server_now_ms: now.getTime(),
+        live_mode: room.live_mode,
+      });
+
+      return {
+        room: { ...updated, event_version: eventVersion },
+        activeMembers,
+        eventVersion,
+      };
+    });
+
+    if (!promoted) return false;
+
+    await this.syncRedisState(promoted.room, promoted.activeMembers);
+    await this.redis.publishRoomFanout({
+      roomId: promoted.room.id,
+      channel: 'main',
+      payload: {
+        type: 'room.started',
+        room_id: promoted.room.id,
+        version: promoted.eventVersion,
+        status: 'live',
+        live_positions_mode: (promoted.room.live_mode as LiveMode | null) ?? 'results_only',
+        start_at_ms: promoted.room.go_at?.getTime() ?? now.getTime(),
+        server_now_ms: now.getTime(),
+      },
+    });
+    return true;
   }
 
   private async finalizeRoomInTx(
@@ -1233,7 +2263,13 @@ export class RoomsService implements OnModuleDestroy {
       data: {
         status: 'finished',
         finished_at: now,
+        last_activity_at: now,
       },
+    });
+
+    const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'finished', now, {
+      room_id: room.id,
+      finished_at: now.toISOString(),
     });
 
     const memberById = new Map(eligibleMembers.map((m) => [m.id, m]));
@@ -1277,7 +2313,7 @@ export class RoomsService implements OnModuleDestroy {
     });
 
     return {
-      room: updatedRoom,
+      room: { ...updatedRoom, event_version: eventVersion },
       members: eligibleMembers,
       ranked,
       finishedAt: now,
@@ -1314,6 +2350,7 @@ export class RoomsService implements OnModuleDestroy {
       payload: {
         type: 'finished',
         room_id: room.id,
+        version: room.event_version,
         finished_at: finishedAt.toISOString(),
         results: ranked.map((r) => ({
           member_id: r.memberId,
@@ -1338,7 +2375,7 @@ export class RoomsService implements OnModuleDestroy {
     const delayMs = Math.max(0, goAt.getTime() - Date.now());
     const timer = setTimeout(() => {
       this.countdownTimers.delete(roomId);
-      this.promoteSingleRoom(roomId).catch((err) => {
+      this.promoteSingleRoom(roomId, new Date()).catch((err) => {
         this.logger.warn(
           { room_id: roomId, err: err instanceof Error ? err.message : String(err) },
           'Failed to promote countdown room to live',
@@ -1369,29 +2406,6 @@ export class RoomsService implements OnModuleDestroy {
     this.finishTimers.set(roomId, timer);
   }
 
-  private async promoteSingleRoom(roomId: string): Promise<void> {
-    const now = new Date();
-    const updated = await this.prisma.room.updateMany({
-      where: { id: roomId, status: 'countdown', go_at: { lte: now } },
-      data: { status: 'live' },
-    });
-    if (updated.count === 0) {
-      return;
-    }
-    const room = await this.prisma.room.findUnique({
-      where: { id: roomId },
-      include: {
-        members: {
-          where: { left_at: null, removed: false },
-          orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
-        },
-      },
-    });
-    if (room) {
-      await this.syncRedisState(room, room.members);
-    }
-  }
-
   private async reconcileClockStatus(
     room: Room,
     activeMembers: Member[],
@@ -1409,13 +2423,7 @@ export class RoomsService implements OnModuleDestroy {
       return 'finished';
     }
     if (room.status === 'countdown' && effective === 'live') {
-      const res = await this.prisma.room.updateMany({
-        where: { id: room.id, status: 'countdown' },
-        data: { status: 'live' },
-      });
-      if (res.count > 0) {
-        await this.syncRedisState({ ...room, status: 'live' }, activeMembers);
-      }
+      await this.promoteSingleRoom(room.id, now);
     }
     return effective;
   }
@@ -1442,8 +2450,9 @@ export class RoomsService implements OnModuleDestroy {
     code: string,
   ): Promise<LockedRoomRow | null> {
     const rows = await tx.$queryRaw<LockedRoomRow[]>`
-      SELECT "id", "code", "host_member_id", "mode", "target_value", "slots",
-             "status", "live_mode", "go_at", "created_by", "created_at", "finished_at"
+      SELECT "id", "code", "host_member_id", "mode", "target_value", "title", "slots",
+             "status", "live_mode", "notice_version", "event_version", "go_at",
+             "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason"
       FROM "rooms"
       WHERE "code" = ${code}
       FOR UPDATE
@@ -1456,13 +2465,134 @@ export class RoomsService implements OnModuleDestroy {
     roomId: string,
   ): Promise<LockedRoomRow | null> {
     const rows = await tx.$queryRaw<LockedRoomRow[]>`
-      SELECT "id", "code", "host_member_id", "mode", "target_value", "slots",
-             "status", "live_mode", "go_at", "created_by", "created_at", "finished_at"
+      SELECT "id", "code", "host_member_id", "mode", "target_value", "title", "slots",
+             "status", "live_mode", "notice_version", "event_version", "go_at",
+             "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason"
       FROM "rooms"
       WHERE "id" = ${roomId}
       FOR UPDATE
     `;
     return rows[0] ?? null;
+  }
+
+  private async recordRoomEventInTx(
+    tx: Prisma.TransactionClient,
+    roomId: string,
+    type: string,
+    now: Date,
+    payload: Record<string, unknown>,
+  ): Promise<number> {
+    const updated = await tx.room.update({
+      where: { id: roomId },
+      data: {
+        event_version: { increment: 1 },
+        last_activity_at: now,
+      },
+      select: { event_version: true },
+    });
+    const version = updated.event_version;
+    if (tx.roomEvent) {
+      await tx.roomEvent.create({
+        data: {
+          id: generateRoomEventId(),
+          room_id: roomId,
+          version,
+          type,
+          payload: { ...payload, version } as Prisma.InputJsonValue,
+          created_at: now,
+        },
+      });
+    }
+    return version;
+  }
+
+  private buildRoomStatePayload(
+    room: LockedRoomRow | Room,
+    activeMembers: Member[],
+    callerSubjectId: string,
+    cfg: RoomSettingsConfig,
+    now: Date,
+    options?: { guestToken?: string },
+  ) {
+    const mode = room.mode as RoomMode;
+    const status = room.status as RoomStatus;
+    const uiTarget = formatUiTarget(mode, room.target_value);
+    const joined = activeMembers.length;
+    const waitingCount = Math.max(0, room.slots - joined);
+    const guestCount = activeMembers.filter((m) => m.subject_type === 'guest').length;
+    const liveModeIfNow = decideLiveMode(
+      activeMembers.map((m) => ({ subjectType: m.subject_type as SubjectType })),
+    );
+    const effectiveLiveMode = (room.live_mode as LiveMode | null) ?? liveModeIfNow;
+    const modeNotice =
+      effectiveLiveMode === 'live'
+        ? { level: 'ok' as const, text: cfg.live_mode_text }
+        : { level: 'info' as const, text: cfg.results_only_mode_text };
+
+    const callerMember = activeMembers.find((m) => m.subject_id === callerSubjectId) ?? null;
+
+    return {
+      room_id: room.id,
+      code: room.code,
+      link: buildRoomLink(this.config.publicBaseUrl, room.code),
+      title: room.title ?? buildRoomTitle(mode, room.target_value),
+      race_type: mode,
+      mode,
+      target: uiTarget.target,
+      unit: uiTarget.unit,
+      target_value: room.target_value,
+      slots: room.slots,
+      joined,
+      status,
+      live_mode: room.live_mode as LiveMode | null,
+      live_positions_mode: effectiveLiveMode,
+      mode_notice: modeNotice,
+      host_runner_id: room.host_member_id,
+      me: callerMember
+        ? {
+            runner_id: callerMember.id,
+            is_host: callerMember.id === room.host_member_id,
+          }
+        : null,
+      member_id: callerMember?.id ?? null,
+      name: callerMember?.name ?? null,
+      color: callerMember?.color ?? null,
+      is_host: callerMember ? callerMember.id === room.host_member_id : false,
+      is_guest: callerMember ? callerMember.subject_type === 'guest' : false,
+      runners: activeMembers.map((m) => ({
+        runner_id: m.id,
+        display_name: m.name,
+        initial: extractInitial(m.name),
+        is_host: m.id === room.host_member_id,
+        is_you: m.subject_id === callerSubjectId,
+        is_guest: m.subject_type === 'guest',
+        live_positions: m.subject_type !== 'guest',
+        color_key: colorKeyForColor(m.color),
+        color: m.color,
+        connected: m.connected,
+        joined_at: m.joined_at.toISOString(),
+      })),
+      members: activeMembers.map((m) => ({
+        id: m.id,
+        name: m.name,
+        color: m.color,
+        is_host: m.id === room.host_member_id,
+        is_guest: m.subject_type === 'guest',
+      })),
+      waiting_slots: Array.from({ length: waitingCount }, () => ({ state: 'waiting' as const })),
+      can_start: canStartRoom(joined, room.slots, status, {
+        minSlots: cfg.slots.min,
+        maxSlots: cfg.slots.max,
+        requireFullToStart: cfg.require_full_to_start,
+      }),
+      live_mode_if_started_now: liveModeIfNow,
+      guest_count: guestCount,
+      go_at: room.go_at ? room.go_at.toISOString() : null,
+      server_time: now.toISOString(),
+      server_now_ms: now.getTime(),
+      version: room.event_version,
+      ...(options?.guestToken ? { guest_token: options.guestToken } : {}),
+    };
   }
 
   private async syncRedisState(
@@ -1475,9 +2605,11 @@ export class RoomsService implements OnModuleDestroy {
       host_member_id: room.host_member_id,
       mode: room.mode as RoomMode,
       target_value: room.target_value,
+      title: room.title ?? buildRoomTitle(room.mode as RoomMode, room.target_value),
       slots: room.slots,
       status: room.status as RoomStatus,
       live_mode: room.live_mode as LiveMode | null,
+      event_version: room.event_version,
       go_at: room.go_at ? room.go_at.toISOString() : null,
       finished_at: room.finished_at ? room.finished_at.toISOString() : null,
       members: activeMembers.map((m) => ({
@@ -1488,6 +2620,8 @@ export class RoomsService implements OnModuleDestroy {
         color: m.color,
         premium: m.premium,
         is_host: m.id === room.host_member_id,
+        connected: m.connected,
+        joined_at: m.joined_at.toISOString(),
         left_at: m.left_at ? m.left_at.toISOString() : null,
       })),
     };
@@ -1495,23 +2629,58 @@ export class RoomsService implements OnModuleDestroy {
     return snapshot;
   }
 
-  private async publishLobbySnapshot(snapshot: RedisRoomStateSnapshot): Promise<void> {
+  private async publishLobbySnapshot(
+    snapshot: RedisRoomStateSnapshot,
+    cfg: RoomSettingsConfig,
+    now = new Date(),
+  ): Promise<void> {
     const active = snapshot.members.filter((m) => m.left_at === null);
     const joined = active.length;
+    const uiTarget = formatUiTarget(snapshot.mode, snapshot.target_value);
+    const liveModeNow = decideLiveMode(active.map((m) => ({ subjectType: m.subject_type })));
+    const modeNotice =
+      liveModeNow === 'live'
+        ? { level: 'ok' as const, text: cfg.live_mode_text }
+        : { level: 'info' as const, text: cfg.results_only_mode_text };
+
     await this.redis.publishRoomFanout({
       roomId: snapshot.id,
       channel: 'main',
       payload: {
         type: 'lobby',
         room_id: snapshot.id,
+        code: snapshot.code,
+        title: snapshot.title ?? buildRoomTitle(snapshot.mode, snapshot.target_value),
+        race_type: snapshot.mode,
+        target: uiTarget.target,
+        unit: uiTarget.unit,
         status: snapshot.status,
         slots: snapshot.slots,
         joined,
-        can_start: canStartRoom(joined, snapshot.slots, snapshot.status),
+        can_start: canStartRoom(joined, snapshot.slots, snapshot.status, {
+          minSlots: cfg.slots.min,
+          maxSlots: cfg.slots.max,
+          requireFullToStart: cfg.require_full_to_start,
+        }),
         guest_count: active.filter((m) => m.subject_type === 'guest').length,
-        live_mode_if_started_now: decideLiveMode(
-          active.map((m) => ({ subjectType: m.subject_type })),
-        ),
+        live_mode_if_started_now: liveModeNow,
+        live_positions_mode: liveModeNow,
+        mode_notice: modeNotice,
+        host_runner_id: snapshot.host_member_id,
+        version: snapshot.event_version ?? 1,
+        server_now_ms: now.getTime(),
+        runners: active.map((m) => ({
+          runner_id: m.id,
+          display_name: m.name,
+          initial: extractInitial(m.name),
+          is_host: m.is_host,
+          is_guest: m.subject_type === 'guest',
+          live_positions: m.subject_type !== 'guest',
+          color_key: colorKeyForColor(m.color),
+          color: m.color,
+          connected: m.connected ?? true,
+          joined_at: m.joined_at ?? now.toISOString(),
+        })),
         members: active.map((m) => ({
           id: m.id,
           name: m.name,

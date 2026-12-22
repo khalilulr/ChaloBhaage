@@ -30,6 +30,7 @@ export function configureApp(app: INestApplication): void {
       { path: 'health/ready', method: RequestMethod.GET },
       { path: 'metrics', method: RequestMethod.GET },
       { path: 'internal/(.*)', method: RequestMethod.ALL },
+      { path: 'admin/(.*)', method: RequestMethod.ALL },
     ],
   });
 
@@ -68,7 +69,7 @@ export function createSwaggerDocument(app: INestApplication): OpenAPIObject {
     .addBearerAuth()
     .build();
   const full = SwaggerModule.createDocument(app, config);
-  return filterPaths(full, (p) => !p.startsWith('/internal'));
+  return filterPaths(full, (p) => !p.startsWith('/internal') && !p.startsWith('/admin'));
 }
 
 export function createInternalSwaggerDocument(app: INestApplication): OpenAPIObject {
@@ -79,5 +80,8 @@ export function createInternalSwaggerDocument(app: INestApplication): OpenAPIObj
     .addApiKey({ type: 'apiKey', name: 'X-Internal-Token', in: 'header' }, 'internal-token')
     .build();
   const full = SwaggerModule.createDocument(app, config);
-  return filterPaths(full, (p) => p.startsWith('/internal') || p.startsWith('/health'));
+  return filterPaths(
+    full,
+    (p) => p.startsWith('/internal') || p.startsWith('/admin') || p.startsWith('/health'),
+  );
 }

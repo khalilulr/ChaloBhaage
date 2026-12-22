@@ -34,6 +34,63 @@
         ]
       }
     },
+    "/internal/rooms/config": {
+      "get": {
+        "operationId": "InternalRoomsController_getConfig",
+        "summary": "Internal active room config snapshot",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "internal-rooms"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "InternalRoomsController_updateConfig",
+        "summary": "Update admin-managed room configuration",
+        "parameters": [
+          {
+            "name": "x-admin-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminUpdateRoomConfigDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "internal-rooms"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
     "/internal/rooms/{id}/results": {
       "get": {
         "operationId": "InternalRoomsController_getInternalResults",
@@ -68,6 +125,63 @@
           }
         ]
       }
+    },
+    "/admin/rooms/config": {
+      "get": {
+        "operationId": "AdminRoomsController_getConfig",
+        "summary": "Admin get active room configuration",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin-rooms"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "AdminRoomsController_updateConfig",
+        "summary": "Admin update room configuration (slots, targets, notice, timeouts)",
+        "parameters": [
+          {
+            "name": "x-admin-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminUpdateRoomConfigDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "admin-rooms"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -90,6 +204,14 @@
       "CreateRoomDto": {
         "type": "object",
         "properties": {
+          "race_type": {
+            "type": "string",
+            "enum": [
+              "timed",
+              "distance"
+            ],
+            "example": "distance"
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -98,45 +220,63 @@
             ],
             "example": "distance"
           },
+          "target": {
+            "type": "number",
+            "description": "Target in UI units (km for distance, min for timed)",
+            "minimum": 1,
+            "example": 5
+          },
           "target_value": {
             "type": "number",
-            "description": "Target meters (distance) or seconds (timed)",
+            "description": "Legacy target in meters (distance) or seconds (timed)",
             "minimum": 1,
             "example": 5000
           },
           "slots": {
             "type": "number",
             "minimum": 2,
-            "maximum": 20,
+            "maximum": 50,
             "example": 4
+          },
+          "accept_notice_version": {
+            "type": "string",
+            "example": "v1"
           },
           "host_name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 24,
+            "maxLength": 64,
             "example": "Aarav"
           },
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 24,
+            "maxLength": 64,
             "example": "Aarav"
           }
         },
         "required": [
-          "mode",
-          "target_value",
           "slots"
         ]
       },
       "JoinRoomDto": {
         "type": "object",
         "properties": {
+          "runner_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "example": "Meera"
+          },
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 24,
+            "maxLength": 64,
             "example": "Meera"
+          },
+          "accept_notice_version": {
+            "type": "string",
+            "example": "v1"
           },
           "accepted_notice_version": {
             "type": "string",
@@ -147,11 +287,7 @@
             "minLength": 8,
             "maxLength": 128
           }
-        },
-        "required": [
-          "name",
-          "accepted_notice_version"
-        ]
+        }
       },
       "UpdateRoomDto": {
         "type": "object",
@@ -159,7 +295,7 @@
           "slots": {
             "type": "number",
             "minimum": 2,
-            "maximum": 20,
+            "maximum": 50,
             "example": 3
           }
         },
@@ -192,6 +328,55 @@
           "distance_m",
           "duration_s"
         ]
+      },
+      "AdminUpdateRoomConfigDto": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "object",
+            "example": {
+              "min": 2,
+              "max": 20,
+              "default": 6
+            }
+          },
+          "race_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "runner_name": {
+            "type": "object"
+          },
+          "code_length": {
+            "type": "number"
+          },
+          "notice": {
+            "type": "object"
+          },
+          "live_mode_text": {
+            "type": "string"
+          },
+          "results_only_mode_text": {
+            "type": "string"
+          },
+          "require_full_to_start": {
+            "type": "boolean"
+          },
+          "countdown_seconds": {
+            "type": "number"
+          },
+          "presence_timeout_s": {
+            "type": "number"
+          },
+          "lobby_idle_timeout_s": {
+            "type": "number"
+          },
+          "finished_retention_days": {
+            "type": "number"
+          }
+        }
       }
     }
   }

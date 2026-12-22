@@ -132,8 +132,33 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
         }),
       );
     });
-    walletServer = http.createServer((_req, res) => {
+    walletServer = http.createServer((req, res) => {
       walletCalls += 1;
+      if (req.url?.includes('/internal/consumables/streak_freeze/inventory')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            data: {
+              shop_item_id: 'streak_freeze',
+              price: 100,
+              is_active: true,
+              available: 1,
+            },
+            error: null,
+          }),
+        );
+        return;
+      }
+      if (req.url === '/internal/consumables/use') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            data: { usage_id: `cu_${walletCalls}`, remaining_quantity: 0, replayed: false },
+            error: null,
+          }),
+        );
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({ data: { ledger_id: `l_${walletCalls}`, balance: 500, replayed: false } }),
@@ -518,16 +543,18 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
 
     await waitFor(async () => {
       const st = await prisma.streak.findUnique({ where: { user_id: userId } });
-      return st?.current_days === 1 && st?.freezes_available === 1;
+      return st?.longest_days === 1 && st?.current_days === 0 && st?.freezes_available === 1;
     });
 
     // 3. Apply freeze for missed yesterday via POST /v1/streak/freeze
     const freezeRes = await request(app.getHttpServer())
       .post('/v1/streak/freeze')
       .set('Authorization', `Bearer ${jwt}`)
+      .set('Idempotency-Key', 'st-freeze-int-1')
       .send({ date: dayMissed })
       .expect(200);
     expect(freezeRes.body.data.freezes_available).toBe(0);
+    expect(freezeRes.body.data.current_streak_days).toBe(1);
 
     // 4. Run today -> missed day is frozen, so streak increments to 2 instead of resetting to 1
     publishEvent(

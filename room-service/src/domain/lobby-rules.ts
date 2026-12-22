@@ -4,20 +4,41 @@ export const MIN_SLOTS = 2;
 export const MAX_SLOTS = 20;
 export const COUNTDOWN_MS = 5_000;
 
-export function canStartRoom(joined: number, slots: number, status: RoomStatus): boolean {
-  return status === 'lobby' && slots >= MIN_SLOTS && slots <= MAX_SLOTS && joined === slots;
+export function canStartRoom(
+  joined: number,
+  slots: number,
+  status: RoomStatus,
+  options?: { minSlots?: number; maxSlots?: number; requireFullToStart?: boolean },
+): boolean {
+  const minSlots = options?.minSlots ?? MIN_SLOTS;
+  const maxSlots = options?.maxSlots ?? MAX_SLOTS;
+  const requireFull = options?.requireFullToStart ?? true;
+  if (status !== 'lobby' || slots < minSlots || slots > maxSlots) {
+    return false;
+  }
+  if (requireFull) {
+    return joined === slots;
+  }
+  return joined >= 1 && joined <= slots;
 }
 
 export function validateSlotUpdate(
   newSlots: number,
   joined: number,
+  minSlots = MIN_SLOTS,
+  maxSlots = MAX_SLOTS,
 ):
-  { valid: true } | { valid: false; code: 'INVALID_SLOTS' | 'SLOTS_BELOW_JOINED'; reason: string } {
-  if (!Number.isInteger(newSlots) || newSlots < MIN_SLOTS || newSlots > MAX_SLOTS) {
+  | { valid: true }
+  | {
+      valid: false;
+      code: 'INVALID_SLOTS' | 'SLOTS_BELOW_JOINED';
+      reason: string;
+    } {
+  if (!Number.isInteger(newSlots) || newSlots < minSlots || newSlots > maxSlots) {
     return {
       valid: false,
       code: 'INVALID_SLOTS',
-      reason: `Slots must be an integer between ${MIN_SLOTS} and ${MAX_SLOTS}.`,
+      reason: `Slots must be an integer between ${minSlots} and ${maxSlots}.`,
     };
   }
   if (newSlots < joined) {

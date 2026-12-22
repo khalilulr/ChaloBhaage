@@ -127,6 +127,10 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
         .post('/v1/streak/freeze')
         .set('Authorization', `Bearer ${guestJwt}`)
         .send({ date: '2026-12-09' }),
+      request(app.getHttpServer())
+        .patch('/v1/streak/timezone')
+        .set('Authorization', `Bearer ${guestJwt}`)
+        .send({ timezone: 'Asia/Kolkata' }),
     ];
 
     for (const reqPromise of endpoints) {
@@ -134,6 +138,16 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe(ErrorCode.ACCOUNT_REQUIRED);
     }
+
+    // GET /v1/streak is allowed for guests and returns 28-day empty calendar
+    const guestStreak = await request(app.getHttpServer())
+      .get('/v1/streak')
+      .set('Authorization', `Bearer ${guestJwt}`)
+      .expect(200);
+    expect(guestStreak.body.data.current_streak_days).toBe(0);
+    expect(guestStreak.body.data.calendar).toHaveLength(28);
+    expect(guestStreak.body.data.freezes.available).toBe(0);
+    expect(guestStreak.body.data.freezes.freezable_dates).toEqual([]);
   });
 
   it('serves user profile, badges, leaderboard, and internal progress endpoints', async () => {
@@ -187,5 +201,24 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       .set('X-Internal-Token', internalToken)
       .expect(200);
     expect(internalRes.body.data.user_id).toBe('u_1');
+
+    // POST /v1/streak/freeze requires Idempotency-Key header
+    await request(app.getHttpServer())
+      .post('/v1/streak/freeze')
+      .set('Authorization', `Bearer ${userJwt}`)
+      .send({ date: '2026-12-21' })
+      .expect(422)
+      .expect((res) => {
+        expect(res.body.error.code).toBe(ErrorCode.IDEMPOTENCY_KEY_REQUIRED);
+      });
+
+    // GET /v1/streak and GET /v1/profile/me agree on current_streak_days
+    const userStreak = await request(app.getHttpServer())
+      .get('/v1/streak')
+      .set('Authorization', `Bearer ${userJwt}`)
+      .expect(200);
+    expect(userStreak.body.data.current_streak_days).toBe(
+      fullProfileRes.body.data.records.currentStreakDays,
+    );
   });
 });

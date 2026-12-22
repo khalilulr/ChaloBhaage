@@ -5,26 +5,33 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentSubject, RequestSubject } from '../../common/decorators/current-subject.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RegisteredUserGuard } from '../../common/guards/registered-user.guard';
-import { LeaderboardQueryDto, PutFeaturedBadgesDto, StreakFreezeDto } from './dto/progression.dto';
+import {
+  LeaderboardQueryDto,
+  PutFeaturedBadgesDto,
+  StreakFreezeDto,
+  UpdateStreakTimezoneDto,
+} from './dto/progression.dto';
 import { ProgressionService } from './progression.service';
 
 @ApiTags('progression')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RegisteredUserGuard)
+@UseGuards(JwtAuthGuard)
 @Controller()
 export class ProgressionController {
   constructor(private readonly progressionService: ProgressionService) {}
 
   @Get('me/profile')
+  @UseGuards(RegisteredUserGuard)
   @ApiOperation({ summary: 'Get authenticated user progression profile' })
   @ApiResponse({ status: 200 })
   @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED' })
@@ -33,6 +40,7 @@ export class ProgressionController {
   }
 
   @Get('me/badges')
+  @UseGuards(RegisteredUserGuard)
   @ApiOperation({ summary: 'Get earned and available badges for authenticated user' })
   @ApiResponse({ status: 200 })
   @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED' })
@@ -41,6 +49,7 @@ export class ProgressionController {
   }
 
   @Put('me/badges/featured')
+  @UseGuards(RegisteredUserGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Set up to 3 earned featured badges' })
   @ApiResponse({ status: 200 })
@@ -54,6 +63,7 @@ export class ProgressionController {
   }
 
   @Get('leaderboard')
+  @UseGuards(RegisteredUserGuard)
   @ApiOperation({
     summary:
       'Get paginated leaderboard by mode (run|walk) and scope (global|distance_10k|city|state|country)',
@@ -107,15 +117,111 @@ export class ProgressionController {
     });
   }
 
-  @Post('streak/freeze')
+  @Get('streak')
+  @ApiOperation({
+    summary:
+      'Server-driven Streak screen data (28-day calendar ending today, week summary, freezes inventory & freezable dates)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Streak summary, 28-day calendar (oldest first), and freeze inventory.',
+    schema: {
+      example: {
+        data: {
+          current_streak_days: 12,
+          longest_streak_days: 21,
+          week: { active_days: 6, total_days: 7, start_date: '2026-12-21' },
+          timezone: 'Asia/Kolkata',
+          today: '2026-12-22',
+          calendar_leading_offset_days: 2,
+          calendar: [{ date: '2026-11-25', status: 'missed', can_freeze: false }],
+          freezes: {
+            available: 2,
+            protect_window_days: 7,
+            freezable_dates: ['2026-12-21'],
+            shop_item_id: 'streak_freeze',
+            price: 100,
+          },
+          legend: [
+            { status: 'active', label: 'Active' },
+            { status: 'missed', label: 'Missed' },
+            { status: 'freeze', label: 'Freeze used' },
+            { status: 'rest', label: 'Rest day' },
+            { status: 'today_pending', label: 'Today' },
+            { status: 'future', label: 'Upcoming' },
+          ],
+        },
+        error: null,
+      },
+    },
+  })
+  @ApiResponse({ status: 401, description: 'UNAUTHENTICATED' })
+  async getStreak(
+    @CurrentSubject() subject: RequestSubject,
+    @Headers('x-trace-id') traceId?: string,
+  ) {
+    return this.progressionService.getStreakView(
+      { sub: subject.sub, sub_type: subject.sub_type },
+      new Date(),
+      traceId ?? '',
+    );
+  }
+
+  @Patch('streak/timezone')
+  @UseGuards(RegisteredUserGuard)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Apply a streak freeze to a missed UTC day within the last 7 days' })
-  @ApiResponse({ status: 200 })
+  @ApiOperation({ summary: 'Update the user IANA timezone used for streak day boundaries' })
+  @ApiResponse({ status: 200, description: 'Updated streak view in new timezone.' })
   @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED' })
-  @ApiResponse({ status: 422, description: 'NO_FREEZES_AVAILABLE | VALIDATION_FAILED' })
+  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED' })
+  async updateStreakTimezone(
+    @CurrentSubject() subject: RequestSubject,
+    @Body() dto: UpdateStreakTimezoneDto,
+  ) {
+    return this.progressionService.updateTimezone(subject.sub, dto.timezone);
+  }
+
+  @Post('streak/freeze')
+  @UseGuards(RegisteredUserGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiOperation({
+    summary:
+      'Use a streak freeze for a missed freezable date in user timezone (idempotent with Idempotency-Key)',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Freeze applied (or idempotent replay returned without consuming a second freeze).',
+    schema: {
+      example: {
+        data: {
+          date: '2026-12-21',
+          freezes_remaining: 1,
+          freezes_available: 1,
+          current_streak_days: 12,
+          longest_streak_days: 21,
+          current_days: 12,
+          longest_days: 21,
+          calendar_day: { date: '2026-12-21', status: 'freeze', can_freeze: false },
+          replayed: false,
+        },
+        error: null,
+      },
+    },
+  })
+  @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED' })
+  @ApiResponse({ status: 409, description: 'IDEMPOTENCY_CONFLICT' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'NO_FREEZES_AVAILABLE | DATE_NOT_FREEZABLE (details.reason: outside_window | already_protected | not_missed | too_old) | IDEMPOTENCY_KEY_REQUIRED | VALIDATION_FAILED',
+  })
+  @ApiResponse({ status: 503, description: 'SERVICE_UNAVAILABLE' })
   async applyStreakFreeze(
     @CurrentSubject() subject: RequestSubject,
     @Body() dto: StreakFreezeDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
     @Headers('x-trace-id') traceId?: string,
   ) {
     return this.progressionService.applyStreakFreeze(
@@ -123,6 +229,7 @@ export class ProgressionController {
       dto.date,
       new Date(),
       traceId ?? '',
+      idempotencyKey ?? '',
     );
   }
 }

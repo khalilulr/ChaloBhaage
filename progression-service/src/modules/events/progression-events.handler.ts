@@ -28,6 +28,7 @@ export class RetryableEventError extends Error {
 
 export const CONSUMED_EVENT_TYPES = [
   'activity.verified',
+  'appeal.resolved',
   'race.finished',
   'premium.changed',
   'user.levels_blocked.changed',
@@ -98,6 +99,17 @@ export class ProgressionEventsHandler {
             duration_s: number;
             avg_pace_s_per_km: number;
             best_km_s: number | null;
+          }>,
+        );
+        return;
+
+      case 'appeal.resolved':
+        await this.handleAppealResolved(
+          envelope as EventEnvelope<{
+            appeal_id: string;
+            activity_id: string;
+            user_id: string;
+            outcome: 'overturned' | 'upheld';
           }>,
         );
         return;
@@ -222,6 +234,24 @@ export class ProgressionEventsHandler {
       }
       throw err;
     }
+  }
+
+  private async handleAppealResolved(
+    envelope: EventEnvelope<{
+      appeal_id: string;
+      activity_id: string;
+      user_id: string;
+      outcome: 'overturned' | 'upheld';
+    }>,
+  ): Promise<void> {
+    await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
+      if (envelope.payload.outcome === 'upheld') {
+        await this.progressionService.revokeActivityStreakDayInTx(tx, {
+          activity_id: envelope.payload.activity_id,
+          user_id: envelope.payload.user_id,
+        });
+      }
+    });
   }
 
   private async handleRaceFinished(

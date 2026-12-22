@@ -11,7 +11,7 @@ export class AppException extends HttpException {
   constructor(
     public readonly code: ErrorCode,
     message: string,
-    public readonly details: ValidationErrorDetail[] | null = null,
+    public readonly details: ValidationErrorDetail[] | Record<string, unknown> | null = null,
     statusOverride?: number,
   ) {
     const status = statusOverride ?? ErrorHttpStatus[code] ?? 500;
@@ -91,5 +91,22 @@ export class AppException extends HttpException {
 
   static noFreezesAvailable(): AppException {
     return new AppException(ErrorCode.NO_FREEZES_AVAILABLE, 'No streak freezes available.');
+  }
+
+  static dateNotFreezable(
+    reason: 'outside_window' | 'already_protected' | 'not_missed' | 'too_old',
+    date: string,
+    message?: string,
+  ): AppException {
+    const fallbackMessages: Record<typeof reason, string> = {
+      outside_window: 'Date is outside the streak protection window.',
+      already_protected: 'Streak freeze is already applied for this date.',
+      not_missed: 'Date is not a missed day and does not need a freeze.',
+      too_old: 'Date cannot save an active streak because an older gap has already broken it.',
+    };
+    return new AppException(ErrorCode.DATE_NOT_FREEZABLE, message ?? fallbackMessages[reason], {
+      reason,
+      date,
+    });
   }
 }

@@ -1,141 +1,627 @@
-# ─────────────────────────────────────────────────────────────────────────────
-# ChaloBhaage – Combined local dev stack (identity-service + activity-service)
+﻿# ==============================================================================
+# ChaloBhaage - Full Local Development Stack
 # Usage:
-#   docker compose -f docker-compose.dev.yml --env-file activity-service/.env.example up --build -d
-#   cd activity-service && npm run e2e:identity-activity
-# ─────────────────────────────────────────────────────────────────────────────
+#   docker compose -f docker-compose.dev.yml --env-file .env.dev up --build -d
+#   node scripts/seed-dev.ts
+# ==============================================================================
 
 services:
-  identity-postgres:
+  # â”€â”€ Infrastructure â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  postgres:
     image: postgres:16-alpine
-    container_name: dev-identity-postgres
     environment:
-      POSTGRES_DB: identity_db
-      POSTGRES_USER: identity
-      POSTGRES_PASSWORD: identity_pass
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U identity -d identity_db"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  activity-postgres:
-    image: postgres:16-alpine
-    container_name: dev-activity-postgres
-    environment:
-      POSTGRES_DB: activity_db
-      POSTGRES_USER: activity
-      POSTGRES_PASSWORD: activity_pass
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "5433:5432"
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U activity -d activity_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
-    container_name: dev-rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
     ports:
-      - "5673:5672"
-      - "15673:15672"
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
       timeout: 5s
       retries: 15
       start_period: 15s
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
   minio:
-    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4}
-    container_name: dev-minio
-    user: "0:0"
+    image: cgr.dev/chainguard/minio:latest
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     ports:
       - "9000:9000"
       - "9001:9001"
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf \"GET /minio/health/live HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && read -r line <&3 && [[ \"$$line\" == *\"200\"* ]]'",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 12
+    volumes:
+      - minio_data:/data
 
   minio-init:
-    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4}
-    container_name: dev-minio-init
+    image: amazon/aws-cli:2.17.0
     depends_on:
       minio:
-        condition: service_healthy
-    entrypoint:
-      - /bin/sh
-      - -c
+        condition: service_started
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
       - |
-        mc --config-dir /tmp/.mc alias set local http://minio:9000 minioadmin minioadmin &&
-        mc --config-dir /tmp/.mc mb --ignore-existing local/chalobhaage-tracks &&
-        mc --config-dir /tmp/.mc anonymous set none local/chalobhaage-tracks
+        for i in $$(seq 1 30); do
+          aws --endpoint-url http://minio:9000 s3 ls >/dev/null 2>&1 && break
+          sleep 2
+        done
+        aws --endpoint-url http://minio:9000 s3 mb s3://chalobhaage-tracks || true
+        aws --endpoint-url http://minio:9000 s3 mb s3://chalobhaage-cards || true
+        aws --endpoint-url http://minio:9000 s3 ls
     restart: "no"
-
+  # â”€â”€ Microservices â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   identity-service:
     build:
       context: ./identity-service
       target: development
-    container_name: dev-identity-service
-    env_file:
-      - ./identity-service/.env.example
     environment:
       PORT: "3001"
-      NODE_ENV: development
-      DATABASE_URL: postgresql://identity:identity_pass@identity-postgres:5432/identity_db
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${IDENTITY_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
+      JWT_KID: ${JWT_KID}
+      ACCESS_TOKEN_TTL_S: "900"
+      REFRESH_TOKEN_TTL_DAYS: "30"
+      GUEST_EXPIRY_DAYS: "30"
+      ARGON2_MEMORY_KIB: "65536"
+      ARGON2_TIME_COST: "3"
+      ARGON2_PARALLELISM: "4"
+      GOOGLE_CLIENT_IDS: ""
+      APPLE_CLIENT_IDS: ""
+      DELETION_GRACE_DAYS: "7"
+      OTEL_SERVICE_NAME: identity-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""
     ports:
       - "3001:3001"
     depends_on:
-      identity-postgres:
+      postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-    command: >
-      sh -c "npx prisma migrate deploy && node dist/main"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
 
   activity-service:
     build:
       context: ./activity-service
       target: development
-    container_name: dev-activity-service
-    env_file:
-      - ./activity-service/.env.example
     environment:
       PORT: "3002"
-      NODE_ENV: development
-      DATABASE_URL: postgresql://activity:activity_pass@activity-postgres:5432/activity_db
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: chalobhaage-tracks
-      S3_ACCESS_KEY: minioadmin
-      S3_SECRET_KEY: minioadmin
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${ACTIVITY_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_REGION: ${S3_REGION}
+      S3_BUCKET: ${ACTIVITY_S3_BUCKET}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
       IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
-      INTERNAL_API_TOKEN: dev-internal-token
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${ACTIVITY_INTERNAL_API_TOKEN}
+      MAX_BODY_BYTES: "5242880"
+      MAX_TRACK_POINTS: "20000"
+      MAX_UNCOMPRESSED_BYTES: "20971520"
+      MAX_ACTIVITY_AGE_DAYS: "14"
+      FUTURE_SKEW_S: "300"
+      MAX_DISTANCE_M: "250000"
+      MAX_DURATION_S: "86400"
+      TRACK_RETENTION_DAYS: "90"
+      SIGNED_URL_TTL_S: "300"
+      ESTIMATED_COINS_PER_KM: "8"
+      ESTIMATED_TREADMILL_FACTOR: "0.5"
+      MAX_PENDING_PER_OWNER: "20"
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      MERGE_BATCH_SIZE: "100"
+      RETRY_DELAYS_MS: "1000,5000,15000,60000"
     ports:
       - "3002:3002"
     depends_on:
-      activity-postgres:
+      postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
       identity-service:
-        condition: service_started
-    command: >
-      sh -c "npx prisma migrate deploy && node dist/main"
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3002/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  verification-service:
+    build:
+      context: ./verification-service
+      target: development
+    environment:
+      PORT: "3003"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${VERIFICATION_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      MERGE_BATCH_SIZE: "100"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${VERIFICATION_INTERNAL_API_TOKEN}
+      ACTIVITY_SERVICE_URL: ${ACTIVITY_SERVICE_URL}
+      ACTIVITY_SERVICE_TOKEN: ${ACTIVITY_SERVICE_TOKEN}
+      TRACK_FETCH_TIMEOUT_MS: "5000"
+      TRACK_FETCH_MAX_ATTEMPTS: "5"
+      MAX_TRACK_UNCOMPRESSED_BYTES: "20971520"
+      RISK_CONFIG_PATH: ./config/risk-config.json
+      APPEAL_WINDOW_DAYS: "14"
+    ports:
+      - "3003:3003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+      activity-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3003/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  wallet-service:
+    build:
+      context: ./wallet-service
+      target: development
+    environment:
+      PORT: "3004"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${WALLET_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      MERGE_BATCH_SIZE: "100"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${WALLET_INTERNAL_API_TOKEN}
+      COIN_CONFIG_PATH: ./config/coin-config.json
+      SHOP_CONFIG_PATH: ./config/shop-config.json
+      HOLD_EXPIRY_DAYS: "45"
+      ADJUST_SUPPORT_MAX: "500"
+    ports:
+      - "3004:3004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3004/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  config-service:
+    build:
+      context: ./config-service
+      target: development
+    environment:
+      PORT: "3009"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${CONFIG_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      ANNOUNCE_POLL_INTERVAL_MS: "5000"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${CONFIG_INTERNAL_API_TOKEN}
+    ports:
+      - "3009:3009"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3009/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  progression-service:
+    build:
+      context: ./progression-service
+      target: development
+    environment:
+      PORT: "3005"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${PROGRESSION_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      MERGE_BATCH_SIZE: "100"
+      SKIP_RECOVERY_AGE_MS: "120000"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${PROGRESSION_INTERNAL_API_TOKEN}
+      CONFIG_SERVICE_URL: ${CONFIG_SERVICE_URL}
+      CONFIG_SERVICE_TOKEN: ${CONFIG_SERVICE_TOKEN}
+      CONFIG_SNAPSHOT_PATH: /internal/config/snapshot
+      CONFIG_TIMEOUT_MS: "5000"
+      CONFIG_RETRY_INTERVAL_MS: "5000"
+      CONFIG_FALLBACK_PATH: ./config/progression-config.json
+      VERIFICATION_URL: ${VERIFICATION_URL}
+      VERIFICATION_TOKEN: ${VERIFICATION_TOKEN}
+      WALLET_URL: ${WALLET_URL}
+      WALLET_TOKEN: ${WALLET_TOKEN}
+      HTTP_CLIENT_TIMEOUT_MS: "5000"
+    ports:
+      - "3005:3005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+      config-service:
+        condition: service_healthy
+      verification-service:
+        condition: service_healthy
+      wallet-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3005/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/src/main"]
+
+  room-service:
+    build:
+      context: ./room-service
+      target: development
+    environment:
+      PORT: "3006"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${ROOM_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      REDIS_URL: ${REDIS_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      IDENTITY_URL: http://identity-service:3001
+      IDENTITY_TIMEOUT_MS: "5000"
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${ROOM_INTERNAL_API_TOKEN}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      ROOM_NOTICE_VERSION: "1"
+      ROOM_NOTICE_LINES: "Live rooms share your real-time progress with other participants.|Guest participants restrict the room to results-only mode."
+      DISCONNECT_HOLD_S: "30"
+      TIE_WINDOW_M: "10"
+      ROOM_RETENTION_DAYS: "30"
+    ports:
+      - "3006:3006"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3006/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  share-service:
+    build:
+      context: ./share-service
+      target: development
+    environment:
+      PORT: "3007"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${SHARE_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${SHARE_INTERNAL_API_TOKEN}
+      ACTIVITY_URL: http://activity-service:3002
+      ROOM_URL: http://room-service:3006
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      UPSTREAM_TIMEOUT_MS: "5000"
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_REGION: ${S3_REGION}
+      S3_BUCKET: ${SHARE_S3_BUCKET}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_TIMEOUT_MS: "5000"
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      PURGE_BATCH_SIZE: "100"
+      RETRY_DELAYS_MS: "1000,5000,15000,60000,60000"
+    ports:
+      - "3007:3007"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      identity-service:
+        condition: service_healthy
+      activity-service:
+        condition: service_healthy
+      room-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3007/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  subscription-service:
+    build:
+      context: ./subscription-service
+      target: development
+    environment:
+      PORT: "3008"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${SUBSCRIPTION_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${SUBSCRIPTION_INTERNAL_API_TOKEN}
+      STORE_MODE: ${STORE_MODE}
+      GOOGLE_PLAY_PACKAGE: in.chalobhaage.app
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ""
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+      GOOGLE_PUBSUB_AUDIENCE: ""
+    ports:
+      - "3008:3008"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3008/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  notification-service:
+    build:
+      context: ./notification-service
+      target: development
+    environment:
+      PORT: "3010"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
+      DB_POOL_MAX: "20"
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      CONSUMER_PREFETCH: "10"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      MERGE_BATCH_SIZE: "100"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_COOLDOWN_MS: "30000"
+      INTERNAL_API_TOKEN: ${NOTIFICATION_INTERNAL_API_TOKEN}
+      PUSH_MODE: ${PUSH_MODE}
+      FCM_SERVICE_ACCOUNT_JSON: ""
+      TEMPLATES_CONFIG_PATH: ./config/templates.json
+      WORKER_POLL_INTERVAL_MS: "1000"
+      WORKER_BATCH_SIZE: "50"
+      MAX_DELIVERY_ATTEMPTS: "5"
+      WORKER_RETRY_BASE_MS: "1000"
+      WORKER_RETRY_MAX_MS: "60000"
+    ports:
+      - "3010:3010"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3010/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      target: development
+    environment:
+      PORT: "3000"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      TRUST_PROXY: "false"
+      IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
+      JWKS_CACHE_MAX_AGE_MS: "900000"
+      JWKS_COOLDOWN_MS: "5000"
+      INTERNAL_API_TOKEN: ${GATEWAY_INTERNAL_API_TOKEN}
+      REDIS_URL: ${REDIS_URL}
+      CB_FAILURE_THRESHOLD: "5"
+      CB_RESET_TIMEOUT_MS: "10000"
+      IDENTITY_URL: http://identity-service:3001
+      ACTIVITY_URL: http://activity-service:3002
+      VERIFICATION_URL: http://verification-service:3003
+      WALLET_URL: http://wallet-service:3004
+      PROGRESSION_URL: http://progression-service:3005
+      ROOM_URL: http://room-service:3006
+      SHARE_URL: http://share-service:3007
+      SUBSCRIPTION_URL: http://subscription-service:3008
+      CONFIG_URL: http://config-service:3009
+      NOTIFICATION_URL: http://notification-service:3010
+    ports:
+      - "3000:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    command: ["node", "dist/src/main"]
+
+  admin-service:
+    build:
+      context: ./admin-service
+      target: development
+    environment:
+      PORT: "3011"
+      NODE_ENV: ${NODE_ENV}
+      LOG_LEVEL: ${LOG_LEVEL}
+      DATABASE_URL: ${ADMIN_DATABASE_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      ADMIN_JWT_PRIVATE_KEY: ${ADMIN_JWT_PRIVATE_KEY}
+      ADMIN_JWT_PUBLIC_KEY: ${ADMIN_JWT_PUBLIC_KEY}
+      ADMIN_JWT_KID: ${ADMIN_JWT_KID}
+      ADMIN_ACCESS_TOKEN_TTL_S: "900"
+      ADMIN_REFRESH_TOKEN_TTL_DAYS: "7"
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      ARGON2_MEMORY_KIB: "65536"
+      ARGON2_TIME_COST: "3"
+      ARGON2_PARALLELISM: "4"
+      OUTBOX_POLL_INTERVAL_MS: "1000"
+      OUTBOX_BATCH_SIZE: "50"
+      DOWNSTREAM_TIMEOUT_MS: "10000"
+      VERIFICATION_URL: ${VERIFICATION_URL}
+      VERIFICATION_TOKEN: ${VERIFICATION_TOKEN}
+      WALLET_URL: ${WALLET_URL}
+      WALLET_TOKEN: ${WALLET_TOKEN}
+      PROGRESSION_URL: ${PROGRESSION_URL}
+      PROGRESSION_TOKEN: ${PROGRESSION_TOKEN}
+      SUBSCRIPTION_URL: ${SUBSCRIPTION_URL}
+      SUBSCRIPTION_TOKEN: ${SUBSCRIPTION_TOKEN}
+      CONFIG_URL: ${CONFIG_URL}
+      CONFIG_TOKEN: ${CONFIG_TOKEN}
+      ACTIVITY_URL: ${ACTIVITY_URL}
+      ACTIVITY_TOKEN: ${ACTIVITY_TOKEN}
+    ports:
+      - "3011:3011"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3011/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+  redis_data:
+  minio_data:

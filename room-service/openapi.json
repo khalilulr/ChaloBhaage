@@ -34,11 +34,173 @@
         ]
       }
     },
+    "/v1/rooms/config": {
+      "get": {
+        "operationId": "RoomsController_getConfig",
+        "summary": "Get server-driven Race Arena configuration (slots, targets, notice)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Active admin-managed room configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "slots": {
+                        "min": 2,
+                        "max": 20,
+                        "default": 6
+                      },
+                      "race_types": [
+                        {
+                          "type": "distance",
+                          "unit": "km",
+                          "presets": [
+                            1,
+                            3,
+                            5,
+                            10
+                          ],
+                          "custom": {
+                            "min": 1,
+                            "max": 100,
+                            "step": 1,
+                            "default": 7
+                          },
+                          "default_target": 5
+                        },
+                        {
+                          "type": "timed",
+                          "unit": "min",
+                          "presets": [
+                            10,
+                            20,
+                            30,
+                            60
+                          ],
+                          "custom": {
+                            "min": 5,
+                            "max": 240,
+                            "step": 5,
+                            "default": 45
+                          },
+                          "default_target": 20
+                        }
+                      ],
+                      "runner_name": {
+                        "min": 1,
+                        "max": 24
+                      },
+                      "code_length": 8,
+                      "notice": {
+                        "version": "v1",
+                        "title": "Fair-Play Notice v1",
+                        "body": "Live rooms share your real-time progress with other participants. Guest participants restrict the room to results-only mode."
+                      },
+                      "live_mode_text": "Live positions update in real time for all signed-in runners in your room."
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
+    "/v1/rooms/recent": {
+      "get": {
+        "operationId": "RoomsController_getRecentRooms",
+        "summary": "Get recently finished race rooms for the caller (for Race Arena Hub & Rematch)",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 20,
+              "default": 3,
+              "example": 3,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent finished races and rematch metadata"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/lookup": {
+      "get": {
+        "operationId": "RoomsController_lookupRoom",
+        "summary": "Case-insensitive room lookup by 8-char invite code (rate-limited by user and IP)",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "minLength": 1,
+              "maxLength": 32,
+              "example": "ABCD2345",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Room lookup summary & joinability state"
+          },
+          "404": {
+            "description": "ROOM_NOT_FOUND"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "tags": [
+          "rooms"
+        ]
+      }
+    },
     "/v1/rooms": {
       "post": {
         "operationId": "RoomsController_createRoom",
         "summary": "Create a race room (signed-in users only)",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Required when creating via { race_type, target, slots, accept_notice_version }",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -51,10 +213,16 @@
         },
         "responses": {
           "201": {
-            "description": "Room created with host as first member"
+            "description": "Room created with full state & host runner"
           },
           "403": {
-            "description": "Guests cannot create rooms (ACCOUNT_REQUIRED)"
+            "description": "ACCOUNT_REQUIRED for guests"
+          },
+          "409": {
+            "description": "ALREADY_IN_ROOM or IDEMPOTENCY_CONFLICT"
+          },
+          "422": {
+            "description": "NOTICE_REQUIRED, IDEMPOTENCY_KEY_REQUIRED, or VALIDATION_FAILED"
           }
         },
         "tags": [
@@ -97,7 +265,7 @@
     "/v1/rooms/{code}/join": {
       "post": {
         "operationId": "RoomsController_joinRoom",
-        "summary": "Join a room as user, guest, or unauthenticated (mints guest_token)",
+        "summary": "Join a room by code or room_id (users, guests, or tokenless -> guest_token)",
         "parameters": [
           {
             "name": "code",
@@ -120,13 +288,16 @@
         },
         "responses": {
           "200": {
-            "description": "Joined room"
+            "description": "Joined room state & runner info"
+          },
+          "404": {
+            "description": "ROOM_NOT_FOUND"
           },
           "409": {
-            "description": "ROOM_FULL, ROOM_LOCKED, or NAME_TAKEN"
+            "description": "ROOM_FULL, ROOM_LOCKED, NAME_TAKEN, or ALREADY_IN_ROOM"
           },
           "422": {
-            "description": "NOTICE_NOT_ACCEPTED or validation error"
+            "description": "NOTICE_REQUIRED, NOTICE_NOT_ACCEPTED, or VALIDATION_FAILED"
           }
         },
         "tags": [
@@ -137,7 +308,7 @@
     "/v1/rooms/{id}": {
       "get": {
         "operationId": "RoomsController_getRoom",
-        "summary": "Get room lobby/state details (members only, 404 for others)",
+        "summary": "Get full room lobby/race state for reconnect or resume (members only)",
         "parameters": [
           {
             "name": "id",
@@ -150,10 +321,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Room state and member list"
+            "description": "Room state, runners, mode notice, and server clock"
           },
           "404": {
-            "description": "Room not found or caller is not a member"
+            "description": "ROOM_NOT_FOUND / NOT_FOUND if not a member"
           }
         },
         "tags": [
@@ -193,10 +364,53 @@
             "description": "Room slots updated"
           },
           "403": {
-            "description": "Only host can update room"
+            "description": "NOT_HOST"
           },
           "409": {
-            "description": "SLOTS_BELOW_JOINED or ROOM_LOCKED"
+            "description": "SLOTS_TOO_LOW, SLOTS_BELOW_JOINED, or ROOM_LOCKED"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/{id}/runners/{runner_id}": {
+      "delete": {
+        "operationId": "RoomsController_removeRunner",
+        "summary": "Remove a runner in lobby (host only, cannot remove self)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runner_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Runner removed"
+          },
+          "403": {
+            "description": "NOT_HOST"
+          },
+          "422": {
+            "description": "CANNOT_REMOVE_SELF"
           }
         },
         "tags": [
@@ -212,7 +426,7 @@
     "/v1/rooms/{id}/members/{member_id}": {
       "delete": {
         "operationId": "RoomsController_removeMember",
-        "summary": "Remove a member in lobby (host only, not self)",
+        "summary": "Remove a member in lobby (host only, not self; legacy alias)",
         "parameters": [
           {
             "name": "id",
@@ -236,7 +450,7 @@
             "description": "Member removed"
           },
           "403": {
-            "description": "Only host can remove members"
+            "description": "NOT_HOST"
           },
           "422": {
             "description": "CANNOT_REMOVE_SELF"
@@ -255,7 +469,7 @@
     "/v1/rooms/{id}/leave": {
       "post": {
         "operationId": "RoomsController_leaveRoom",
-        "summary": "Leave a room (hands over host if host leaves)",
+        "summary": "Leave a room (idempotent; transfers host or closes empty lobby)",
         "parameters": [
           {
             "name": "id",
@@ -284,7 +498,7 @@
     "/v1/rooms/{id}/start": {
       "post": {
         "operationId": "RoomsController_startRoom",
-        "summary": "Start countdown (host only, when can_start is true)",
+        "summary": "Start countdown (host only; idempotent once countdown has started)",
         "parameters": [
           {
             "name": "id",
@@ -293,17 +507,33 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Countdown started with go_at and live_mode"
+            "description": "Countdown started with start_at_ms / go_at & server_now_ms"
           },
           "403": {
-            "description": "Only host can start room"
+            "description": "NOT_HOST"
           },
           "409": {
-            "description": "ROOM_NOT_FULL or ROOM_LOCKED"
+            "description": "ROOM_NOT_FULL or ROOM_ALREADY_STARTED"
           }
         },
         "tags": [
@@ -420,10 +650,10 @@
             "description": "Rematch room created"
           },
           "403": {
-            "description": "Only host can create a rematch"
+            "description": "NOT_HOST / ACCOUNT_REQUIRED"
           },
           "409": {
-            "description": "ROOM_LOCKED if room is not finished"
+            "description": "ROOM_LOCKED or ALREADY_IN_ROOM"
           }
         },
         "tags": [
@@ -457,6 +687,14 @@
       "CreateRoomDto": {
         "type": "object",
         "properties": {
+          "race_type": {
+            "type": "string",
+            "enum": [
+              "timed",
+              "distance"
+            ],
+            "example": "distance"
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -465,45 +703,63 @@
             ],
             "example": "distance"
           },
+          "target": {
+            "type": "number",
+            "description": "Target in UI units (km for distance, min for timed)",
+            "minimum": 1,
+            "example": 5
+          },
           "target_value": {
             "type": "number",
-            "description": "Target meters (distance) or seconds (timed)",
+            "description": "Legacy target in meters (distance) or seconds (timed)",
             "minimum": 1,
             "example": 5000
           },
           "slots": {
             "type": "number",
             "minimum": 2,
-            "maximum": 20,
+            "maximum": 50,
             "example": 4
+          },
+          "accept_notice_version": {
+            "type": "string",
+            "example": "v1"
           },
           "host_name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 24,
+            "maxLength": 64,
             "example": "Aarav"
           },
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 24,
+            "maxLength": 64,
             "example": "Aarav"
           }
         },
         "required": [
-          "mode",
-          "target_value",
           "slots"
         ]
       },
       "JoinRoomDto": {
         "type": "object",
         "properties": {
+          "runner_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "example": "Meera"
+          },
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 24,
+            "maxLength": 64,
             "example": "Meera"
+          },
+          "accept_notice_version": {
+            "type": "string",
+            "example": "v1"
           },
           "accepted_notice_version": {
             "type": "string",
@@ -514,11 +770,7 @@
             "minLength": 8,
             "maxLength": 128
           }
-        },
-        "required": [
-          "name",
-          "accepted_notice_version"
-        ]
+        }
       },
       "UpdateRoomDto": {
         "type": "object",
@@ -526,7 +778,7 @@
           "slots": {
             "type": "number",
             "minimum": 2,
-            "maximum": 20,
+            "maximum": 50,
             "example": 3
           }
         },
@@ -559,6 +811,55 @@
           "distance_m",
           "duration_s"
         ]
+      },
+      "AdminUpdateRoomConfigDto": {
+        "type": "object",
+        "properties": {
+          "slots": {
+            "type": "object",
+            "example": {
+              "min": 2,
+              "max": 20,
+              "default": 6
+            }
+          },
+          "race_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "runner_name": {
+            "type": "object"
+          },
+          "code_length": {
+            "type": "number"
+          },
+          "notice": {
+            "type": "object"
+          },
+          "live_mode_text": {
+            "type": "string"
+          },
+          "results_only_mode_text": {
+            "type": "string"
+          },
+          "require_full_to_start": {
+            "type": "boolean"
+          },
+          "countdown_seconds": {
+            "type": "number"
+          },
+          "presence_timeout_s": {
+            "type": "number"
+          },
+          "lobby_idle_timeout_s": {
+            "type": "number"
+          },
+          "finished_retention_days": {
+            "type": "number"
+          }
+        }
       }
     }
   }

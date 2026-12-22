@@ -1,8 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Length,
@@ -11,52 +14,89 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { MAX_SLOTS, MIN_SLOTS, RoomMode } from '../../../domain';
+import { RoomMode } from '../../../domain';
 
 export class CreateRoomDto {
-  @ApiProperty({ enum: ['timed', 'distance'], example: 'distance' })
+  @ApiPropertyOptional({ enum: ['timed', 'distance'], example: 'distance' })
+  @IsOptional()
   @IsIn(['timed', 'distance'])
-  mode!: RoomMode;
+  race_type?: RoomMode;
 
-  @ApiProperty({
-    description: 'Target meters (distance) or seconds (timed)',
+  @ApiPropertyOptional({ enum: ['timed', 'distance'], example: 'distance' })
+  @IsOptional()
+  @IsIn(['timed', 'distance'])
+  mode?: RoomMode;
+
+  @ApiPropertyOptional({
+    description: 'Target in UI units (km for distance, min for timed)',
+    minimum: 1,
+    example: 5,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  target?: number;
+
+  @ApiPropertyOptional({
+    description: 'Legacy target in meters (distance) or seconds (timed)',
     minimum: 1,
     example: 5000,
   })
+  @IsOptional()
   @IsInt()
   @Min(1)
-  target_value!: number;
+  target_value?: number;
 
-  @ApiProperty({ minimum: MIN_SLOTS, maximum: MAX_SLOTS, example: 4 })
+  @ApiProperty({ minimum: 2, maximum: 50, example: 4 })
   @IsInt()
-  @Min(MIN_SLOTS)
-  @Max(MAX_SLOTS)
+  @Min(1)
   slots!: number;
 
-  @ApiPropertyOptional({ minLength: 1, maxLength: 24, example: 'Aarav' })
+  @ApiPropertyOptional({ example: 'v1' })
   @IsOptional()
   @IsString()
-  @Length(1, 24)
+  @MinLength(1)
+  accept_notice_version?: string;
+
+  @ApiPropertyOptional({ minLength: 1, maxLength: 64, example: 'Aarav' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 64)
   host_name?: string;
 
-  @ApiPropertyOptional({ minLength: 1, maxLength: 24, example: 'Aarav' })
+  @ApiPropertyOptional({ minLength: 1, maxLength: 64, example: 'Aarav' })
   @IsOptional()
   @IsString()
-  @Length(1, 24)
+  @Length(1, 64)
   name?: string;
 }
 
 export class JoinRoomDto {
-  @ApiProperty({ minLength: 1, maxLength: 24, example: 'Meera' })
+  @ApiPropertyOptional({ minLength: 1, maxLength: 64, example: 'Meera' })
+  @IsOptional()
   @IsString()
   @MinLength(1)
-  @MaxLength(24)
-  name!: string;
+  @MaxLength(64)
+  runner_name?: string;
 
-  @ApiProperty({ example: '1' })
+  @ApiPropertyOptional({ minLength: 1, maxLength: 64, example: 'Meera' })
+  @IsOptional()
   @IsString()
   @MinLength(1)
-  accepted_notice_version!: string;
+  @MaxLength(64)
+  name?: string;
+
+  @ApiPropertyOptional({ example: 'v1' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  accept_notice_version?: string;
+
+  @ApiPropertyOptional({ example: '1' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  accepted_notice_version?: string;
 
   @ApiPropertyOptional({ minLength: 8, maxLength: 128 })
   @IsOptional()
@@ -66,10 +106,9 @@ export class JoinRoomDto {
 }
 
 export class UpdateRoomDto {
-  @ApiProperty({ minimum: MIN_SLOTS, maximum: MAX_SLOTS, example: 3 })
+  @ApiProperty({ minimum: 2, maximum: 50, example: 3 })
   @IsInt()
-  @Min(MIN_SLOTS)
-  @Max(MAX_SLOTS)
+  @Min(1)
   slots!: number;
 }
 
@@ -89,4 +128,99 @@ export class FinishRoomDto {
   @IsNumber()
   @Min(0)
   duration_s!: number;
+}
+
+export class LookupRoomQueryDto {
+  @ApiProperty({ example: 'ABCD2345', minLength: 1, maxLength: 32 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  code!: string;
+}
+
+export class RecentRoomsQueryDto {
+  @ApiPropertyOptional({ default: 3, minimum: 1, maximum: 20, example: 3 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  limit?: number;
+}
+
+export class AdminUpdateRoomConfigDto {
+  @ApiPropertyOptional({ example: { min: 2, max: 20, default: 6 } })
+  @IsOptional()
+  @IsObject()
+  slots?: { min: number; max: number; default: number };
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  race_types?: Array<{
+    type: 'distance' | 'timed';
+    unit: 'km' | 'min';
+    presets: number[];
+    custom: { min: number; max: number; step: number; default: number };
+    default_target: number;
+  }>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsObject()
+  runner_name?: { min: number; max: number };
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(4)
+  @Max(16)
+  code_length?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsObject()
+  notice?: { version: string; title: string; body: string };
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  live_mode_text?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  results_only_mode_text?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  require_full_to_start?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(30)
+  countdown_seconds?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(300)
+  presence_timeout_s?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(86400)
+  lobby_idle_timeout_s?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  finished_retention_days?: number;
 }

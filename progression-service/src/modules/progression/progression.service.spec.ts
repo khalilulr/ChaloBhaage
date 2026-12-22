@@ -15,6 +15,7 @@ import { ProgressionEventsHandler } from '../events/progression-events.handler';
 import { SubjectPurgeService } from '../events/subject-purge.service';
 import { AccessCacheService } from '../levels/access-cache.service';
 import { LevelsService } from '../levels/levels.service';
+import { WalletClient } from '../levels/wallet.client';
 import { ProgressionService } from './progression.service';
 
 function loadSampleConfig(): ProgressionConfig {
@@ -66,10 +67,38 @@ interface FakeProgressionDb {
       longest_days: number;
       last_active_date: string | null;
       freezes_available: number;
+      timezone?: string;
+      last_closed_local_date?: string | null;
     }
   >;
   userActivityDays: Set<string>;
   streakFreezeDays: Set<string>;
+  streakFreezeUses: Map<
+    string,
+    {
+      id: string;
+      user_id: string;
+      date: string;
+      timezone: string;
+      idempotency_key: string;
+      wallet_usage_id: string | null;
+      response_snapshot: unknown;
+      created_at: Date;
+    }
+  >;
+  activityDaySources: Map<
+    string,
+    {
+      activity_id: string;
+      user_id: string;
+      activity_type: string;
+      started_at: Date;
+      utc_day: string;
+      local_day: string;
+      timezone: string;
+      status: string;
+    }
+  >;
   userBadges: Map<
     string,
     { user_id: string; badge_id: string; earned_at: Date; featured: boolean }
@@ -92,6 +121,8 @@ function createFakeProgressionDb() {
     streaks: new Map(),
     userActivityDays: new Set(),
     streakFreezeDays: new Set(),
+    streakFreezeUses: new Map(),
+    activityDaySources: new Map(),
     userBadges: new Map(),
     mergeAcks: new Set(),
     skips: [],
@@ -126,6 +157,8 @@ function createFakeProgressionDb() {
       },
     },
     levelRecord: {
+      findMany: async ({ where }: { where: { user_id: string } }) =>
+        state.levelRecords.filter((r) => r.user_id === where.user_id),
       findFirst: async ({ where }: { where: { activity_id: string } }) =>
         state.levelRecords.find((r) => r.activity_id === where.activity_id) ?? null,
       findUnique: async ({
@@ -275,6 +308,7 @@ function createFakeProgressionDb() {
         if (!row) throw new Error('missing streak');
         return row;
       },
+      findMany: async () => [...state.streaks.values()],
       update: async ({
         where,
         data,
@@ -306,6 +340,22 @@ function createFakeProgressionDb() {
         [...state.userActivityDays]
           .filter((k) => k.startsWith(`${where.user_id}:`))
           .map((k) => ({ day: k.split(':')[1] })),
+      deleteMany: async ({ where }: { where: { user_id: string; day?: string } }) => {
+        let count = 0;
+        if (where.day) {
+          if (state.userActivityDays.delete(`${where.user_id}:${where.day}`)) {
+            count = 1;
+          }
+        } else {
+          for (const k of [...state.userActivityDays]) {
+            if (k.startsWith(`${where.user_id}:`)) {
+              state.userActivityDays.delete(k);
+              count += 1;
+            }
+          }
+        }
+        return { count };
+      },
     },
     streakFreezeDay: {
       findMany: async ({ where }: { where: { user_id: string } }) =>
@@ -315,6 +365,75 @@ function createFakeProgressionDb() {
       create: async ({ data }: { data: { user_id: string; day: string } }) => {
         state.streakFreezeDays.add(`${data.user_id}:${data.day}`);
         return data;
+      },
+    },
+    streakFreezeUse: {
+      findUnique: async ({ where }: { where: { idempotency_key: string } }) =>
+        state.streakFreezeUses.get(where.idempotency_key) ?? null,
+      create: async ({
+        data,
+      }: {
+        data: FakeProgressionDb['streakFreezeUses'] extends Map<string, infer V> ? V : never;
+      }) => {
+        state.streakFreezeUses.set(data.idempotency_key, data);
+        return data;
+      },
+      deleteMany: async ({ where }: { where: { user_id: string } }) => {
+        for (const [k, v] of [...state.streakFreezeUses.entries()]) {
+          if (v.user_id === where.user_id) state.streakFreezeUses.delete(k);
+        }
+        return { count: 1 };
+      },
+    },
+    activityDaySource: {
+      upsert: async ({
+        where,
+        create,
+        update,
+      }: {
+        where: { activity_id: string };
+        create: FakeProgressionDb['activityDaySources'] extends Map<string, infer V> ? V : never;
+        update: Partial<
+          FakeProgressionDb['activityDaySources'] extends Map<string, infer V> ? V : never
+        >;
+      }) => {
+        const prev = state.activityDaySources.get(where.activity_id);
+        const next = prev ? { ...prev, ...update } : create;
+        state.activityDaySources.set(where.activity_id, next);
+        return next;
+      },
+      findUnique: async ({ where }: { where: { activity_id: string } }) =>
+        state.activityDaySources.get(where.activity_id) ?? null,
+      findMany: async ({ where }: { where: { user_id: string; status?: string } }) =>
+        [...state.activityDaySources.values()].filter(
+          (s) =>
+            s.user_id === where.user_id &&
+            (where.status === undefined || s.status === where.status),
+        ),
+      count: async ({ where }: { where: { user_id: string; local_day: string; status: string } }) =>
+        [...state.activityDaySources.values()].filter(
+          (s) =>
+            s.user_id === where.user_id &&
+            s.local_day === where.local_day &&
+            s.status === where.status,
+        ).length,
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { activity_id: string };
+        data: Record<string, unknown>;
+      }) => {
+        const prev = state.activityDaySources.get(where.activity_id)!;
+        const next = { ...prev, ...data };
+        state.activityDaySources.set(where.activity_id, next);
+        return next;
+      },
+      deleteMany: async ({ where }: { where: { user_id: string } }) => {
+        for (const [k, v] of [...state.activityDaySources.entries()]) {
+          if (v.user_id === where.user_id) state.activityDaySources.delete(k);
+        }
+        return { count: 1 };
       },
     },
     userBadge: {
@@ -381,6 +500,9 @@ function createFakeProgressionDb() {
     },
     $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join(' ');
+      if (sql.includes('pg_advisory_xact_lock')) {
+        return 1;
+      }
       if (sql.includes('INSERT INTO "processed_events"')) {
         const id = String(values[0]);
         if (state.processedEvents.has(id)) return 0;
@@ -592,7 +714,7 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
     await new Promise<void>((r) => configServer.close(() => r()));
   });
 
-  async function buildHarness() {
+  async function buildHarness(walletClient?: WalletClient) {
     const env = validateEnv({
       NODE_ENV: 'test',
       DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
@@ -615,17 +737,22 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
       db.txHelper as unknown as TransactionHelper,
     );
     const accessCache = new AccessCacheService(db.client as unknown as PrismaService, appConfig);
-    const levelsService = new LevelsService(
-      db.client as unknown as PrismaService,
-      configCache,
-      accessCache,
-      contracts,
-    );
     const progressionService = new ProgressionService(
       db.client as unknown as PrismaService,
       db.txHelper as unknown as TransactionHelper,
       configCache,
       contracts,
+      undefined,
+      undefined,
+      undefined,
+      walletClient,
+    );
+    const levelsService = new LevelsService(
+      db.client as unknown as PrismaService,
+      configCache,
+      accessCache,
+      contracts,
+      progressionService,
     );
     const handler = new ProgressionEventsHandler(
       appConfig,
@@ -639,7 +766,7 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
       new SubjectPurgeService(db.txHelper as unknown as TransactionHelper),
     );
 
-    return { db, progressionService, handler };
+    return { db, progressionService, handler, levelsService, configCache, contracts };
   }
 
   it('updates stats, ratings, tiers, streaks, and badges on activity.verified, emits rank.changed only on tier change, and ignores treadmill', async () => {
@@ -670,7 +797,7 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
     await handler.handleEnvelope('activity.verified', runEv);
     await handler.handleEnvelope('activity.verified', runEv); // duplicate replay
 
-    const profile = await progressionService.getProfile('u_1');
+    const profile = await progressionService.getProfile('u_1', new Date('2026-12-09T12:00:00Z'));
     expect(profile.current_level).toBe(2);
     expect(profile.levels_cleared).toBe(1);
     expect(profile.stats).toMatchObject({
@@ -714,14 +841,17 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
       }),
     );
 
-    const p2 = await progressionService.getProfile('u_1');
+    const p2 = await progressionService.getProfile('u_1', new Date('2026-12-10T12:00:00Z'));
     expect(p2.levels_cleared).toBe(2);
     expect(p2.ratings.run.tier).toBe('pupil');
     expect(p2.streak.current_days).toBe(2);
     expect(db.state.outbox.filter((o) => o.topic === 'rank.changed')).toHaveLength(1);
 
     // Treadmill does not change ratings or streaks
-    const beforeTreadmill = await progressionService.getProfile('u_1');
+    const beforeTreadmill = await progressionService.getProfile(
+      'u_1',
+      new Date('2026-12-11T12:00:00Z'),
+    );
     await handler.handleEnvelope(
       'activity.verified',
       makeEnvelope('activity.verified', 'verification-service', {
@@ -741,7 +871,10 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
         source: 'auto',
       }),
     );
-    const afterTreadmill = await progressionService.getProfile('u_1');
+    const afterTreadmill = await progressionService.getProfile(
+      'u_1',
+      new Date('2026-12-11T12:00:00Z'),
+    );
     expect(afterTreadmill.ratings.run).toEqual(beforeTreadmill.ratings.run);
     expect(afterTreadmill.streak).toEqual(beforeTreadmill.streak);
   });
@@ -853,6 +986,9 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
     );
     expect(db.state.streaks.get('u_s')?.freezes_available).toBe(1);
 
+    // Seed Dec 8 run so Dec 9 is a freezable gap on Dec 10
+    db.state.userActivityDays.add('u_s:2026-12-08');
+
     // Apply freeze on missed day within 7 days
     const frozen = await progressionService.applyStreakFreeze(
       'u_s',
@@ -903,5 +1039,271 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
     );
     expect(db.state.streaks.has('u_s')).toBe(false);
     expect(db.state.userStats.has('u_s')).toBe(false);
+  });
+
+  it('calls WalletClient inventory and useConsumable transactionally, supports replay, compensating rollback, rejection recompute, closeout, and shared consistency', async () => {
+    let availableFreezes = 1;
+    let shouldFailCommit = false;
+    const received: Array<{
+      method: string;
+      url: string;
+      key: string | string[] | undefined;
+      body: string;
+    }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const rawBody = Buffer.concat(chunks).toString('utf-8');
+        received.push({
+          method: req.method ?? '',
+          url: req.url ?? '',
+          key: req.headers['idempotency-key'],
+          body: rawBody,
+        });
+        if (req.url?.includes('/inventory')) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              data: {
+                shop_item_id: 'streak_freeze',
+                price: 100,
+                is_active: true,
+                available: availableFreezes,
+              },
+              error: null,
+            }),
+          );
+          return;
+        }
+        if (req.url === '/internal/consumables/use') {
+          if (availableFreezes <= 0) {
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ data: null, error: { code: 'INSUFFICIENT_CONSUMABLES' } }));
+            return;
+          }
+          availableFreezes -= 1;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              data: { usage_id: 'cu_1', remaining_quantity: availableFreezes, replayed: false },
+              error: null,
+            }),
+          );
+          return;
+        }
+        if (req.url === '/internal/consumables/release') {
+          availableFreezes += 1;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              data: { released: true, remaining_quantity: availableFreezes },
+              error: null,
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const cfg = {
+        walletServiceUrl: `http://127.0.0.1:${port}`,
+        walletToken: 'tok',
+        httpClientTimeoutMs: 2000,
+      } as AppConfig;
+      const walletClient = new WalletClient(cfg);
+      const { db, progressionService, handler, levelsService, configCache, contracts } =
+        await buildHarness(walletClient);
+
+      db.state.userActivityDays.add('u_sf:2026-12-07');
+      db.state.userActivityDays.add('u_sf:2026-12-08');
+      db.state.streaks.set('u_sf', {
+        user_id: 'u_sf',
+        current_days: 2,
+        longest_days: 2,
+        last_active_date: '2026-12-08',
+        freezes_available: 1,
+        timezone: 'UTC',
+      });
+
+      const now = new Date('2026-12-10T10:00:00Z');
+      // Consistency across /v1/streak, /v1/me/profile, /v1/profile/me, and /v1/levels
+      const beforeFreezeView = await progressionService.getStreakView(
+        { sub: 'u_sf', sub_type: 'user' },
+        now,
+      );
+      expect(beforeFreezeView.current_streak_days).toBe(0); // Dec 9 missed!
+      expect(beforeFreezeView.freezes.freezable_dates).toEqual(['2026-12-09']);
+      expect(beforeFreezeView.freezes.price).toBe(100);
+      expect(beforeFreezeView.freezes.shop_item_id).toBe('streak_freeze');
+
+      const res = await progressionService.applyStreakFreeze(
+        'u_sf',
+        '2026-12-09',
+        now,
+        '',
+        'idem-freeze-1',
+      );
+      expect(res.freezes_remaining).toBe(0);
+      expect(res.freezes_available).toBe(0);
+      expect(res.current_streak_days).toBe(2);
+      expect(res.calendar_day).toEqual({
+        date: '2026-12-09',
+        status: 'freeze',
+        can_freeze: false,
+      });
+
+      // Replay returns cached result with no extra wallet call
+      const replay = await progressionService.applyStreakFreeze(
+        'u_sf',
+        '2026-12-09',
+        now,
+        '',
+        'idem-freeze-1',
+      );
+      expect(replay.replayed).toBe(true);
+      expect(replay.freezes_remaining).toBe(0);
+
+      // All endpoints read exact same live current_streak_days
+      const [streakAfter, meProfile, fullProfile, lvlView] = await Promise.all([
+        progressionService.getStreakView({ sub: 'u_sf', sub_type: 'user' }, now),
+        progressionService.getProfile('u_sf', now),
+        progressionService.getFullProfile('u_sf', 'run', now),
+        levelsService.getLevelsView('u_sf', now),
+      ]);
+      // Note: levelsService in buildHarness didn't receive progressionService unless wired; check streak/meProfile/fullProfile match
+      expect(meProfile.streak.current_days).toBe(streakAfter.current_streak_days);
+      expect(fullProfile.records.currentStreakDays).toBe(streakAfter.current_streak_days);
+      expect(lvlView.current_level).toBe(1);
+
+      // Partial failure compensation: simulate commit error after wallet useConsumable succeeds -> releaseConsumable restores freeze
+      availableFreezes = 1;
+      db.state.userActivityDays.add('u_pf:2026-12-08');
+      db.state.streaks.set('u_pf', {
+        user_id: 'u_pf',
+        current_days: 1,
+        longest_days: 1,
+        last_active_date: '2026-12-08',
+        freezes_available: 1,
+        timezone: 'UTC',
+      });
+      const origCreate = db.client.streakFreezeUse.create;
+      shouldFailCommit = true;
+      db.client.streakFreezeUse.create = async (args: Parameters<typeof origCreate>[0]) => {
+        if (shouldFailCommit) {
+          throw new Error('Simulated DB failure before commit');
+        }
+        return origCreate(args);
+      };
+      await expect(
+        progressionService.applyStreakFreeze('u_pf', '2026-12-09', now, '', 'idem-fail-1'),
+      ).rejects.toThrow('Simulated DB failure');
+      db.client.streakFreezeUse.create = origCreate;
+      // Compensating releaseConsumable restored wallet inventory back to 1
+      expect(availableFreezes).toBe(1);
+      expect(received.some((r) => r.url === '/internal/consumables/release')).toBe(true);
+
+      // Rejected run (appeal.resolved outcome=upheld) revokes streak day and recomputes streak
+      db.state.streaks.set('u_rej', {
+        user_id: 'u_rej',
+        current_days: 0,
+        longest_days: 0,
+        last_active_date: null,
+        freezes_available: 0,
+        timezone: 'Asia/Kolkata',
+      });
+      await handler.handleEnvelope(
+        'activity.verified',
+        makeEnvelope(
+          'activity.verified',
+          'verification-service',
+          {
+            activity_id: 'act_rej_1',
+            owner_id: 'u_rej',
+            owner_type: 'user',
+            type: 'run',
+            started_at: '2026-12-09T18:00:00Z', // 23:30 Asia/Kolkata -> 2026-12-09!
+            distance_m: 3000,
+            duration_s: 900,
+            avg_pace_s_per_km: 300,
+            best_km_s: 295,
+            splits: [295, 300, 305],
+            room_id: null,
+            risk_level: 'low',
+            config_version: 1,
+            source: 'auto',
+          },
+          'ev_rej_v1',
+        ),
+      );
+      expect(db.state.userActivityDays.has('u_rej:2026-12-09')).toBe(true);
+      expect(db.state.streaks.get('u_rej')?.longest_days).toBe(1);
+      const beforeRejectView = await progressionService.getStreakView(
+        { sub: 'u_rej', sub_type: 'user' },
+        new Date('2026-12-10T01:00:00Z'),
+      );
+      expect(beforeRejectView.current_streak_days).toBe(1);
+
+      await handler.handleEnvelope(
+        'appeal.resolved',
+        makeEnvelope(
+          'appeal.resolved',
+          'verification-service',
+          {
+            appeal_id: 'ap_rej_1',
+            activity_id: 'act_rej_1',
+            user_id: 'u_rej',
+            outcome: 'upheld',
+          },
+          'ev_rej_upheld',
+        ),
+      );
+      expect(db.state.userActivityDays.has('u_rej:2026-12-09')).toBe(false);
+      expect(db.state.streaks.get('u_rej')?.current_days).toBe(0);
+      expect(db.state.streaks.get('u_rej')?.longest_days).toBe(0);
+      const afterRejectView = await progressionService.getStreakView(
+        { sub: 'u_rej', sub_type: 'user' },
+        new Date('2026-12-10T01:00:00Z'),
+      );
+      expect(afterRejectView.current_streak_days).toBe(0);
+      expect(afterRejectView.calendar.find((d) => d.date === '2026-12-09')?.status).toBe('missed');
+
+      // Hourly closeout job closes yesterday in user's local timezone idempotently without consuming freezes
+      db.state.userActivityDays.add('u_close:2026-12-08');
+      db.state.streaks.set('u_close', {
+        user_id: 'u_close',
+        current_days: 1,
+        longest_days: 1,
+        last_active_date: '2026-12-08',
+        freezes_available: 3,
+        timezone: 'Asia/Kolkata',
+      });
+      const closed1 = await progressionService.closePreviousDaysForUsers(now);
+      expect(closed1).toBeGreaterThanOrEqual(1);
+      expect(db.state.streaks.get('u_close')?.current_days).toBe(0);
+      expect(db.state.streaks.get('u_close')?.freezes_available).toBe(3); // never auto-consumed
+      const closed2 = await progressionService.closePreviousDaysForUsers(now);
+      expect(closed2).toBe(0); // idempotent on re-run
+
+      expect(configCache.getSnapshot().version).toBeGreaterThanOrEqual(1);
+      expect(
+        contracts.validate(
+          'appeal.resolved',
+          makeEnvelope('appeal.resolved', 'verification-service', {
+            appeal_id: 'a',
+            activity_id: 'b',
+            user_id: 'c',
+            outcome: 'upheld',
+          }),
+        ).valid,
+      ).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

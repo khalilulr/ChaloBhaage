@@ -119,8 +119,28 @@ export class UpdateAreaRanksDto {
 }
 
 export class StreakFreezeDto {
-  @ApiProperty({ example: '2026-12-09', description: 'Missed UTC date in YYYY-MM-DD format' })
+  @ApiProperty({ example: '2026-12-21', description: 'Missed date in user timezone (YYYY-MM-DD)' })
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date must be YYYY-MM-DD' })
   date!: string;
+}
+
+export class UpdateStreakTimezoneDto {
+  @ApiProperty({ example: 'Asia/Kolkata', description: 'IANA timezone identifier' })
+  @IsString()
+  @IsNotEmpty()
+  @Length(1, 64)
+  timezone!: string;
+}
+
+export class RevokeActivityDto {
+  @ApiProperty({ example: 'act_01J...' })
+  @IsString()
+  @IsNotEmpty()
+  activity_id!: string;
+
+  @ApiPropertyOptional({ example: 'usr_01J...' })
+  @IsOptional()
+  @IsString()
+  user_id?: string;
 }

@@ -12,42 +12,56 @@ datasource db {
 }
 
 model Room {
-  id             String    @id
-  code           String    @unique
-  host_member_id String?
-  mode           String
-  target_value   Int
-  slots          Int
-  status         String    @default("lobby")
-  live_mode      String?
-  go_at          DateTime? @db.Timestamptz(6)
-  created_by     String
-  created_at     DateTime  @default(now()) @db.Timestamptz(6)
-  finished_at    DateTime? @db.Timestamptz(6)
+  id               String    @id
+  code             String    @unique
+  host_member_id   String?
+  mode             String
+  target_value     Int
+  title            String?
+  slots            Int
+  status           String    @default("lobby")
+  live_mode        String?
+  notice_version   String?
+  event_version    Int       @default(1)
+  go_at            DateTime? @db.Timestamptz(6)
+  created_by       String
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  last_activity_at DateTime  @default(now()) @db.Timestamptz(6)
+  finished_at      DateTime? @db.Timestamptz(6)
+  closed_at        DateTime? @db.Timestamptz(6)
+  closed_reason    String?
 
   members Member[]
   results Result[]
+  events  RoomEvent[]
 
   @@index([status, created_at], map: "rooms_status_created")
+  @@index([status, last_activity_at], map: "rooms_status_last_activity")
   @@map("rooms")
 }
 
 model Member {
-  id           String    @id
-  room_id      String
-  subject_id   String
-  subject_type String
-  name         String
-  color        String
-  premium      Boolean   @default(false)
-  joined_at    DateTime  @default(now()) @db.Timestamptz(6)
-  left_at      DateTime? @db.Timestamptz(6)
-  removed      Boolean   @default(false)
+  id                 String    @id
+  room_id            String
+  subject_id         String
+  subject_type       String
+  name               String
+  color              String
+  premium            Boolean   @default(false)
+  connected          Boolean   @default(true)
+  joined_at          DateTime  @default(now()) @db.Timestamptz(6)
+  last_seen_at       DateTime  @default(now()) @db.Timestamptz(6)
+  disconnected_at    DateTime? @db.Timestamptz(6)
+  left_at            DateTime? @db.Timestamptz(6)
+  removed            Boolean   @default(false)
+  notice_version     String?
+  notice_accepted_at DateTime? @db.Timestamptz(6)
 
   room    Room     @relation(fields: [room_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   results Result[]
 
   @@index([room_id], map: "members_room_id_idx")
+  @@index([room_id, left_at, removed], map: "members_room_active_idx")
   @@index([subject_id], map: "members_subject_id_idx")
   @@map("members")
 }
@@ -67,6 +81,56 @@ model Result {
 
   @@id([room_id, member_id])
   @@map("results")
+}
+
+model RoomConfigRecord {
+  key        String   @id
+  config     Json
+  version    Int      @default(1)
+  updated_by String?
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("room_configs")
+}
+
+model RoomNoticeAcceptance {
+  id          String   @id
+  subject_id  String
+  version     String
+  accepted_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([subject_id, version], map: "room_notice_acceptances_subject_version_key")
+  @@index([subject_id], map: "room_notice_acceptances_subject_idx")
+  @@map("room_notice_acceptances")
+}
+
+model RoomEvent {
+  id         String   @id
+  room_id    String
+  version    Int
+  type       String
+  payload    Json
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  room Room @relation(fields: [room_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([room_id, version], map: "room_events_room_version_key")
+  @@index([room_id, version], map: "room_events_room_version_idx")
+  @@map("room_events")
+}
+
+model RoomIdempotencyKey {
+  scope           String
+  subject_id      String
+  idempotency_key String
+  request_hash    String
+  room_id         String
+  response_json   Json
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([scope, subject_id, idempotency_key])
+  @@index([room_id], map: "room_idempotency_keys_room_idx")
+  @@map("room_idempotency_keys")
 }
 
 model Outbox {

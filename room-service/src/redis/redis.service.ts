@@ -15,6 +15,8 @@ export interface RedisRoomMemberSnapshot {
   color: string;
   premium: boolean;
   is_host: boolean;
+  connected?: boolean;
+  joined_at?: string;
   left_at: string | null;
 }
 
@@ -24,9 +26,11 @@ export interface RedisRoomStateSnapshot {
   host_member_id: string | null;
   mode: RoomMode;
   target_value: number;
+  title?: string | null;
   slots: number;
   status: RoomStatus;
   live_mode: LiveMode | null;
+  event_version?: number;
   go_at: string | null;
   finished_at: string | null;
   members: RedisRoomMemberSnapshot[];
@@ -176,7 +180,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     if (!this.client) return;
     await this.client.set(roomStateKey(roomId), JSON.stringify(state), 'EX', ttlSeconds);
-    if (state.status === 'countdown' || state.status === 'live') {
+    if (state.status === 'lobby' || state.status === 'countdown' || state.status === 'live') {
       await this.client.sadd(ROOM_ACTIVE_SET_KEY, roomId);
     } else if (state.status === 'finished' || state.status === 'cancelled') {
       await this.client.srem(ROOM_ACTIVE_SET_KEY, roomId);
@@ -297,5 +301,28 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
     pipeline.srem(ROOM_ACTIVE_SET_KEY, roomId);
     await pipeline.exec();
+  }
+
+  async consumeRateLimit(
+    key: string,
+    limit: number,
+    windowS: number,
+  ): Promise<{ allowed: boolean; retryAfterS: number }> {
+    if (!this.client) {
+      return { allowed: true, retryAfterS: 0 };
+    }
+    try {
+      const count = await this.client.incr(key);
+      if (count === 1) {
+        await this.client.expire(key, windowS);
+      }
+      if (count > limit) {
+        const ttl = await this.client.ttl(key);
+        return { allowed: false, retryAfterS: ttl > 0 ? ttl : windowS };
+      }
+      return { allowed: true, retryAfterS: 0 };
+    } catch {
+      return { allowed: true, retryAfterS: 0 };
+    }
   }
 }

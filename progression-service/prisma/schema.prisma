@@ -115,14 +115,47 @@ model UserStats {
 }
 
 model Streak {
-  user_id           String   @id
-  current_days      Int      @default(0)
-  longest_days      Int      @default(0)
-  last_active_date  String?
-  freezes_available Int      @default(0)
-  updated_at        DateTime @default(now()) @db.Timestamptz(6)
+  user_id                String   @id
+  current_days           Int      @default(0)
+  longest_days           Int      @default(0)
+  last_active_date       String?
+  freezes_available      Int      @default(0)
+  timezone               String   @default("UTC")
+  last_closed_local_date String?
+  updated_at             DateTime @default(now()) @db.Timestamptz(6)
 
   @@map("streaks")
+}
+
+model StreakFreezeUse {
+  id                String   @id
+  user_id           String
+  date              String
+  timezone          String
+  idempotency_key   String   @unique
+  wallet_usage_id   String?
+  response_snapshot Json
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, date])
+  @@index([user_id, created_at(sort: Desc)])
+  @@map("streak_freeze_uses")
+}
+
+model ActivityDaySource {
+  activity_id   String   @id
+  user_id       String
+  activity_type String
+  started_at    DateTime @db.Timestamptz(6)
+  utc_day       String
+  local_day     String
+  timezone      String
+  status        String   @default("verified")
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([user_id, status, local_day])
+  @@map("activity_day_sources")
 }
 
 model StreakFreezeDay {

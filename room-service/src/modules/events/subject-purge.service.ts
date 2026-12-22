@@ -106,6 +106,15 @@ export class SubjectPurgeService {
       }
     }
 
+    // 4. Remove notice acceptances and idempotency keys for deleted subject
+    await runStep(
+      (tx) =>
+        tx.$executeRaw`DELETE FROM "room_notice_acceptances" WHERE "subject_id" = ${subjectId}`,
+    );
+    await runStep(
+      (tx) => tx.$executeRaw`DELETE FROM "room_idempotency_keys" WHERE "subject_id" = ${subjectId}`,
+    );
+
     return { resultsCleared, membersAnonymized, roomsCleared };
   }
 }

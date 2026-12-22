@@ -51,13 +51,60 @@ describe('Wallet, Internal, and Admin Controllers & WalletQueryService', () => {
     const summary = await controller.getWallet({ sub: 'u_1', sub_type: 'user', premium: false });
     expect(summary).toEqual({
       balance: 120,
+      available: 120,
       held: 40,
+      held_explanation:
+        'Coins from flagged runs stay on hold until verification or appeal review completes.',
+      currency: 'coins',
       recent: [
-        { id: 'l_2', delta: 40, reason: 'run_verified', ref_id: 'a_2', at: now.toISOString() },
-        { id: 'l_1', delta: -10, reason: 'level_skip', ref_id: 'sk_1', at: now.toISOString() },
+        {
+          id: 'l_2',
+          delta: 40,
+          reason: 'run_verified',
+          ref_id: 'a_2',
+          at: now.toISOString(),
+          type: 'run_reward',
+          status: 'completed',
+          title: 'Run reward',
+          badge_label: 'Run reward',
+          ref: { type: 'activity', id: 'a_2' },
+        },
+        {
+          id: 'l_1',
+          delta: -10,
+          reason: 'level_skip',
+          ref_id: 'sk_1',
+          at: now.toISOString(),
+          type: 'skip_cost',
+          status: 'completed',
+          title: 'Skip level 1',
+          badge_label: 'Skip cost',
+          ref: { type: 'level', id: 'sk_1' },
+        },
       ],
     });
     expect('meta' in summary.recent[0]).toBe(false);
+
+    // Unknown legacy reasons map cleanly to type 'other'
+    prisma.ledger.findMany.mockResolvedValueOnce([
+      { id: 'l_unk', delta: 5, reason: 'legacy_bonus_xyz', ref_id: null, created_at: now },
+    ]);
+    const legacyPage = await controller.getLedger(
+      { sub: 'u_1', sub_type: 'user', premium: false },
+      { limit: 1 },
+    );
+    expect(legacyPage.items[0]).toMatchObject({
+      type: 'other',
+      status: 'completed',
+      title: 'Wallet transaction',
+      badge_label: 'Other',
+      ref: null,
+    });
+
+    prisma.ledger.findMany.mockResolvedValueOnce([
+      { id: 'l_2', delta: 40, reason: 'run_verified', ref_id: 'a_2', created_at: now },
+      { id: 'l_1', delta: -10, reason: 'level_skip', ref_id: 'sk_1', created_at: now },
+    ]);
 
     const page1 = await controller.getLedger(
       { sub: 'u_1', sub_type: 'user', premium: false },

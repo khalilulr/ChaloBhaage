@@ -65,6 +65,39 @@
           }
         ]
       }
+    },
+    "/internal/streaks/revoke-activity": {
+      "post": {
+        "operationId": "InternalProgressionController_revokeActivity",
+        "summary": "Revoke a previously verified activity from streak history and recompute streak",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeActivityDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
     }
   },
   "info": {
@@ -122,13 +155,26 @@
           "badge_ids"
         ]
       },
+      "UpdateStreakTimezoneDto": {
+        "type": "object",
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "description": "IANA timezone identifier"
+          }
+        },
+        "required": [
+          "timezone"
+        ]
+      },
       "StreakFreezeDto": {
         "type": "object",
         "properties": {
           "date": {
             "type": "string",
-            "example": "2026-12-09",
-            "description": "Missed UTC date in YYYY-MM-DD format"
+            "example": "2026-12-21",
+            "description": "Missed date in user timezone (YYYY-MM-DD)"
           }
         },
         "required": [
@@ -183,6 +229,22 @@
         },
         "required": [
           "enabled"
+        ]
+      },
+      "RevokeActivityDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "example": "act_01J..."
+          },
+          "user_id": {
+            "type": "string",
+            "example": "usr_01J..."
+          }
+        },
+        "required": [
+          "activity_id"
         ]
       }
     }
