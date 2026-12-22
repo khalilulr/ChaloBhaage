@@ -77,6 +77,8 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       userBadge: { findMany: async () => [], count: async () => 0 },
       levelsBlockCache: { findUnique: async () => null },
       premiumCache: { findUnique: async () => null },
+      userArea: { findUnique: async () => null, findMany: async () => [] },
+      areaScope: { findMany: async () => [], findUnique: async () => null },
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -108,6 +110,11 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
         .set('Idempotency-Key', 'k-g')
         .send({ from_level: 1, levels: 1 }),
       request(app.getHttpServer()).get('/v1/me/profile').set('Authorization', `Bearer ${guestJwt}`),
+      request(app.getHttpServer()).get('/v1/profile/me').set('Authorization', `Bearer ${guestJwt}`),
+      request(app.getHttpServer())
+        .patch('/v1/profile/area-ranks')
+        .set('Authorization', `Bearer ${guestJwt}`)
+        .send({ enabled: false, area: null }),
       request(app.getHttpServer()).get('/v1/me/badges').set('Authorization', `Bearer ${guestJwt}`),
       request(app.getHttpServer())
         .put('/v1/me/badges/featured')
@@ -120,6 +127,10 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
         .post('/v1/streak/freeze')
         .set('Authorization', `Bearer ${guestJwt}`)
         .send({ date: '2026-12-09' }),
+      request(app.getHttpServer())
+        .patch('/v1/streak/timezone')
+        .set('Authorization', `Bearer ${guestJwt}`)
+        .send({ timezone: 'Asia/Kolkata' }),
     ];
 
     for (const reqPromise of endpoints) {
@@ -127,6 +138,16 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe(ErrorCode.ACCOUNT_REQUIRED);
     }
+
+    // GET /v1/streak is allowed for guests and returns 28-day empty calendar
+    const guestStreak = await request(app.getHttpServer())
+      .get('/v1/streak')
+      .set('Authorization', `Bearer ${guestJwt}`)
+      .expect(200);
+    expect(guestStreak.body.data.current_streak_days).toBe(0);
+    expect(guestStreak.body.data.calendar).toHaveLength(28);
+    expect(guestStreak.body.data.freezes.available).toBe(0);
+    expect(guestStreak.body.data.freezes.freezable_dates).toEqual([]);
   });
 
   it('serves user profile, badges, leaderboard, and internal progress endpoints', async () => {
@@ -137,6 +158,13 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       .set('Authorization', `Bearer ${userJwt}`)
       .expect(200);
     expect(profileRes.body.data.user_id).toBe('u_1');
+
+    const fullProfileRes = await request(app.getHttpServer())
+      .get('/v1/profile/me')
+      .set('Authorization', `Bearer ${userJwt}`)
+      .expect(200);
+    expect(fullProfileRes.body.data.user.id).toBe('u_1');
+    expect(fullProfileRes.body.data.areaRanks).toEqual({ enabled: false, items: [] });
 
     const badgesRes = await request(app.getHttpServer())
       .get('/v1/me/badges')
@@ -173,5 +201,24 @@ describe('Progression HTTP Endpoints & Guest Guard (unit)', () => {
       .set('X-Internal-Token', internalToken)
       .expect(200);
     expect(internalRes.body.data.user_id).toBe('u_1');
+
+    // POST /v1/streak/freeze requires Idempotency-Key header
+    await request(app.getHttpServer())
+      .post('/v1/streak/freeze')
+      .set('Authorization', `Bearer ${userJwt}`)
+      .send({ date: '2026-12-21' })
+      .expect(422)
+      .expect((res) => {
+        expect(res.body.error.code).toBe(ErrorCode.IDEMPOTENCY_KEY_REQUIRED);
+      });
+
+    // GET /v1/streak and GET /v1/profile/me agree on current_streak_days
+    const userStreak = await request(app.getHttpServer())
+      .get('/v1/streak')
+      .set('Authorization', `Bearer ${userJwt}`)
+      .expect(200);
+    expect(userStreak.body.data.current_streak_days).toBe(
+      fullProfileRes.body.data.records.currentStreakDays,
+    );
   });
 });

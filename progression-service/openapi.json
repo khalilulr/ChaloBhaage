@@ -215,10 +215,11 @@
     "/v1/leaderboard": {
       "get": {
         "operationId": "ProgressionController_getLeaderboard",
-        "summary": "Get top N users by rating and caller rank (IDs and tiers only)",
+        "summary": "Get paginated leaderboard by mode (run|walk) and scope (global|distance_10k|city|state|country)",
+        "description": "Returns extended leaderboard response (scope, scopeKey, label, me, items, nextCursor) while preserving backward-compatible entries/caller fields.",
         "parameters": [
           {
-            "name": "type",
+            "name": "mode",
             "required": false,
             "in": "query",
             "schema": {
@@ -231,12 +232,51 @@
             }
           },
           {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Legacy alias for mode",
+            "schema": {
+              "enum": [
+                "run",
+                "walk"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "global",
+              "enum": [
+                "global",
+                "distance_10k",
+                "city",
+                "state",
+                "country"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque keyset pagination cursor from nextCursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "required": false,
             "in": "query",
             "schema": {
               "minimum": 1,
-              "maximum": 100,
+              "maximum": 50,
               "default": 20,
               "type": "number"
             }
@@ -244,10 +284,195 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Leaderboard page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "scope": "city",
+                      "scopeKey": "IN:karnataka:bengaluru",
+                      "label": "City",
+                      "me": {
+                        "rank": 2,
+                        "total": 25,
+                        "elo": 1320,
+                        "delta": 1
+                      },
+                      "items": [
+                        {
+                          "rank": 1,
+                          "userId": "u_01J...",
+                          "displayName": "Riya",
+                          "avatarUrl": null,
+                          "elo": 1410,
+                          "tier": "specialist",
+                          "isMe": false
+                        }
+                      ],
+                      "nextCursor": null,
+                      "type": "run",
+                      "limit": 20,
+                      "entries": [
+                        {
+                          "rank": 1,
+                          "user_id": "u_01J...",
+                          "rating": 1410,
+                          "tier": "specialist"
+                        }
+                      ],
+                      "caller": {
+                        "user_id": "u_01J...",
+                        "rating": 1320,
+                        "tier": "specialist",
+                        "rank": 2
+                      }
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
           },
           "403": {
             "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
+          }
+        },
+        "tags": [
+          "progression"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/streak": {
+      "get": {
+        "operationId": "ProgressionController_getStreak",
+        "summary": "Server-driven Streak screen data (28-day calendar ending today, week summary, freezes inventory & freezable dates)",
+        "parameters": [
+          {
+            "name": "x-trace-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Streak summary, 28-day calendar (oldest first), and freeze inventory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "current_streak_days": 12,
+                      "longest_streak_days": 21,
+                      "week": {
+                        "active_days": 6,
+                        "total_days": 7,
+                        "start_date": "2026-12-21"
+                      },
+                      "timezone": "Asia/Kolkata",
+                      "today": "2026-12-22",
+                      "calendar_leading_offset_days": 2,
+                      "calendar": [
+                        {
+                          "date": "2026-11-25",
+                          "status": "missed",
+                          "can_freeze": false
+                        }
+                      ],
+                      "freezes": {
+                        "available": 2,
+                        "protect_window_days": 7,
+                        "freezable_dates": [
+                          "2026-12-21"
+                        ],
+                        "shop_item_id": "streak_freeze",
+                        "price": 100
+                      },
+                      "legend": [
+                        {
+                          "status": "active",
+                          "label": "Active"
+                        },
+                        {
+                          "status": "missed",
+                          "label": "Missed"
+                        },
+                        {
+                          "status": "freeze",
+                          "label": "Freeze used"
+                        },
+                        {
+                          "status": "rest",
+                          "label": "Rest day"
+                        },
+                        {
+                          "status": "today_pending",
+                          "label": "Today"
+                        },
+                        {
+                          "status": "future",
+                          "label": "Upcoming"
+                        }
+                      ]
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          }
+        },
+        "tags": [
+          "progression"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/streak/timezone": {
+      "patch": {
+        "operationId": "ProgressionController_updateStreakTimezone",
+        "summary": "Update the user IANA timezone used for streak day boundaries",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStreakTimezoneDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated streak view in new timezone."
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
           }
         },
         "tags": [
@@ -263,12 +488,28 @@
     "/v1/streak/freeze": {
       "post": {
         "operationId": "ProgressionController_applyStreakFreeze",
-        "summary": "Apply a streak freeze to a missed UTC day within the last 7 days",
+        "summary": "Use a streak freeze for a missed freezable date in user timezone (idempotent with Idempotency-Key)",
         "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "x-trace-id",
             "required": true,
             "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -286,17 +527,250 @@
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Freeze applied (or idempotent replay returned without consuming a second freeze).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "date": "2026-12-21",
+                      "freezes_remaining": 1,
+                      "freezes_available": 1,
+                      "current_streak_days": 12,
+                      "longest_streak_days": 21,
+                      "current_days": 12,
+                      "longest_days": 21,
+                      "calendar_day": {
+                        "date": "2026-12-21",
+                        "status": "freeze",
+                        "can_freeze": false
+                      },
+                      "replayed": false
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT"
+          },
+          "422": {
+            "description": "NO_FREEZES_AVAILABLE | DATE_NOT_FREEZABLE (details.reason: outside_window | already_protected | not_missed | too_old) | IDEMPOTENCY_KEY_REQUIRED | VALIDATION_FAILED"
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE"
+          }
+        },
+        "tags": [
+          "progression"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/profile/me": {
+      "get": {
+        "operationId": "ProfileController_getMyProfile",
+        "summary": "Get full mobile profile payload (ratings, tier progression, area ranks, records, personal bests, badges, level progress)",
+        "parameters": [
+          {
+            "name": "mode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "run",
+              "enum": [
+                "run",
+                "walk"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full user profile contract",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "user": {
+                        "id": "u_01J...",
+                        "displayName": "Aarav",
+                        "avatarUrl": null,
+                        "isPro": false
+                      },
+                      "ratings": {
+                        "run": {
+                          "elo": 1320,
+                          "tier": {
+                            "id": "pupil",
+                            "name": "Pupil",
+                            "order": 2
+                          },
+                          "nextTier": {
+                            "id": "specialist",
+                            "name": "Specialist",
+                            "minElo": 1300
+                          },
+                          "eloToNextTier": 0,
+                          "tierProgressPct": 100,
+                          "requiresLevelsForNextTier": true,
+                          "requiredLevelForNextTier": 4
+                        },
+                        "walk": {
+                          "elo": 1200,
+                          "tier": {
+                            "id": "newbie",
+                            "name": "Newbie",
+                            "order": 1
+                          },
+                          "nextTier": {
+                            "id": "pupil",
+                            "name": "Pupil",
+                            "minElo": 1100
+                          },
+                          "eloToNextTier": 0,
+                          "tierProgressPct": 100,
+                          "requiresLevelsForNextTier": true,
+                          "requiredLevelForNextTier": 2
+                        }
+                      },
+                      "areaRanks": {
+                        "enabled": true,
+                        "items": [
+                          {
+                            "scope": "city",
+                            "label": "City",
+                            "rank": 4,
+                            "total": 214,
+                            "delta": 2,
+                            "caption": "of 214 runners"
+                          }
+                        ]
+                      },
+                      "records": {
+                        "highestLevelCleared": 2,
+                        "currentLevel": 3,
+                        "levelsClearedCount": 2,
+                        "longestStreakDays": 7,
+                        "currentStreakDays": 3,
+                        "raceWins": 1,
+                        "totalDistanceKm": 42.5
+                      },
+                      "personalBests": [
+                        {
+                          "id": "best_10k",
+                          "label": "Best 10K",
+                          "value": "48:12",
+                          "unit": "time",
+                          "runId": "a_01J..."
+                        }
+                      ],
+                      "badges": {
+                        "earnedCount": 2,
+                        "totalCount": 7,
+                        "featuredLimit": 3,
+                        "featured": [],
+                        "recent": [],
+                        "locked": []
+                      },
+                      "levelProgress": {
+                        "levelId": "level_3",
+                        "order": 3,
+                        "title": "Level 3",
+                        "objective": "3.0 km under 27:00",
+                        "rewardCoins": 50,
+                        "progressPct": 67,
+                        "progressLabel": "2.0 / 3.0 km"
+                      }
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          }
+        },
+        "tags": [
+          "profile"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/profile/area-ranks": {
+      "patch": {
+        "operationId": "ProfileController_updateAreaRanks",
+        "summary": "Enable or disable area-ranks consent and update approximate area (city, state, country ISO)",
+        "description": "Stores approximate city/state/country only (no GPS coordinates). Disabling removes stored area and excludes the user from area leaderboards immediately.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAreaRanksDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated consent, areaRanks, and full profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "enabled": true,
+                      "area": {
+                        "city": "Bengaluru",
+                        "state": "Karnataka",
+                        "country": "IN"
+                      },
+                      "areaRanks": {
+                        "enabled": true,
+                        "items": []
+                      },
+                      "profile": {}
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
           },
           "403": {
             "description": "ACCOUNT_REQUIRED"
           },
           "422": {
-            "description": "NO_FREEZES_AVAILABLE | VALIDATION_FAILED"
+            "description": "VALIDATION_FAILED"
           }
         },
         "tags": [
-          "progression"
+          "profile"
         ],
         "security": [
           {
@@ -361,17 +835,96 @@
           "badge_ids"
         ]
       },
+      "UpdateStreakTimezoneDto": {
+        "type": "object",
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata",
+            "description": "IANA timezone identifier"
+          }
+        },
+        "required": [
+          "timezone"
+        ]
+      },
       "StreakFreezeDto": {
         "type": "object",
         "properties": {
           "date": {
             "type": "string",
-            "example": "2026-12-09",
-            "description": "Missed UTC date in YYYY-MM-DD format"
+            "example": "2026-12-21",
+            "description": "Missed date in user timezone (YYYY-MM-DD)"
           }
         },
         "required": [
           "date"
+        ]
+      },
+      "AreaInputDto": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Bengaluru"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Karnataka"
+          },
+          "country": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2,
+            "example": "IN",
+            "description": "ISO 3166-1 alpha-2 country code"
+          }
+        },
+        "required": [
+          "city",
+          "state",
+          "country"
+        ]
+      },
+      "UpdateAreaRanksDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "area": {
+            "nullable": true,
+            "description": "Required when enabling unless a stored area already exists; omitted/null when disabling.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AreaInputDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "RevokeActivityDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "example": "act_01J..."
+          },
+          "user_id": {
+            "type": "string",
+            "example": "usr_01J..."
+          }
+        },
+        "required": [
+          "activity_id"
         ]
       }
     }
