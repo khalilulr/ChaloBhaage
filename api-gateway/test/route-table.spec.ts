@@ -61,6 +61,8 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
     path: '/v1/shop/owned/theme_dusk/equip',
   },
   'wallet-shop': { method: 'POST', path: '/v1/shop/buy' },
+  'room-config': { method: 'GET', path: '/v1/rooms/config' },
+  'room-lookup': { method: 'GET', path: '/v1/rooms/lookup' },
   'room-by-code': { method: 'GET', path: '/v1/rooms/by-code/ABCD12' },
   'room-join': { method: 'POST', path: '/v1/rooms/ABCD12/join' },
   'room-other': { method: 'POST', path: '/v1/rooms' },
