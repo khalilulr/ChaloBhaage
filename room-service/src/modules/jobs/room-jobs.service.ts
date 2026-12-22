@@ -1,13 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
-import { AppConfig } from '../../common/config/app.config';
+import { RoomConfigService } from '../../common/config/room-config.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
+import { RoomsService } from '../rooms/rooms.service';
 
 export interface RoomPurgeJobResult {
   skipped: boolean;
   deletedRooms: number;
+}
+
+export interface IdleLobbyCloseResult {
+  skipped: boolean;
+  closedRooms: number;
 }
 
 export interface ProcessedEventsCleanupResult {
@@ -25,12 +31,34 @@ export class RoomJobsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly txHelper: TransactionHelper,
-    private readonly config: AppConfig,
+    private readonly roomConfigService: RoomConfigService,
+    private readonly roomsService: RoomsService,
   ) {}
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async runIdleLobbyCloseJob(now = new Date(), batchSize = 100): Promise<IdleLobbyCloseResult> {
+    if (process.env['SKIP_DB_CONNECT'] === 'true') {
+      return { skipped: true, closedRooms: 0 };
+    }
+
+    const acquired = await this.txHelper.runInTransaction(async (tx) =>
+      this.tryAcquireAdvisoryLock(tx, 'room:job:close_idle_lobbies'),
+    );
+    if (!acquired) {
+      return { skipped: true, closedRooms: 0 };
+    }
+
+    const closedRooms = await this.roomsService.closeIdleLobbies(now, batchSize);
+    if (closedRooms > 0) {
+      this.logger.log({ closed_rooms: closedRooms }, 'Closed idle lobby rooms');
+    }
+    return { skipped: false, closedRooms };
+  }
 
   @Cron(CronExpression.EVERY_DAY_AT_2AM)
   async runRoomPurgeJob(now = new Date(), batchSize = 100): Promise<RoomPurgeJobResult> {
-    const cutoff = new Date(now.getTime() - this.config.roomRetentionDays * MS_PER_DAY);
+    const cfg = await this.roomConfigService.getSettings();
+    const cutoff = new Date(now.getTime() - cfg.finished_retention_days * MS_PER_DAY);
     const limit = Math.max(1, batchSize);
 
     return this.txHelper.runInTransaction(async (tx) => {
@@ -46,6 +74,7 @@ export class RoomJobsService {
           WHERE "id" IN (
             SELECT "id" FROM "rooms"
             WHERE "created_at" < ${cutoff}
+              AND ("status" IN ('finished', 'cancelled') OR "closed_at" IS NOT NULL)
             ORDER BY "created_at" ASC
             LIMIT ${limit}
           )

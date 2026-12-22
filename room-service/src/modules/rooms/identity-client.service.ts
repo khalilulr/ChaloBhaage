@@ -16,6 +16,21 @@ interface IdentityGuestResponseBody {
   access_token?: unknown;
 }
 
+interface IdentityPublicUserResponse {
+  data?: {
+    user?: {
+      display_name?: unknown;
+      displayName?: unknown;
+      name?: unknown;
+    } | null;
+  };
+  user?: {
+    display_name?: unknown;
+    displayName?: unknown;
+    name?: unknown;
+  } | null;
+}
+
 @Injectable()
 export class IdentityClientService {
   private readonly logger = new Logger(IdentityClientService.name);
@@ -62,5 +77,31 @@ export class IdentityClientService {
     }
 
     return { guestId, accessToken };
+  }
+
+  async getUserDisplayName(userId: string): Promise<string | null> {
+    const url = `${this.config.identityUrl}/internal/users/${encodeURIComponent(userId)}`;
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'x-internal-token': this.config.internalApiToken,
+        },
+        signal: AbortSignal.timeout(this.config.identityTimeoutMs),
+      });
+      if (!res.ok) {
+        return null;
+      }
+      const body = (await res.json()) as IdentityPublicUserResponse;
+      const user = body.data?.user ?? body.user;
+      if (!user) return null;
+      const candidate = user.display_name ?? user.displayName ?? user.name;
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 }
