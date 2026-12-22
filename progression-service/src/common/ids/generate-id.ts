@@ -11,3 +11,7 @@ export function generateRatingEventId(): string {
 export function generateEventId(): string {
   return `ev_${ulid()}`;
 }
+
+export function generateStreakFreezeUseId(): string {
+  return `sfu_${ulid()}`;
+}

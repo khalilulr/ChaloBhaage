@@ -172,6 +172,61 @@ export class WalletClient {
     return { outcome: 'failed', status: response.status, reason };
   }
 
+  async getConsumableInventory(params: {
+    item_id: string;
+    owner_id?: string;
+    trace_id?: string;
+  }): Promise<
+    | {
+        ok: true;
+        shop_item_id: string;
+        price: number;
+        is_active: boolean;
+        available: number;
+      }
+    | { ok: false; reason: string }
+  > {
+    const query = params.owner_id ? `?owner_id=${encodeURIComponent(params.owner_id)}` : '';
+    const url = `${this.config.walletServiceUrl}/internal/consumables/${encodeURIComponent(params.item_id)}/inventory${query}`;
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-Internal-Token': this.config.walletToken,
+          ...(params.trace_id ? { 'X-Trace-Id': params.trace_id } : {}),
+        },
+        signal: AbortSignal.timeout(this.config.httpClientTimeoutMs),
+      });
+      if (!response.ok) {
+        return { ok: false, reason: `Wallet inventory HTTP ${response.status}` };
+      }
+      const body = (await response.json()) as {
+        data?: {
+          shop_item_id?: string;
+          price?: number;
+          is_active?: boolean;
+          available?: number;
+        };
+      };
+      const payload = body?.data;
+      if (typeof payload?.shop_item_id !== 'string' || typeof payload?.price !== 'number') {
+        return { ok: false, reason: 'Malformed wallet inventory response' };
+      }
+      return {
+        ok: true,
+        shop_item_id: payload.shop_item_id,
+        price: Number(payload.price),
+        is_active: Boolean(payload.is_active),
+        available: Number(payload.available ?? 0),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn({ item_id: params.item_id, err: msg }, 'Wallet inventory lookup failed');
+      return { ok: false, reason: msg };
+    }
+  }
+
   async useConsumable(params: {
     owner_id: string;
     item_id: string;
@@ -181,7 +236,10 @@ export class WalletClient {
     reason?: string;
     trace_id?: string;
   }): Promise<
-    { outcome: 'ok'; remaining_quantity: number } | { outcome: 'failed'; reason: string }
+    | { outcome: 'ok'; usage_id: string; remaining_quantity: number; replayed: boolean }
+    | { outcome: 'insufficient_consumables' }
+    | { outcome: 'rejected'; status: number; code?: string; message: string }
+    | { outcome: 'unavailable'; reason: string }
   > {
     const url = `${this.config.walletServiceUrl}/internal/consumables/use`;
     let response: Response;
@@ -211,25 +269,76 @@ export class WalletClient {
         { owner_id: params.owner_id, item_id: params.item_id, err: msg },
         'Wallet consumable use HTTP call failed',
       );
-      return { outcome: 'failed', reason: msg };
+      return { outcome: 'unavailable', reason: msg };
+    }
+
+    let parsed: {
+      data?: { usage_id?: string; remaining_quantity?: number; replayed?: boolean };
+      error?: { code?: string; message?: string } | null;
+    } | null = null;
+    try {
+      parsed = (await response.json()) as {
+        data?: { usage_id?: string; remaining_quantity?: number; replayed?: boolean };
+        error?: { code?: string; message?: string } | null;
+      };
+    } catch {
+      parsed = null;
     }
 
     if (response.ok) {
-      let remaining = 0;
-      try {
-        const body = (await response.json()) as { data?: { remaining_quantity?: number } };
-        remaining = Number(body?.data?.remaining_quantity ?? 0);
-      } catch {
-        remaining = 0;
-      }
-      return { outcome: 'ok', remaining_quantity: remaining };
+      return {
+        outcome: 'ok',
+        usage_id: parsed?.data?.usage_id ?? '',
+        remaining_quantity: Number(parsed?.data?.remaining_quantity ?? 0),
+        replayed: Boolean(parsed?.data?.replayed),
+      };
     }
 
-    const reason = `Wallet consumable use HTTP ${response.status}`;
+    const code = parsed?.error?.code;
+    const message = parsed?.error?.message ?? `Wallet consumable use HTTP ${response.status}`;
+    if (code === 'INSUFFICIENT_CONSUMABLES') {
+      return { outcome: 'insufficient_consumables' };
+    }
+    if (response.status >= 500 || response.status === 429) {
+      return { outcome: 'unavailable', reason: message };
+    }
     this.logger.warn(
-      { owner_id: params.owner_id, item_id: params.item_id, status: response.status },
-      reason,
+      { owner_id: params.owner_id, item_id: params.item_id, status: response.status, code },
+      message,
     );
-    return { outcome: 'failed', reason };
+    return { outcome: 'rejected', status: response.status, code, message };
+  }
+
+  async releaseConsumable(params: {
+    idempotency_key: string;
+    reason?: string;
+    trace_id?: string;
+  }): Promise<{ ok: boolean }> {
+    const url = `${this.config.walletServiceUrl}/internal/consumables/release`;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Internal-Token': this.config.walletToken,
+          'Idempotency-Key': params.idempotency_key,
+          ...(params.trace_id ? { 'X-Trace-Id': params.trace_id } : {}),
+        },
+        body: JSON.stringify({
+          idempotency_key: params.idempotency_key,
+          reason: params.reason ?? 'progression_tx_rollback',
+        }),
+        signal: AbortSignal.timeout(this.config.httpClientTimeoutMs),
+      });
+      return { ok: response.ok };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        { idempotency_key: params.idempotency_key, err: msg },
+        'Compensating consumable release call failed',
+      );
+      return { ok: false };
+    }
   }
 }

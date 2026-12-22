@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ConfigCacheService } from '../../common/config/config-cache.service';
 import { AppException } from '../../common/errors/app.exception';
@@ -13,6 +13,7 @@ import {
 } from '../../domain';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ContractValidatorService } from '../events/contract-validator.service';
+import { ProgressionService } from '../progression/progression.service';
 import { AccessCacheService, VerificationUnavailableError } from './access-cache.service';
 
 export interface ActivityVerifiedInput {
@@ -33,9 +34,13 @@ export class LevelsService {
     private readonly configCache: ConfigCacheService,
     private readonly accessCache: AccessCacheService,
     private readonly contracts: ContractValidatorService,
+    @Optional() private readonly progressionService?: ProgressionService,
   ) {}
 
-  async getLevelsView(userId: string, now = new Date()): Promise<LevelsViewResult> {
+  async getLevelsView(
+    userId: string,
+    now = new Date(),
+  ): Promise<LevelsViewResult & { current_streak_days: number; longest_streak_days: number }> {
     let blocked: boolean;
     try {
       const access = await this.accessCache.checkLevelAccess(userId, undefined, now);
@@ -47,23 +52,36 @@ export class LevelsService {
       throw err;
     }
 
-    const [isPremium, userLevel, records] = await Promise.all([
+    const [isPremium, userLevel, records, stats, streakHeader] = await Promise.all([
       this.accessCache.isPremium(userId, undefined, now),
       this.prisma.userLevel.findUnique({ where: { user_id: userId } }),
       this.prisma.levelRecord.findMany({
         where: { user_id: userId },
         select: { level_number: true, state: true },
       }),
+      this.prisma.userStats?.findUnique
+        ? this.prisma.userStats.findUnique({ where: { user_id: userId } })
+        : Promise.resolve(null),
+      this.progressionService
+        ? this.progressionService.getStreakHeader(userId, now)
+        : Promise.resolve({ current_streak_days: 0, longest_streak_days: 0 }),
     ]);
 
     const snapshot = this.configCache.getSnapshot();
-    return evaluateLevelsView({
+    const view = evaluateLevelsView({
       currentLevel: userLevel?.current_level ?? 1,
       records,
       config: snapshot,
       isPremium,
       isBlocked: blocked,
+      longestRunM: stats?.longest_run_m ?? 0,
     });
+
+    return {
+      ...view,
+      current_streak_days: streakHeader.current_streak_days,
+      longest_streak_days: streakHeader.longest_streak_days,
+    };
   }
 
   async handleActivityVerifiedInTx(

@@ -6,6 +6,7 @@ import addFormats from 'ajv-formats';
 
 export const CONTRACT_EVENTS = [
   'activity.verified',
+  'appeal.resolved',
   'race.finished',
   'premium.changed',
   'user.levels_blocked.changed',

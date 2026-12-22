@@ -100,9 +100,14 @@ export class SubjectPurgeService {
       await tx.rating.deleteMany({ where: { user_id: subjectId } });
       await tx.userStats.deleteMany({ where: { user_id: subjectId } });
       await tx.streak.deleteMany({ where: { user_id: subjectId } });
+      await tx.streakFreezeUse?.deleteMany?.({ where: { user_id: subjectId } });
+      await tx.activityDaySource?.deleteMany?.({ where: { user_id: subjectId } });
       await tx.userLevel.deleteMany({ where: { user_id: subjectId } });
       await tx.premiumCache.deleteMany({ where: { user_id: subjectId } });
       await tx.levelsBlockCache.deleteMany({ where: { user_id: subjectId } });
+      await tx.leaderboardRanking?.deleteMany?.({ where: { user_id: subjectId } });
+      await tx.areaRankSnapshot?.deleteMany?.({ where: { user_id: subjectId } });
+      await tx.userArea?.deleteMany?.({ where: { user_id: subjectId } });
     });
 
     return {
