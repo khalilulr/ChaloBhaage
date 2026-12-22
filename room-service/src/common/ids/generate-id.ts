@@ -12,6 +12,14 @@ export function generateEventId(): string {
   return `ev_${ulid()}`;
 }
 
+export function generateRoomEventId(): string {
+  return `re_${ulid()}`;
+}
+
+export function generateNoticeAcceptanceId(): string {
+  return `rna_${ulid()}`;
+}
+
 export function generateGuestDeviceId(): string {
   return `room-guest-${ulid()}`;
 }

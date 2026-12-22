@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AppConfigModule } from './common/config/app-config.module';
+import { RoomConfigModule } from './common/config/room-config.service';
 import { GuardsModule } from './common/guards/guards.module';
 import { LoggerModule } from './common/logger/logger.module';
 import { MetricsModule } from './common/metrics/metrics.module';
@@ -19,6 +20,7 @@ import { RedisModule } from './redis/redis.module';
     MetricsModule,
     GuardsModule,
     PrismaModule,
+    RoomConfigModule,
     RedisModule,
     ScheduleModule.forRoot(),
     HealthModule,

@@ -25,18 +25,54 @@ export const ROOM_PALETTE = [
   '#4361EE',
 ] as const;
 
+export const ROOM_COLOR_KEYS = [
+  'crimson',
+  'teal',
+  'amber',
+  'navy',
+  'tangerine',
+  'steel',
+  'violet',
+  'azure',
+  'flame',
+  'magenta',
+  'mint',
+  'cyan',
+  'midnight',
+  'rose',
+  'gold',
+  'plum',
+  'sky',
+  'lime',
+  'fuchsia',
+  'indigo',
+] as const;
+
+export function colorKeyForColor(color: string): string {
+  const idx = ROOM_PALETTE.findIndex((c) => c.toUpperCase() === color.trim().toUpperCase());
+  return idx >= 0 ? ROOM_COLOR_KEYS[idx] : ROOM_COLOR_KEYS[0];
+}
+
+export function extractInitial(displayName: string): string {
+  const trimmed = normalizeMemberName(displayName);
+  if (!trimmed) return '?';
+  return Array.from(trimmed)[0].toUpperCase();
+}
+
 export function normalizeMemberName(raw: string): string {
   return raw.trim();
 }
 
 export function validateMemberName(
   raw: string,
+  minLen = MEMBER_NAME_MIN_LEN,
+  maxLen = MEMBER_NAME_MAX_LEN,
 ): { valid: true; name: string } | { valid: false; reason: string } {
   const name = normalizeMemberName(raw);
-  if (name.length < MEMBER_NAME_MIN_LEN || name.length > MEMBER_NAME_MAX_LEN) {
+  if (name.length < minLen || name.length > maxLen) {
     return {
       valid: false,
-      reason: `Name must be between ${MEMBER_NAME_MIN_LEN} and ${MEMBER_NAME_MAX_LEN} characters.`,
+      reason: `Name must be between ${minLen} and ${maxLen} characters.`,
     };
   }
   if (/[\r\n\t\0]/.test(name)) {

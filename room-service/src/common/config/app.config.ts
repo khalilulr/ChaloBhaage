@@ -52,6 +52,22 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
     }
   }
 
+  if (
+    typeof config.ROOM_NOTICE_VERSION === 'string' &&
+    config.ROOM_NOTICE_VERSION.trim().length > 0
+  ) {
+    config.__EXPLICIT_NOTICE_VERSION = 'true';
+  }
+  if (typeof config.DISCONNECT_HOLD_S === 'string' && config.DISCONNECT_HOLD_S.trim().length > 0) {
+    config.__EXPLICIT_DISCONNECT_HOLD_S = 'true';
+  }
+  if (
+    typeof config.ROOM_RETENTION_DAYS === 'string' &&
+    config.ROOM_RETENTION_DAYS.trim().length > 0
+  ) {
+    config.__EXPLICIT_ROOM_RETENTION_DAYS = 'true';
+  }
+
   for (const [key, fallback, min, max] of NUMERIC_BOUNDS) {
     const raw = config[key];
     if (raw === undefined || raw === '') {
@@ -137,6 +153,36 @@ export class AppConfig {
 
   get roomNoticeVersion(): string {
     return this.config.get<string>('ROOM_NOTICE_VERSION', '1');
+  }
+
+  get explicitRoomNoticeVersion(): string | null {
+    if (this.config.get<string>('__EXPLICIT_NOTICE_VERSION') !== 'true') {
+      return null;
+    }
+    const raw = this.config.get<string>('ROOM_NOTICE_VERSION', '').trim();
+    return raw.length > 0 ? raw : null;
+  }
+
+  get explicitRoomNoticeLines(): string[] | null {
+    const raw = this.config.get<string>('ROOM_NOTICE_LINES');
+    if (!raw || raw.trim().length === 0) {
+      return null;
+    }
+    return this.roomNoticeLines;
+  }
+
+  get explicitDisconnectHoldS(): number | null {
+    if (this.config.get<string>('__EXPLICIT_DISCONNECT_HOLD_S') !== 'true') {
+      return null;
+    }
+    return this.disconnectHoldS;
+  }
+
+  get explicitRoomRetentionDays(): number | null {
+    if (this.config.get<string>('__EXPLICIT_ROOM_RETENTION_DAYS') !== 'true') {
+      return null;
+    }
+    return this.roomRetentionDays;
   }
 
   get roomNoticeLines(): string[] {
