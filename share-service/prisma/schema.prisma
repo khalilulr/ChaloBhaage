@@ -12,19 +12,64 @@ datasource db {
 }
 
 model Share {
-  id         String    @id
-  token      String    @unique
-  owner_id   String
-  kind       String
-  ref_id     String
-  include    Json
-  theme      String    @default("default")
-  image_key  String
-  revoked_at DateTime? @db.Timestamptz(6)
-  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  id              String    @id
+  token           String    @unique
+  owner_id        String
+  kind            String
+  ref_id          String
+  include         Json
+  theme           String    @default("default")
+  theme_id        String    @default("chalk")
+  theme_colors    Json      @default("{}")
+  options         Json      @default("{}")
+  status          String    @default("active")
+  title           String    @default("ChaloBhaage Run")
+  date_label      String    @default("")
+  distance_label  String    @default("0.00 KM")
+  route_preview   Json      @default("{\"points\":[]}")
+  image_key       String
+  idempotency_key String?
+  request_hash    String?
+  dedupe_key      String?
+  expires_at      DateTime? @db.Timestamptz(6)
+  disabled_at     DateTime? @db.Timestamptz(6)
+  disabled_reason String?
+  revoked_at      DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
   @@index([owner_id, created_at(sort: Desc), id(sort: Desc)], map: "shares_owner_created_idx")
+  @@index([kind, ref_id], map: "shares_kind_ref_idx")
   @@map("shares")
+}
+
+model ShareTheme {
+  id           String   @id
+  name         String
+  shop_item_id String?
+  colors       Json
+  is_active    Boolean  @default(true)
+  sort_order   Int      @default(0)
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([is_active, sort_order, id], map: "share_themes_active_sort_idx")
+  @@map("share_themes")
+}
+
+model ShareConfig {
+  id                 Int      @id @default(1)
+  route_trim_m       Float    @default(150)
+  route_jitter_ratio Float    @default(0.03)
+  route_max_points   Int      @default(48)
+  expires_after_days Int?
+  toggles            Json
+  card_width         Int      @default(1080)
+  card_height        Int      @default(1350)
+  public_base_url    String?
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@map("share_configs")
 }
 
 model Outbox {
