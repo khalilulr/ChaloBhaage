@@ -671,15 +671,19 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
     );
   });
 
-  it('(g) 0003 migration up, down, and re-up preserves schema integrity and seeds shop_items', async () => {
+  it('(g) 0003 and 0004 migrations up, down, and re-up preserve schema integrity and seed shop_items', async () => {
     const baseUri = container.getConnectionUri();
     const migUrl = baseUri.replace(/\/[^/?]+(\?|$)/, '/wallet_mig_verify$1');
     const serviceRoot = path.resolve(__dirname, '..');
     const prismaCli = path.join(serviceRoot, 'node_modules/prisma/build/index.js');
     const schemaPath = path.join(serviceRoot, 'prisma/schema.prisma');
-    const downPath = path.join(
+    const down0003Path = path.join(
       serviceRoot,
       'prisma/migrations/0003_shop_catalogue_ledger_status_and_equip/down.sql',
+    );
+    const down0004Path = path.join(
+      serviceRoot,
+      'prisma/migrations/0004_consumable_usage_revert/down.sql',
     );
 
     await prisma.$executeRawUnsafe('DROP DATABASE IF EXISTS "wallet_mig_verify"');
@@ -687,7 +691,7 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
 
     const { PrismaClient } = await import('@prisma/client');
     try {
-      // 1. Migrate up (0001 -> 0002 -> 0003)
+      // 1. Migrate up (0001 -> 0002 -> 0003 -> 0004)
       execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
         cwd: serviceRoot,
         env: { ...process.env, DATABASE_URL: migUrl },
@@ -703,10 +707,24 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
         });
         expect(seeded.map((r) => r.id)).toEqual(['theme_dusk', 'route_amber', 'streak_freeze']);
 
-        // 2. Execute down.sql and remove 0003 from _prisma_migrations
+        // 2. Execute 0004 down.sql then 0003 down.sql and remove both from _prisma_migrations
         execFileSync(
           process.execPath,
-          [prismaCli, 'db', 'execute', '--file', downPath, '--schema', schemaPath],
+          [prismaCli, 'db', 'execute', '--file', down0004Path, '--schema', schemaPath],
+          {
+            cwd: serviceRoot,
+            env: { ...process.env, DATABASE_URL: migUrl },
+            stdio: 'pipe',
+          },
+        );
+        const colBefore0003Down = await migPrisma.$queryRawUnsafe<Array<{ column_name: string }>>(
+          `SELECT column_name FROM information_schema.columns WHERE table_name = 'consumable_usages' AND column_name = 'reverted_at'`,
+        );
+        expect(colBefore0003Down).toEqual([]);
+
+        execFileSync(
+          process.execPath,
+          [prismaCli, 'db', 'execute', '--file', down0003Path, '--schema', schemaPath],
           {
             cwd: serviceRoot,
             env: { ...process.env, DATABASE_URL: migUrl },
@@ -714,7 +732,7 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
           },
         );
         await migPrisma.$executeRawUnsafe(
-          `DELETE FROM "_prisma_migrations" WHERE "migration_name" = '0003_shop_catalogue_ledger_status_and_equip'`,
+          `DELETE FROM "_prisma_migrations" WHERE "migration_name" IN ('0003_shop_catalogue_ledger_status_and_equip', '0004_consumable_usage_revert')`,
         );
 
         const shopTableCheck = await migPrisma.$queryRawUnsafe<Array<{ regclass: string | null }>>(
@@ -725,7 +743,7 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
         await migPrisma.$disconnect();
       }
 
-      // 3. Re-up 0003 cleanly
+      // 3. Re-up 0003 and 0004 cleanly
       execFileSync(process.execPath, [prismaCli, 'migrate', 'deploy'], {
         cwd: serviceRoot,
         env: { ...process.env, DATABASE_URL: migUrl },
@@ -740,6 +758,10 @@ describe('Wallet Persistence Integration (PostgreSQL)', () => {
           select: { id: true },
         });
         expect(reseeded.map((r) => r.id)).toEqual(['theme_dusk', 'route_amber', 'streak_freeze']);
+        const colAfterReup = await reupPrisma.$queryRawUnsafe<Array<{ column_name: string }>>(
+          `SELECT column_name FROM information_schema.columns WHERE table_name = 'consumable_usages' AND column_name = 'reverted_at'`,
+        );
+        expect(colAfterReup.map((r) => r.column_name)).toEqual(['reverted_at']);
       } finally {
         await reupPrisma.$disconnect();
       }

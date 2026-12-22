@@ -895,6 +895,18 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
         expect(res.body.error.code).toBe(ErrorCode.ITEM_NOT_EQUIPPABLE);
       });
 
+    const invBeforeUse = await request(server)
+      .get('/internal/consumables/streak_freeze/inventory?owner_id=u_pro')
+      .set('X-Internal-Token', internalToken)
+      .expect(200);
+    expect(invBeforeUse.body.data).toMatchObject({
+      shop_item_id: 'streak_freeze',
+      price: 100,
+      is_active: true,
+      is_consumable: true,
+      available: 2,
+    });
+
     const useRes = await request(server)
       .post('/internal/consumables/use')
       .set('X-Internal-Token', internalToken)
@@ -902,6 +914,37 @@ describe('Wallet HTTP API & Jobs Integration (PostgreSQL)', () => {
       .send({ owner_id: 'u_pro', item_id: 'streak_freeze', quantity: 1, ref_id: '2026-12-18' })
       .expect(200);
     expect(useRes.body.data.remaining_quantity).toBe(1);
+
+    // Compensating release restores quantity cleanly on /internal/consumables/.../inventory and /v1/shop/owned
+    const relRes = await request(server)
+      .post('/internal/consumables/release')
+      .set('X-Internal-Token', internalToken)
+      .send({ idempotency_key: 'use-sf-1', reason: 'progression_tx_rollback' })
+      .expect(200);
+    expect(relRes.body.data).toMatchObject({
+      released: true,
+      replayed: false,
+      remaining_quantity: 2,
+    });
+
+    const ownedAfterRelease = await request(server)
+      .get('/v1/shop/owned')
+      .set('Authorization', `Bearer ${tokenPro}`)
+      .expect(200);
+    expect(
+      ownedAfterRelease.body.data.items.find(
+        (i: { item_id: string }) => i.item_id === 'streak_freeze',
+      )?.quantity,
+    ).toBe(2);
+
+    // Re-consuming with a new key decrements back to 1
+    const useAgain = await request(server)
+      .post('/internal/consumables/use')
+      .set('X-Internal-Token', internalToken)
+      .set('Idempotency-Key', 'use-sf-2')
+      .send({ owner_id: 'u_pro', item_id: 'streak_freeze', quantity: 1, ref_id: '2026-12-18' })
+      .expect(200);
+    expect(useAgain.body.data.remaining_quantity).toBe(1);
 
     // Admin repricing + deactivating keeps owned item for Pro & leaves past prices intact
     await request(server)

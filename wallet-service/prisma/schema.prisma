@@ -97,14 +97,15 @@ model ShopItem {
 }
 
 model ConsumableUsage {
-  id              String   @id
+  id              String    @id
   owner_id        String
   item_id         String
-  quantity        Int      @default(1)
+  quantity        Int       @default(1)
   ref_id          String?
-  idempotency_key String   @unique
-  reason          String   @default("used")
-  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  idempotency_key String    @unique
+  reason          String    @default("used")
+  reverted_at     DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
 
   item ShopItem @relation(fields: [item_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 

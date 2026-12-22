@@ -90,9 +90,11 @@ describe('ShopService & ShopController', () => {
       },
       consumableUsage: {
         findUnique: jest.fn(),
+        findUniqueOrThrow: jest.fn(),
         aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: 0 } }),
         groupBy: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
+        update: jest.fn(),
       },
       userEquipped: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -417,5 +419,74 @@ describe('ShopService & ShopController', () => {
         equippable: true,
       },
     ]);
+  });
+
+  it('reports consumable inventory and supports idempotent compensating release', async () => {
+    const { prisma, service } = setup();
+    prisma.purchase.count.mockResolvedValue(2);
+    prisma.consumableUsage.aggregate.mockResolvedValue({ _sum: { quantity: 1 } });
+
+    const inv = await service.getConsumableInventory('streak_freeze', 'u_1');
+    expect(inv).toEqual({
+      shop_item_id: 'streak_freeze',
+      price: 100,
+      is_active: true,
+      is_consumable: true,
+      available: 1,
+    });
+
+    // Release unknown key -> no-op
+    prisma.consumableUsage.findUnique.mockResolvedValueOnce(null);
+    await expect(service.releaseConsumable({ idempotency_key: 'missing' })).resolves.toEqual({
+      released: false,
+      replayed: false,
+      usage_id: null,
+      remaining_quantity: null,
+    });
+
+    // Release existing non-reverted usage -> sets reverted_at and updates remaining
+    const usageRow = {
+      id: 'cu_1',
+      owner_id: 'u_1',
+      item_id: 'streak_freeze',
+      quantity: 1,
+      idempotency_key: 'freeze:u_1:k1',
+      reason: 'streak_freeze_day',
+      reverted_at: null as Date | null,
+      created_at: now,
+    };
+    prisma.consumableUsage.findUnique.mockResolvedValueOnce(usageRow);
+    prisma.consumableUsage.findUniqueOrThrow.mockResolvedValueOnce(usageRow);
+    prisma.consumableUsage.aggregate.mockResolvedValueOnce({ _sum: { quantity: 0 } });
+    const released = await service.releaseConsumable({
+      idempotency_key: 'freeze:u_1:k1',
+      reason: 'progression_tx_rollback',
+    });
+    expect(released).toEqual({
+      released: true,
+      replayed: false,
+      usage_id: 'cu_1',
+      remaining_quantity: 2,
+    });
+    expect(prisma.consumableUsage.update).toHaveBeenCalledWith({
+      where: { id: 'cu_1' },
+      data: {
+        reverted_at: expect.any(Date),
+        reason: 'progression_tx_rollback',
+      },
+    });
+
+    // Replaying release on already-reverted row is idempotent
+    const revertedRow = { ...usageRow, reverted_at: now };
+    prisma.consumableUsage.findUnique.mockResolvedValueOnce(revertedRow);
+    prisma.consumableUsage.findUniqueOrThrow.mockResolvedValueOnce(revertedRow);
+    prisma.consumableUsage.aggregate.mockResolvedValueOnce({ _sum: { quantity: 0 } });
+    const replayed = await service.releaseConsumable({ idempotency_key: 'freeze:u_1:k1' });
+    expect(replayed).toEqual({
+      released: true,
+      replayed: true,
+      usage_id: 'cu_1',
+      remaining_quantity: 2,
+    });
   });
 });

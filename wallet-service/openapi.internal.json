@@ -510,6 +510,62 @@
         ]
       }
     },
+    "/internal/consumables/{item_id}/inventory": {
+      "get": {
+        "operationId": "InternalShopController_getInventory",
+        "summary": "Read authoritative consumable price and remaining quantity for an owner",
+        "parameters": [
+          {
+            "name": "item_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner_id",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Shop item price, active flag, and owner remaining inventory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "shop_item_id": "streak_freeze",
+                      "price": 100,
+                      "is_active": true,
+                      "is_consumable": true,
+                      "available": 2
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ITEM_NOT_FOUND."
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
     "/internal/consumables/use": {
       "post": {
         "operationId": "InternalShopController_useConsumable",
@@ -565,6 +621,53 @@
           },
           "409": {
             "description": "INSUFFICIENT_CONSUMABLES or IDEMPOTENCY_CONFLICT."
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/consumables/release": {
+      "post": {
+        "operationId": "InternalShopController_releaseConsumable",
+        "summary": "Compensating rollback of a previous consumable use by idempotency_key",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseConsumableDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Usage marked reverted (idempotent)."
           }
         },
         "tags": [
@@ -919,6 +1022,19 @@
         "required": [
           "owner_id"
         ]
+      },
+      "ReleaseConsumableDto": {
+        "type": "object",
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "example": "streak_freeze:usr_123:2026-12-21"
+          },
+          "reason": {
+            "type": "string",
+            "example": "progression_tx_failed"
+          }
+        }
       }
     }
   }

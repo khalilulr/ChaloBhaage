@@ -779,6 +779,19 @@
         "required": [
           "owner_id"
         ]
+      },
+      "ReleaseConsumableDto": {
+        "type": "object",
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "example": "streak_freeze:usr_123:2026-12-21"
+          },
+          "reason": {
+            "type": "string",
+            "example": "progression_tx_failed"
+          }
+        }
       }
     }
   }

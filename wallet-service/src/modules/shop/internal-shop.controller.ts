@@ -1,8 +1,19 @@
-import { Body, Controller, Headers, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { AppException } from '../../common/errors/app.exception';
 import { InternalTokenGuard } from '../../common/guards/internal-token.guard';
-import { UseConsumableDto } from './dto/shop.dto';
+import { ReleaseConsumableDto, UseConsumableDto } from './dto/shop.dto';
 import { ShopService } from './shop.service';
 
 @ApiTags('internal')
@@ -11,6 +22,31 @@ import { ShopService } from './shop.service';
 @Controller('internal/consumables')
 export class InternalShopController {
   constructor(private readonly shopService: ShopService) {}
+
+  @Get(':item_id/inventory')
+  @ApiOperation({
+    summary: 'Read authoritative consumable price and remaining quantity for an owner',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Shop item price, active flag, and owner remaining inventory.',
+    schema: {
+      example: {
+        data: {
+          shop_item_id: 'streak_freeze',
+          price: 100,
+          is_active: true,
+          is_consumable: true,
+          available: 2,
+        },
+        error: null,
+      },
+    },
+  })
+  @ApiResponse({ status: 404, description: 'ITEM_NOT_FOUND.' })
+  async getInventory(@Param('item_id') itemId: string, @Query('owner_id') ownerId?: string) {
+    return this.shopService.getConsumableInventory(itemId, ownerId);
+  }
 
   @Post('use')
   @HttpCode(HttpStatus.OK)
@@ -60,6 +96,29 @@ export class InternalShopController {
       item_id: dto.item_id ?? 'streak_freeze',
       quantity: dto.quantity ?? 1,
       ref_id: dto.ref_id,
+      idempotency_key: key,
+      reason: dto.reason,
+    });
+  }
+
+  @Post('release')
+  @HttpCode(HttpStatus.OK)
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  @ApiOperation({
+    summary: 'Compensating rollback of a previous consumable use by idempotency_key',
+  })
+  @ApiResponse({ status: 200, description: 'Usage marked reverted (idempotent).' })
+  async releaseConsumable(
+    @Body() dto: ReleaseConsumableDto,
+    @Headers('idempotency-key') idempotencyHeader?: string,
+  ) {
+    const h = typeof idempotencyHeader === 'string' ? idempotencyHeader.trim() : '';
+    const b = typeof dto.idempotency_key === 'string' ? dto.idempotency_key.trim() : '';
+    const key = h || b;
+    if (!key) {
+      throw AppException.idempotencyKeyRequired();
+    }
+    return this.shopService.releaseConsumable({
       idempotency_key: key,
       reason: dto.reason,
     });

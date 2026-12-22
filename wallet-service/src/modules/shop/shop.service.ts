@@ -493,7 +493,7 @@ export class ShopService {
       }),
       client.consumableUsage.groupBy({
         by: ['item_id'],
-        where: { owner_id: ownerId, item_id: { in: itemIds } },
+        where: { owner_id: ownerId, item_id: { in: itemIds }, reverted_at: null },
         _sum: { quantity: true },
       }),
     ]);
@@ -608,7 +608,7 @@ export class ShopService {
       const existingUsage = await tx.consumableUsage.findUnique({
         where: { idempotency_key: trimmedKey },
       });
-      if (existingUsage) {
+      if (existingUsage && !existingUsage.reverted_at) {
         if (
           existingUsage.owner_id !== input.owner_id ||
           existingUsage.item_id !== input.item_id ||
@@ -643,17 +643,29 @@ export class ShopService {
         );
       }
 
-      const usage = await tx.consumableUsage.create({
-        data: {
-          id: generateConsumableUsageId(),
-          owner_id: input.owner_id,
-          item_id: item.id,
-          quantity,
-          ref_id: input.ref_id ?? null,
-          idempotency_key: trimmedKey,
-          reason: input.reason ?? 'used',
-        },
-      });
+      const usage = existingUsage
+        ? await tx.consumableUsage.update({
+            where: { id: existingUsage.id },
+            data: {
+              owner_id: input.owner_id,
+              item_id: item.id,
+              quantity,
+              ref_id: input.ref_id ?? null,
+              reason: input.reason ?? 'used',
+              reverted_at: null,
+            },
+          })
+        : await tx.consumableUsage.create({
+            data: {
+              id: generateConsumableUsageId(),
+              owner_id: input.owner_id,
+              item_id: item.id,
+              quantity,
+              ref_id: input.ref_id ?? null,
+              idempotency_key: trimmedKey,
+              reason: input.reason ?? 'used',
+            },
+          });
 
       return {
         usage_id: usage.id,
@@ -662,6 +674,91 @@ export class ShopService {
         quantity_used: usage.quantity,
         remaining_quantity: remaining - quantity,
         replayed: false,
+      };
+    });
+  }
+
+  /**
+   * Authoritative internal inventory lookup (shared source with GET /v1/shop/items & /owned).
+   */
+  async getConsumableInventory(itemId: string, ownerId?: string) {
+    const item = await this.prisma.shopItem.findUnique({ where: { id: itemId } });
+    if (!item) {
+      throw AppException.itemNotFound();
+    }
+    const available =
+      ownerId && ownerId.trim().length > 0
+        ? await this.getOwnedQuantityForItem(this.prisma, ownerId.trim(), item)
+        : 0;
+
+    return {
+      shop_item_id: item.id,
+      price: item.price,
+      is_active: item.is_active,
+      is_consumable: item.is_consumable,
+      available,
+    };
+  }
+
+  /**
+   * Compensating rollback of a consumable usage by idempotency_key.
+   * Marks the usage row reverted_at instead of deleting it so audit history remains intact.
+   */
+  async releaseConsumable(input: { idempotency_key: string; reason?: string }) {
+    const trimmedKey =
+      typeof input.idempotency_key === 'string' ? input.idempotency_key.trim() : '';
+    if (trimmedKey.length === 0) {
+      throw AppException.idempotencyKeyRequired();
+    }
+
+    return this.txHelper.runInTransaction(async (tx) => {
+      const existing = await tx.consumableUsage.findUnique({
+        where: { idempotency_key: trimmedKey },
+      });
+      if (!existing) {
+        return {
+          released: false,
+          replayed: false,
+          usage_id: null,
+          remaining_quantity: null,
+        };
+      }
+
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtext(${`consumable:${existing.owner_id}:${existing.item_id}`}))
+      `;
+
+      const locked = await tx.consumableUsage.findUniqueOrThrow({
+        where: { id: existing.id },
+      });
+      if (locked.reverted_at) {
+        const item = await tx.shopItem.findUnique({ where: { id: locked.item_id } });
+        const remaining = item
+          ? await this.getOwnedQuantityForItem(tx, locked.owner_id, item)
+          : null;
+        return {
+          released: true,
+          replayed: true,
+          usage_id: locked.id,
+          remaining_quantity: remaining,
+        };
+      }
+
+      await tx.consumableUsage.update({
+        where: { id: locked.id },
+        data: {
+          reverted_at: new Date(),
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
+      });
+      const item = await tx.shopItem.findUnique({ where: { id: locked.item_id } });
+      const remaining = item ? await this.getOwnedQuantityForItem(tx, locked.owner_id, item) : null;
+
+      return {
+        released: true,
+        replayed: false,
+        usage_id: locked.id,
+        remaining_quantity: remaining,
       };
     });
   }
@@ -927,7 +1024,7 @@ export class ShopService {
       consumableIds.length > 0
         ? client.consumableUsage.groupBy({
             by: ['item_id'],
-            where: { owner_id: ownerId, item_id: { in: consumableIds } },
+            where: { owner_id: ownerId, item_id: { in: consumableIds }, reverted_at: null },
             _sum: { quantity: true },
           })
         : Promise.resolve([]),
@@ -954,7 +1051,7 @@ export class ShopService {
       return purchased;
     }
     const usedAgg = await client.consumableUsage.aggregate({
-      where: { owner_id: ownerId, item_id: item.id },
+      where: { owner_id: ownerId, item_id: item.id, reverted_at: null },
       _sum: { quantity: true },
     });
     return Math.max(0, purchased - (usedAgg._sum.quantity ?? 0));

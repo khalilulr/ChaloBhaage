@@ -70,6 +70,20 @@ export class UseConsumableDto {
   reason?: string;
 }
 
+export class ReleaseConsumableDto {
+  @ApiPropertyOptional({ example: 'streak_freeze:usr_123:2026-12-21' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  idempotency_key?: string;
+
+  @ApiPropertyOptional({ example: 'progression_tx_failed' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  reason?: string;
+}
+
 export class AdminCreateShopItemDto {
   @ApiProperty({ example: 'theme_aurora' })
   @IsString()
