@@ -370,6 +370,8 @@ services:
       IDENTITY_TIMEOUT_MS: "5000"
       JWKS_COOLDOWN_MS: "30000"
       INTERNAL_API_TOKEN: ${ROOM_INTERNAL_API_TOKEN}
+      ACTIVITY_URL: ${ACTIVITY_URL}
+      ACTIVITY_TOKEN: ${ACTIVITY_TOKEN}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
       ROOM_NOTICE_VERSION: "1"
       ROOM_NOTICE_LINES: "Live rooms share your real-time progress with other participants.|Guest participants restrict the room to results-only mode."
