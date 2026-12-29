@@ -45,6 +45,9 @@ export interface RoomSettingsConfig {
   presence_timeout_s: number;
   lobby_idle_timeout_s: number;
   finished_retention_days: number;
+  race_timeout_s: number;
+  paths_max_points: number;
+  paths_rate_limit_per_min: number;
 }
 
 export interface PublicRoomConfigResponse {
@@ -89,6 +92,9 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettingsConfig = {
   presence_timeout_s: 30,
   lobby_idle_timeout_s: 1800,
   finished_retention_days: 30,
+  race_timeout_s: 14400,
+  paths_max_points: 500,
+  paths_rate_limit_per_min: 60,
 };
 
 export function toPublicRoomConfig(cfg: RoomSettingsConfig): PublicRoomConfigResponse {

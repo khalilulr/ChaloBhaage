@@ -7,6 +7,7 @@ const TRANSITIONS: Record<ActivityStatus, readonly ActivityStatus[]> = {
   needs_review: ['verified', 'rejected'],
   verified: [],
   rejected: [],
+  left: [],
 };
 
 export function canTransition(from: ActivityStatus, to: ActivityStatus): boolean {
@@ -14,7 +15,7 @@ export function canTransition(from: ActivityStatus, to: ActivityStatus): boolean
 }
 
 export function isFinal(status: ActivityStatus): boolean {
-  return status === 'verified' || status === 'rejected';
+  return status === 'verified' || status === 'rejected' || status === 'left';
 }
 
 export interface VerificationEventInput {

@@ -232,16 +232,18 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
         data: { status: 'live', go_at: goAt },
       });
 
-      // Results visible only after finish (409 before finish) and never to outsiders (404)
-      await request(app.getHttpServer())
+      // Results return pending while race is active and 403 Forbidden for outsiders
+      const outsiderRes = await request(app.getHttpServer())
         .get(`/v1/rooms/${roomId}/results`)
         .set('Authorization', `Bearer ${outsiderJwt}`)
-        .expect(404);
-      const notFinishedRes = await request(app.getHttpServer())
+        .expect(403);
+      expect(outsiderRes.body.error.code).toBe(ErrorCode.FORBIDDEN);
+      const pendingRes = await request(app.getHttpServer())
         .get(`/v1/rooms/${roomId}/results`)
         .set('Authorization', `Bearer ${hostJwt}`)
-        .expect(409);
-      expect(notFinishedRes.body.error.code).toBe(ErrorCode.ROOM_NOT_FINISHED);
+        .expect(200);
+      expect(pendingRes.body.data.status).toBe('pending');
+      expect(pendingRes.body.data.still_running).toBe(2);
 
       // Host finishes with fake duration_s: 1 -> server must observe ~25s from go_at!
       const finishHost = await request(app.getHttpServer())
@@ -262,11 +264,11 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
         .expect(200);
       expect(finishRunner.body.data.room_status).toBe('finished');
 
-      // Results visible to members, 404 to outsiders
+      // Results visible to members, 403 Forbidden to outsiders
       await request(app.getHttpServer())
         .get(`/v1/rooms/${roomId}/results`)
         .set('Authorization', `Bearer ${outsiderJwt}`)
-        .expect(404);
+        .expect(403);
 
       const resultsRes = await request(app.getHttpServer())
         .get(`/v1/rooms/${roomId}/results`)
@@ -379,6 +381,21 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
       award: 'WINNER',
     });
     expect(resultsRes.body.data.results[1]).toMatchObject({ rank: 2, left: true, award: null });
+
+    const outboxRows = await prisma.outbox.findMany({ where: { topic: 'race.finished' } });
+    const rmOutbox = outboxRows.find(
+      (ev) =>
+        ((ev.payload as Record<string, unknown>)['payload'] as Record<string, unknown>)[
+          'room_id'
+        ] === roomId,
+    );
+    expect(rmOutbox).toBeDefined();
+    const emittedSubjects = (
+      ((rmOutbox!.payload as Record<string, unknown>)['payload'] as Record<string, unknown>)[
+        'results'
+      ] as Array<{ subject_id: string }>
+    ).map((r) => r.subject_id);
+    expect(emittedSubjects).toEqual(['u_rm_host']);
 
     // Non-host cannot rematch
     await request(app.getHttpServer())

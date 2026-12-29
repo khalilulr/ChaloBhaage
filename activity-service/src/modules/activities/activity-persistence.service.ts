@@ -51,6 +51,22 @@ export type SaveNewActivityResult =
   | { status: 'conflict' }
   | { status: 'id-taken' };
 
+export interface SaveRoomPartialActivityInput {
+  owner_id: string;
+  owner_type?: 'guest' | 'user';
+  client_run_id: string;
+  activity_type: 'run' | 'walk';
+  room_id: string;
+  started_at: Date;
+  ended_at: Date;
+  duration_s: number;
+  distance_m: number;
+  track?: TrackPoint[];
+}
+
+export type SaveRoomPartialActivityResult =
+  { status: 'created' | 'replayed'; activity: ActivityWithDetails } | { status: 'id-taken' };
+
 function loadSubmittedSchemaValidator(): ValidateFunction {
   const candidates = [
     path.resolve(__dirname, '../../../contracts/activity.submitted.v1.json'),
@@ -264,6 +280,113 @@ export class ActivityPersistenceService {
         const winner = await this.activityRepo.findByClientRunId(input.client_run_id);
         if (winner) {
           return this.resolveConflictOrReplay(winner, input.owner_id, payloadHash);
+        }
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Persists a partial run/walk saved when a runner leaves a live race early.
+   * Status is set to terminal 'left' with no verification outbox event so coins/levels
+   * are not awarded, while remaining visible in history and race results.
+   */
+  async saveRoomPartialActivity(
+    input: SaveRoomPartialActivityInput,
+  ): Promise<SaveRoomPartialActivityResult> {
+    const existing = await this.activityRepo.findByClientRunId(input.client_run_id);
+    if (existing) {
+      if (existing.owner_id !== input.owner_id) {
+        return { status: 'id-taken' };
+      }
+      return { status: 'replayed', activity: existing };
+    }
+
+    const activityId = generateActivityId();
+    const safeDurationS = Math.max(0, Math.round(input.duration_s));
+    const safeDistanceM = Math.max(0, input.distance_m);
+    const payloadHash = hashCanonicalPayload({
+      kind: 'room_partial',
+      client_run_id: input.client_run_id,
+      room_id: input.room_id,
+      owner_id: input.owner_id,
+      distance_m: safeDistanceM,
+      duration_s: safeDurationS,
+    });
+
+    const points = input.track ?? [];
+    let pointCount = 0;
+    let droppedPoints = 0;
+    let elevationGainM: number | null = null;
+    let routePolyline: string | null = null;
+    let trackRef: string | null = null;
+
+    if (points.length > 0) {
+      pointCount = points.length;
+      const distResult = computeTrackDistance(points);
+      droppedPoints = distResult.dropped_points;
+      elevationGainM = computeElevationGain(points);
+      const simplified = douglasPeucker(distResult.kept_points);
+      routePolyline = simplified.length >= 2 ? encodePolyline(simplified) : null;
+      const { buffer } = await encodeTrack(points);
+      trackRef = buildTrackKey(activityId, input.started_at);
+      await this.trackStorage.put(trackRef, buffer);
+    }
+
+    const avgPace =
+      safeDistanceM > 0 && safeDurationS > 0 ? computeAvgPace(safeDurationS, safeDistanceM) : null;
+
+    try {
+      const created = await this.txHelper.runInTransaction((tx) =>
+        this.activityRepo.create(
+          {
+            id: activityId,
+            owner_id: input.owner_id,
+            owner_type: input.owner_type ?? 'user',
+            client_run_id: input.client_run_id,
+            payload_hash: payloadHash,
+            activity_type: input.activity_type,
+            status: 'left',
+            started_at: input.started_at,
+            ended_at: input.ended_at,
+            duration_s: safeDurationS,
+            distance_m: safeDistanceM,
+            reported_distance_m: safeDistanceM,
+            elevation_gain_m: elevationGainM,
+            avg_pace_s_per_km: avgPace,
+            route_polyline: routePolyline,
+            track_ref: trackRef,
+            point_count: pointCount,
+            dropped_points: droppedPoints,
+            steps: null,
+            source: 'room_leave',
+            room_id: input.room_id,
+            estimated_coins: 0,
+            device_model: null,
+            app_version: null,
+            mock_location: false,
+            splits: [],
+          },
+          tx,
+        ),
+      );
+      return { status: 'created', activity: created };
+    } catch (err) {
+      if (isUniqueClientRunIdError(err)) {
+        if (trackRef) {
+          await this.trackStorage.delete(trackRef).catch((delErr) => {
+            this.logger.warn(
+              { track_ref: trackRef, err: String(delErr) },
+              'Failed cleaning up duplicate room partial track object',
+            );
+          });
+        }
+        const winner = await this.activityRepo.findByClientRunId(input.client_run_id);
+        if (winner) {
+          if (winner.owner_id !== input.owner_id) {
+            return { status: 'id-taken' };
+          }
+          return { status: 'replayed', activity: winner };
         }
       }
       throw err;

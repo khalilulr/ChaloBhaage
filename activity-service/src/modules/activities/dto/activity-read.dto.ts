@@ -140,7 +140,10 @@ export class ActivityDetailDto {
   @ApiProperty({ enum: ['run', 'walk', 'treadmill'], example: 'run' })
   type!: string;
 
-  @ApiProperty({ enum: ['pending', 'verified', 'needs_review', 'rejected'], example: 'verified' })
+  @ApiProperty({
+    enum: ['pending', 'verified', 'needs_review', 'rejected', 'left'],
+    example: 'verified',
+  })
   status!: string;
 
   @ApiProperty({ example: '2026-12-02T05:00:00.000Z', format: 'date-time' })
@@ -301,7 +304,10 @@ export class ActivityListItemDto {
   @ApiProperty({ example: 293.0, nullable: true })
   avg_pace_s_per_km!: number | null;
 
-  @ApiProperty({ enum: ['pending', 'verified', 'needs_review', 'rejected'], example: 'verified' })
+  @ApiProperty({
+    enum: ['pending', 'verified', 'needs_review', 'rejected', 'left'],
+    example: 'verified',
+  })
   status!: string;
 
   @ApiProperty({ example: '_p~iF~ps|U_ulLnnqC', nullable: true })
@@ -364,7 +370,10 @@ export class InternalActivityDetailDto {
   @ApiProperty({ enum: ['run', 'walk', 'treadmill'], example: 'run' })
   type!: string;
 
-  @ApiProperty({ enum: ['pending', 'verified', 'needs_review', 'rejected'], example: 'pending' })
+  @ApiProperty({
+    enum: ['pending', 'verified', 'needs_review', 'rejected', 'left'],
+    example: 'pending',
+  })
   status!: string;
 
   @ApiProperty({ example: '2026-12-02T05:00:00.000Z', format: 'date-time' })

@@ -256,7 +256,7 @@ describe('Activity Service Persistence (Testcontainers Postgres + MinIO)', () =>
     const createWithSplits = async (
       idx: number,
       splits: number[],
-      status: 'pending' | 'verified' | 'rejected',
+      status: 'pending' | 'verified' | 'rejected' | 'left',
       deleted = false,
     ) => {
       const id = generateActivityId();
@@ -304,6 +304,7 @@ describe('Activity Service Persistence (Testcontainers Postgres + MinIO)', () =>
     await createWithSplits(2, [200, 200, 200, 200, 200], 'pending');
     await createWithSplits(3, [190, 190, 190, 190, 190], 'rejected');
     await createWithSplits(4, [180, 180, 180, 180, 180], 'verified', true);
+    await createWithSplits(5, [170, 170, 170, 170, 170], 'left');
 
     const summary = await env.activityRepo.getSummaryByOwner('u_summary');
     expect(summary.by_type.run.count).toBe(1);
@@ -544,5 +545,43 @@ describe('Activity Service Persistence (Testcontainers Postgres + MinIO)', () =>
     const { gzipSync } = await import('zlib');
     const bomb = gzipSync(Buffer.alloc(1024 * 1024, 0x41));
     await expect(decodeTrack(bomb, 64 * 1024)).rejects.toThrow(TrackCodecError);
+  });
+
+  it('persists partial left activity with zero coins, no outbox event, terminal status, and excludes it from verified summary', async () => {
+    const partial = await env.persistenceService.saveRoomPartialActivity({
+      owner_id: 'u_left_summary',
+      owner_type: 'user',
+      client_run_id: 'room-leave-r_pg-m_pg',
+      activity_type: 'run',
+      room_id: 'r_pg',
+      started_at: new Date('2026-12-02T07:00:00.000Z'),
+      ended_at: new Date('2026-12-02T07:12:00.000Z'),
+      duration_s: 720,
+      distance_m: 2350,
+    });
+    expect(partial.status).toBe('created');
+    if (partial.status === 'id-taken') return;
+    expect(partial.activity.status).toBe('left');
+    expect(partial.activity.estimated_coins).toBe(0);
+
+    const outboxCount = await env.prisma.outbox.count({
+      where: { event_type: 'activity.submitted' },
+    });
+    expect(outboxCount).toBe(0);
+
+    const transition = await env.activityRepo.applyStatusEvent({
+      activity_id: partial.activity.id,
+      next_status: 'verified',
+      occurred_at: new Date('2026-12-02T07:13:00.000Z'),
+    });
+    expect(transition).toEqual({
+      applied: false,
+      reason: 'already_final',
+      status: 'left',
+    });
+
+    const summary = await env.activityRepo.getSummaryByOwner('u_left_summary');
+    expect(summary.by_type.run.count).toBe(0);
+    expect(summary.by_type.run.distance_m).toBe(0);
   });
 });

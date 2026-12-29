@@ -80,6 +80,16 @@ describe('Activity Status State Machine', () => {
         occurredAt: t2,
       }),
     ).toEqual({ applied: false, reason: 'already_final', status: 'rejected' });
+
+    expect(isFinal('left')).toBe(true);
+    expect(
+      applyVerificationEvent({
+        currentStatus: 'left',
+        lastEventAt: null,
+        nextStatus: 'verified',
+        occurredAt: t2,
+      }),
+    ).toEqual({ applied: false, reason: 'already_final', status: 'left' });
   });
 
   it('rejects illegal transitions such as pending -> rejected directly', () => {

@@ -962,6 +962,50 @@ describe('Step 3 ProgressionService & Event Consumers', () => {
     expect(db.state.userStats.get('g_1')).toBeUndefined();
   });
 
+  it('excludes left_early runners from race.finished Elo, races_finished, streak, levels, and leaderboard', async () => {
+    const { db, progressionService, handler } = await buildHarness();
+
+    const raceWithLeaver = makeEnvelope(
+      'race.finished',
+      'room-service',
+      {
+        room_id: 'room_with_leaver',
+        mode: 'distance',
+        results: [
+          {
+            member_id: 'ml_1',
+            subject_id: 'u_finisher_only',
+            subject_type: 'user',
+            rank: 1,
+            distance_m: 5000,
+            finish_s: 1200,
+            tied: false,
+            left_early: false,
+          },
+          {
+            member_id: 'ml_2',
+            subject_id: 'u_leaver_excluded',
+            subject_type: 'user',
+            rank: 2,
+            distance_m: 1500,
+            finish_s: null,
+            tied: false,
+            left_early: true,
+          },
+        ],
+      },
+      'ev_race_leaver_1',
+    );
+    await handler.handleEnvelope('race.finished', raceWithLeaver);
+
+    expect(db.state.userStats.has('u_leaver_excluded')).toBe(false);
+    expect(db.state.ratings.has('u_leaver_excluded:run')).toBe(false);
+    expect(db.state.streaks.get('u_leaver_excluded')?.current_days ?? 0).toBe(0);
+    expect(db.state.levelRecords.filter((l) => l.user_id === 'u_leaver_excluded')).toHaveLength(0);
+    const lbAfterLeaver = await progressionService.getLeaderboard('u_finisher_only', 'run', 20);
+    expect(lbAfterLeaver.entries.some((e) => e.user_id === 'u_leaver_excluded')).toBe(false);
+  });
+
   it('handles shop.purchased streak_freeze, POST /v1/streak/freeze, account.merged ack once, and subject.deleted purge twice', async () => {
     const { db, progressionService, handler } = await buildHarness();
 

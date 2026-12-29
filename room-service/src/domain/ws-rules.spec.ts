@@ -1,6 +1,7 @@
 import {
   WS_MAX_FRAME_BYTES,
   canAccessPathsChannel,
+  downsamplePathPoints,
   evaluateWsRateLimit,
   isMemberSilent,
   isWsFrameOversized,
@@ -44,8 +45,8 @@ describe('ws-rules domain', () => {
         premium: false,
         liveMode: 'live',
         hasGuestMember: false,
-      }).allowed,
-    ).toBe(false);
+      }),
+    ).toMatchObject({ allowed: false, code: 'PRO_REQUIRED' });
 
     expect(
       canAccessPathsChannel({
@@ -53,8 +54,8 @@ describe('ws-rules domain', () => {
         premium: true,
         liveMode: 'live',
         hasGuestMember: false,
-      }).allowed,
-    ).toBe(false);
+      }),
+    ).toMatchObject({ allowed: false, code: 'PRO_REQUIRED' });
 
     expect(
       canAccessPathsChannel({
@@ -62,8 +63,17 @@ describe('ws-rules domain', () => {
         premium: true,
         liveMode: 'results_only',
         hasGuestMember: true,
-      }).allowed,
-    ).toBe(false);
+      }),
+    ).toMatchObject({ allowed: false, code: 'NOT_AVAILABLE' });
+  });
+
+  it('downsamples path points cleanly while preserving start and end points', () => {
+    const pts = Array.from({ length: 100 }, (_, i) => ({ lat: 12.9 + i * 0.001, lng: 77.5, t: i }));
+    expect(downsamplePathPoints(pts, 200)).toHaveLength(100);
+    const sampled = downsamplePathPoints(pts, 10);
+    expect(sampled).toHaveLength(10);
+    expect(sampled[0]).toEqual(pts[0]);
+    expect(sampled[sampled.length - 1]).toEqual(pts[pts.length - 1]);
   });
 
   it('enforces 1 KB frame limit and 10 messages/s rate limit', () => {

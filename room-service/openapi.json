@@ -469,7 +469,7 @@
     "/v1/rooms/{id}/leave": {
       "post": {
         "operationId": "RoomsController_leaveRoom",
-        "summary": "Leave a room (idempotent; transfers host or closes empty lobby)",
+        "summary": "Leave a room (idempotent; transfers host/closes empty lobby, or saves partial activity during live race)",
         "parameters": [
           {
             "name": "id",
@@ -480,9 +480,19 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveRoomDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Left room"
+            "description": "Left room (includes activity_id, partial_save_status, and retryable partial_save_error if partial save failed during a live race)"
           }
         },
         "tags": [
@@ -549,7 +559,7 @@
     "/v1/rooms/{id}/finish": {
       "post": {
         "operationId": "RoomsController_finishRoom",
-        "summary": "Record member finish and finalize room when all finished or left",
+        "summary": "Record member finish (idempotent) and finalize room when ready",
         "parameters": [
           {
             "name": "id",
@@ -560,9 +570,25 @@
             }
           },
           {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "x-trace-id",
             "required": true,
             "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -580,10 +606,10 @@
         },
         "responses": {
           "200": {
-            "description": "Member finish recorded"
+            "description": "Member finish recorded with status (saving|finished), activity_id, results_ready"
           },
           "409": {
-            "description": "ROOM_LOCKED if race has not started"
+            "description": "ROOM_LOCKED or IDEMPOTENCY_CONFLICT"
           }
         },
         "tags": [
@@ -599,7 +625,7 @@
     "/v1/rooms/{id}/results": {
       "get": {
         "operationId": "RoomsController_getResults",
-        "summary": "Get final race results (members only)",
+        "summary": "Get race results (pending while running, ready when finished; members only)",
         "parameters": [
           {
             "name": "id",
@@ -612,13 +638,54 @@
         ],
         "responses": {
           "200": {
-            "description": "Ranked room results with WINNER award"
+            "description": "Race results with runners, me (can_share), and podium_ids"
+          },
+          "403": {
+            "description": "FORBIDDEN: Non-members cannot read results"
           },
           "404": {
-            "description": "Room not found or caller is not a member"
+            "description": "Room not found"
           },
           "409": {
-            "description": "ROOM_NOT_FINISHED"
+            "description": "ROOM_NOT_FINISHED (race has not started yet)"
+          }
+        },
+        "tags": [
+          "rooms"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/rooms/{id}/paths": {
+      "get": {
+        "operationId": "RoomsController_getPaths",
+        "summary": "Get downsampled live GPS paths for Pro users in live-mode rooms",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Downsampled runner paths"
+          },
+          "403": {
+            "description": "PRO_REQUIRED (non-Pro), NOT_AVAILABLE (results_only room), or FORBIDDEN (non-member)"
+          },
+          "404": {
+            "description": "Room not found"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
           }
         },
         "tags": [
@@ -786,14 +853,32 @@
           "slots"
         ]
       },
+      "LeaveRoomDto": {
+        "type": "object",
+        "properties": {
+          "distance_m": {
+            "type": "number",
+            "minimum": 0,
+            "example": 1850,
+            "description": "Distance covered so far in metres when leaving a live race early"
+          },
+          "duration_s": {
+            "type": "number",
+            "minimum": 0,
+            "example": 610,
+            "description": "Elapsed duration in seconds when leaving a live race early"
+          }
+        }
+      },
       "FinishRoomDto": {
         "type": "object",
         "properties": {
           "activity_id": {
-            "type": "string",
+            "type": "object",
             "minLength": 1,
             "maxLength": 128,
-            "example": "act_01J..."
+            "example": "act_01J...",
+            "nullable": true
           },
           "distance_m": {
             "type": "number",
@@ -807,9 +892,46 @@
           }
         },
         "required": [
-          "activity_id",
           "distance_m",
           "duration_s"
+        ]
+      },
+      "AdminRoomRaceTypeConfigDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "distance",
+              "timed"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "km",
+              "min"
+            ]
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "custom": {
+            "type": "object"
+          },
+          "default_target": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "type",
+          "unit",
+          "presets",
+          "custom",
+          "default_target"
         ]
       },
       "AdminUpdateRoomConfigDto": {
@@ -826,7 +948,7 @@
           "race_types": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/AdminRoomRaceTypeConfigDto"
             }
           },
           "runner_name": {
@@ -858,6 +980,24 @@
           },
           "finished_retention_days": {
             "type": "number"
+          },
+          "race_timeout_s": {
+            "type": "number",
+            "minimum": 30,
+            "maximum": 86400,
+            "example": 14400
+          },
+          "paths_max_points": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 5000,
+            "example": 500
+          },
+          "paths_rate_limit_per_min": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 600,
+            "example": 60
           }
         }
       }

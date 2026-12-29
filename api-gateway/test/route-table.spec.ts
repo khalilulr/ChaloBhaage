@@ -65,6 +65,7 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   'room-lookup': { method: 'GET', path: '/v1/rooms/lookup' },
   'room-by-code': { method: 'GET', path: '/v1/rooms/by-code/ABCD12' },
   'room-join': { method: 'POST', path: '/v1/rooms/ABCD12/join' },
+  'room-paths': { method: 'GET', path: '/v1/rooms/rm_123/paths' },
   'room-other': { method: 'POST', path: '/v1/rooms' },
   'room-websocket': { method: 'GET', path: '/rooms/rm_123', protocol: 'ws' },
   'share-cards-config': { method: 'GET', path: '/v1/share-cards/config' },

@@ -38,6 +38,7 @@ export class PrismaActivityRepository implements ActivityRepository {
           client_run_id: input.client_run_id,
           payload_hash: input.payload_hash,
           activity_type: input.activity_type,
+          status: input.status ?? 'pending',
           started_at: input.started_at,
           ended_at: input.ended_at,
           duration_s: input.duration_s,
@@ -69,14 +70,16 @@ export class PrismaActivityRepository implements ActivityRepository {
         include: { splits: { orderBy: { km_index: 'asc' } }, outcome: true },
       });
 
-      await db.outbox.create({
-        data: {
-          id: input.outbox.id,
-          event_type: input.outbox.event_type,
-          routing_key: input.outbox.routing_key,
-          payload: input.outbox.payload,
-        },
-      });
+      if (input.outbox) {
+        await db.outbox.create({
+          data: {
+            id: input.outbox.id,
+            event_type: input.outbox.event_type,
+            routing_key: input.outbox.routing_key,
+            payload: input.outbox.payload,
+          },
+        });
+      }
 
       return created;
     };

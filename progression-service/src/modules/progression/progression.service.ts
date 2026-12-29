@@ -65,6 +65,7 @@ export interface RaceResultMemberInput {
   distance_m: number;
   finish_s: number | null;
   tied: boolean;
+  left_early?: boolean;
 }
 
 export interface RaceFinishedInput {
@@ -304,7 +305,7 @@ export class ProgressionService {
     now = new Date(),
   ): Promise<void> {
     const signedIn = input.results
-      .filter((r) => r.subject_type === 'user')
+      .filter((r) => r.subject_type === 'user' && r.left_early !== true)
       .sort((a, b) => a.subject_id.localeCompare(b.subject_id));
 
     if (signedIn.length === 0) {

@@ -1,4 +1,4 @@
-import { Global, Injectable, Logger, Module, Optional } from '@nestjs/common';
+import { Global, Inject, Injectable, Logger, Module, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DEFAULT_ROOM_SETTINGS, RoomSettingsConfig, toPublicRoomConfig } from '../../domain';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -15,7 +15,7 @@ export class RoomConfigService {
   private cacheLoadedAtMs = 0;
 
   constructor(
-    @Optional() private readonly prisma: PrismaService | null,
+    @Optional() @Inject(PrismaService) private readonly prisma: PrismaService | null,
     private readonly appConfig: AppConfig,
   ) {}
 
@@ -134,6 +134,10 @@ export class RoomConfigService {
       lobby_idle_timeout_s: raw.lobby_idle_timeout_s ?? DEFAULT_ROOM_SETTINGS.lobby_idle_timeout_s,
       finished_retention_days:
         raw.finished_retention_days ?? DEFAULT_ROOM_SETTINGS.finished_retention_days,
+      race_timeout_s: raw.race_timeout_s ?? DEFAULT_ROOM_SETTINGS.race_timeout_s,
+      paths_max_points: raw.paths_max_points ?? DEFAULT_ROOM_SETTINGS.paths_max_points,
+      paths_rate_limit_per_min:
+        raw.paths_rate_limit_per_min ?? DEFAULT_ROOM_SETTINGS.paths_rate_limit_per_min,
     };
   }
 

@@ -1,6 +1,52 @@
 {
   "openapi": "3.0.0",
   "paths": {
+    "/internal/activities/room-partial": {
+      "post": {
+        "operationId": "InternalActivitiesController_saveRoomPartial",
+        "summary": "Persist an idempotent partial room activity (status=left) on early leave",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveRoomPartialActivityDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveRoomPartialActivityResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "409": {
+            "description": "CLIENT_RUN_ID_TAKEN"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
+          }
+        },
+        "tags": [
+          "internal-activities"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
     "/internal/activities/{id}": {
       "get": {
         "operationId": "InternalActivitiesController_getInternalActivity",
@@ -256,7 +302,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "verified"
           },
@@ -694,7 +741,8 @@
             "enum": [
               "pending",
               "verified",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "pending"
           },
@@ -876,7 +924,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "verified"
           },
@@ -941,6 +990,109 @@
           "title"
         ]
       },
+      "SaveRoomPartialActivityDto": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "example": "u_01JDP9..."
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "user"
+            ],
+            "example": "user"
+          },
+          "client_run_id": {
+            "type": "string",
+            "example": "room-leave-r_01-m_01"
+          },
+          "room_id": {
+            "type": "string",
+            "example": "r_01J..."
+          },
+          "activity_type": {
+            "type": "string",
+            "enum": [
+              "run",
+              "walk"
+            ],
+            "example": "run"
+          },
+          "started_at": {
+            "type": "string",
+            "example": "2026-12-02T05:00:00.000Z",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": "string",
+            "example": "2026-12-02T05:10:00.000Z",
+            "format": "date-time"
+          },
+          "duration_s": {
+            "type": "number",
+            "example": 600,
+            "minimum": 0
+          },
+          "distance_m": {
+            "type": "number",
+            "example": 1850.5,
+            "minimum": 0
+          },
+          "track": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackPointDto"
+            }
+          }
+        },
+        "required": [
+          "owner_id",
+          "client_run_id",
+          "room_id",
+          "started_at",
+          "ended_at",
+          "duration_s",
+          "distance_m"
+        ]
+      },
+      "SaveRoomPartialActivityResponseDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "left"
+            ],
+            "example": "left"
+          },
+          "distance_m": {
+            "type": "number",
+            "example": 1850.5
+          },
+          "duration_s": {
+            "type": "number",
+            "example": 600
+          },
+          "replayed": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "activity_id",
+          "status",
+          "distance_m",
+          "duration_s",
+          "replayed"
+        ]
+      },
       "InternalDeviceDto": {
         "type": "object",
         "properties": {
@@ -999,7 +1151,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "pending"
           },
