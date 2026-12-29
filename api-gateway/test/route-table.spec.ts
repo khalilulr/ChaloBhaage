@@ -237,6 +237,16 @@ describe('ROUTE_TABLE', () => {
       expect(pub?.rateLimit.keyBy).toBe('ip');
     });
 
+    it('routes /v1/activities/config and PATCH /v1/activities/:id to activity-service', () => {
+      const cfg = matchRoute('GET', '/v1/activities/config');
+      expect(cfg?.upstream).toBe('activity');
+      expect(cfg?.auth).toBe('token');
+
+      const patch = matchRoute('PATCH', '/v1/activities/a_123');
+      expect(patch?.upstream).toBe('activity');
+      expect(patch?.auth).toBe('token');
+    });
+
     it('matches query strings cleanly without breaking exact paths', () => {
       const matched = matchRoute('GET', '/v1/config?platform=android');
       expect(matched?.upstream).toBe('config');
