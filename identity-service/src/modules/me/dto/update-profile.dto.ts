@@ -6,7 +6,6 @@ import {
   IsIn,
   IsInt,
   IsNumber,
->>>>>>> feat/integration
   IsOptional,
   IsString,
   IsUrl,
