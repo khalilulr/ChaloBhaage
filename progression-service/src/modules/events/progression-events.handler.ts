@@ -28,6 +28,7 @@ export class RetryableEventError extends Error {
 
 export const CONSUMED_EVENT_TYPES = [
   'activity.verified',
+  'activity.deleted',
   'appeal.resolved',
   'race.finished',
   'premium.changed',
@@ -110,6 +111,20 @@ export class ProgressionEventsHandler {
             activity_id: string;
             user_id: string;
             outcome: 'overturned' | 'upheld';
+          }>,
+        );
+        return;
+
+      case 'activity.deleted':
+        await this.handleActivityDeleted(
+          envelope as EventEnvelope<{
+            activity_id: string;
+            owner_id: string;
+            owner_type: OwnerType;
+            type: ActivityType;
+            previous_status: string;
+            started_at: string;
+            deleted_at: string;
           }>,
         );
         return;
@@ -250,6 +265,32 @@ export class ProgressionEventsHandler {
           activity_id: envelope.payload.activity_id,
           user_id: envelope.payload.user_id,
         });
+      }
+    });
+  }
+
+  private async handleActivityDeleted(
+    envelope: EventEnvelope<{
+      activity_id: string;
+      owner_id: string;
+      owner_type: OwnerType;
+      type: ActivityType;
+      previous_status: string;
+      started_at: string;
+      deleted_at: string;
+    }>,
+  ): Promise<void> {
+    await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
+      if (envelope.payload.owner_type !== 'user') {
+        return;
+      }
+      await this.progressionService.revokeActivityStreakDayInTx(tx, {
+        activity_id: envelope.payload.activity_id,
+        user_id: envelope.payload.owner_id,
+      });
+      await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.owner_id);
+      if (this.rankCache?.invalidateUser) {
+        await this.rankCache.invalidateUser(envelope.payload.owner_id);
       }
     });
   }
