@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'api-gateway/**'
+      - '*-service/openapi.json'
       - '.github/workflows/api-gateway-ci.yml'
   pull_request:
     paths:
       - 'api-gateway/**'
+      - '*-service/openapi.json'
       - '.github/workflows/api-gateway-ci.yml'
 
 defaults:
@@ -28,6 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run openapi:check
       - run: npm run build
 
   tests:

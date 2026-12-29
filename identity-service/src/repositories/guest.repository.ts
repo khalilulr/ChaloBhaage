@@ -55,6 +55,22 @@ export class GuestRepository {
     });
   }
 
+  async markMergedIfActive(
+    guestId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const client = tx ?? this.prisma;
+    const result = await client.guest.updateMany({
+      where: { id: guestId, status: 'active' },
+      data: {
+        status: 'merged',
+        mergedInto: userId,
+      },
+    });
+    return result.count > 0;
+  }
+
   async findExpiredActive(now: Date = new Date()): Promise<Guest[]> {
     return this.prisma.guest.findMany({
       where: {

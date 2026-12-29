@@ -8,4 +8,5 @@ export const generateId = {
   event: () => `ev_${ulid()}`,
   merge: () => `mr_${ulid()}`,
   export: () => `ex_${ulid()}`,
+  passwordReset: () => `prt_${ulid()}`,
 } as const;

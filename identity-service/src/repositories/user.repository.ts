@@ -114,23 +114,67 @@ export class UserRepository {
 
   async updateProfile(
     id: string,
-    data: { displayName?: string; avatarUrl?: string | null; consentAreaRanks?: boolean },
+    data: {
+      displayName?: string;
+      avatarUrl?: string | null;
+      heightCm?: number | null;
+      heightUnit?: string | null;
+      birthYear?: number | null;
+      termsAcceptedAt?: Date | null;
+      consentGpsProcessing?: boolean;
+      consentAreaRanks?: boolean;
+      consentMarketing?: boolean;
+    },
     tx?: Prisma.TransactionClient,
   ): Promise<User> {
     const client = tx ?? this.prisma;
-    const updateData: Prisma.UserUpdateInput = {};
-    if (data.displayName !== undefined) {
-      updateData.displayName = data.displayName;
-    }
-    if (data.avatarUrl !== undefined) {
-      updateData.avatarUrl = data.avatarUrl;
-    }
-    if (data.consentAreaRanks !== undefined) {
-      updateData.consentAreaRanks = data.consentAreaRanks;
-    }
     return client.user.update({
       where: { id },
-      data: updateData,
+      data: {
+        ...(data.displayName !== undefined ? { displayName: data.displayName } : {}),
+        ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl } : {}),
+        ...(data.heightCm !== undefined ? { heightCm: data.heightCm } : {}),
+        ...(data.heightUnit !== undefined ? { heightUnit: data.heightUnit } : {}),
+        ...(data.birthYear !== undefined ? { birthYear: data.birthYear } : {}),
+        ...(data.termsAcceptedAt !== undefined ? { termsAcceptedAt: data.termsAcceptedAt } : {}),
+        ...(data.consentGpsProcessing !== undefined
+          ? { consentGpsProcessing: data.consentGpsProcessing }
+          : {}),
+        ...(data.consentAreaRanks !== undefined ? { consentAreaRanks: data.consentAreaRanks } : {}),
+        ...(data.consentMarketing !== undefined ? { consentMarketing: data.consentMarketing } : {}),
+      },
+    });
+  }
+
+  async updatePasswordHash(
+    id: string,
+    passwordHash: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const client = tx ?? this.prisma;
+    await client.user.update({
+      where: { id },
+      data: { passwordHash },
+    });
+  }
+
+  async scheduleDeletion(
+    id: string,
+    scheduledFor: Date,
+    tx?: Prisma.TransactionClient,
+  ): Promise<User> {
+    const client = tx ?? this.prisma;
+    return client.user.update({
+      where: { id },
+      data: { deletionScheduledFor: scheduledFor },
+    });
+  }
+
+  async cancelDeletion(id: string, tx?: Prisma.TransactionClient): Promise<User> {
+    const client = tx ?? this.prisma;
+    return client.user.update({
+      where: { id },
+      data: { deletionScheduledFor: null },
     });
   }
 
@@ -138,11 +182,11 @@ export class UserRepository {
     const client = tx ?? this.prisma;
     await client.user.update({
       where: { id },
-      data: { deletedAt: new Date() },
+      data: { deletedAt: new Date(), deletionScheduledFor: null },
     });
   }
 
-  async anonymize(id: string, tx?: Prisma.TransactionClient): Promise<void> {
+  async anonymize(id: string, tx?: Prisma.TransactionClient, now = new Date()): Promise<void> {
     const client = tx ?? this.prisma;
     await client.user.update({
       where: { id },
@@ -150,20 +194,38 @@ export class UserRepository {
         email: null,
         displayName: 'Deleted user',
         avatarUrl: null,
-        consentAreaRanks: false,
         providerSub: null,
         passwordHash: null,
+        heightCm: null,
+        heightUnit: null,
+        birthYear: null,
+        termsAcceptedAt: null,
+        consentGpsProcessing: false,
+        consentAreaRanks: false,
+        consentMarketing: false,
+        deletionScheduledFor: null,
+        deletedAt: now,
       },
     });
   }
 
-  async findOverdueDeleted(cutoffDate: Date): Promise<User[]> {
+  async findOverdueDeleted(cutoffDate: Date, now = new Date()): Promise<User[]> {
     return this.prisma.user.findMany({
       where: {
-        deletedAt: {
-          not: null,
-          lte: cutoffDate,
-        },
+        OR: [
+          {
+            deletionScheduledFor: {
+              not: null,
+              lte: now,
+            },
+          },
+          {
+            deletedAt: {
+              not: null,
+              lte: cutoffDate,
+            },
+          },
+        ],
         displayName: {
           not: 'Deleted user',
         },

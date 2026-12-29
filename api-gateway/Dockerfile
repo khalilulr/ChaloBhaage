@@ -33,6 +33,7 @@ COPY package*.json ./
 RUN npm ci --omit=dev --no-audit --no-fund --ignore-scripts
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/openapi.json ./openapi.json
 
 RUN chown -R appuser:appgroup /app
 USER appuser

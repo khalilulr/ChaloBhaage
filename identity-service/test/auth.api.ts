@@ -1,11 +1,15 @@
 import request from 'supertest';
+import { PasswordResetEmailPayload } from '../src/modules/auth/password-reset-sender.interface';
 import { createTestApp, TestContext } from './helpers/test-setup';
 
 describe('Auth API (Signup, Login, Refresh, Logout, Merge)', () => {
   let ctx: TestContext;
+  const sentResetEmails: PasswordResetEmailPayload[] = [];
 
   beforeAll(async () => {
-    ctx = await createTestApp();
+    ctx = await createTestApp({
+      onResetEmail: (payload) => sentResetEmails.push(payload),
+    });
   }, 120_000);
 
   afterAll(async () => {
@@ -179,6 +183,8 @@ describe('Auth API (Signup, Login, Refresh, Logout, Merge)', () => {
       expect(res.body.error).toBeNull();
       expect(typeof res.body.data.access_token).toBe('string');
       expect(typeof res.body.data.refresh_token).toBe('string');
+      expect(res.body.data.account_status).toBe('active');
+      expect(res.body.data.scheduled_for).toBeNull();
     });
 
     it('should return generic INVALID_CREDENTIALS for wrong password', async () => {
@@ -279,6 +285,100 @@ describe('Auth API (Signup, Login, Refresh, Logout, Merge)', () => {
         .expect(401);
 
       expect(refresh.body.error.code).toBe('UNAUTHENTICATED');
+    });
+  });
+
+  describe('POST /v1/auth/forgot-password & /reset-password', () => {
+    it('returns 202 { sent: true } even for unknown emails, then rate limits repeated attempts', async () => {
+      const unknownEmail = `unknown_reset_${Date.now()}@example.com`;
+      const first = await request(ctx.app.getHttpServer())
+        .post('/v1/auth/forgot-password')
+        .send({ email: unknownEmail })
+        .expect(202);
+      expect(first.body.error).toBeNull();
+      expect(first.body.data).toEqual({ sent: true });
+
+      // Default limit is 5 requests per email
+      for (let i = 0; i < 4; i++) {
+        await request(ctx.app.getHttpServer())
+          .post('/v1/auth/forgot-password')
+          .send({ email: unknownEmail })
+          .expect(202);
+      }
+
+      const limited = await request(ctx.app.getHttpServer())
+        .post('/v1/auth/forgot-password')
+        .send({ email: unknownEmail })
+        .expect(429);
+      expect(limited.body.error.code).toBe('RATE_LIMITED');
+    });
+
+    it('rejects invalid reset tokens with 400 INVALID_RESET_TOKEN', async () => {
+      const res = await request(ctx.app.getHttpServer())
+        .post('/v1/auth/reset-password')
+        .send({
+          token: 'invalid-reset-token-1234567890',
+          new_password: 'NewPassword123!',
+        })
+        .expect(400);
+
+      expect(res.body.error.code).toBe('INVALID_RESET_TOKEN');
+    });
+
+    it('issues single-use reset token, resets password, revokes sessions, and blocks token reuse', async () => {
+      const email = `reset_flow_${Date.now()}@example.com`;
+      const signup = await request(ctx.app.getHttpServer())
+        .post('/v1/auth/signup')
+        .send({
+          provider: 'email',
+          email,
+          password: 'OldPassword123!',
+          display_name: 'Reset Flow',
+        })
+        .expect(201);
+
+      const oldRefreshToken = signup.body.data.refresh_token as string;
+      const beforeCount = sentResetEmails.length;
+
+      await request(ctx.app.getHttpServer())
+        .post('/v1/auth/forgot-password')
+        .send({ email })
+        .expect(202);
+
+      expect(sentResetEmails.length).toBe(beforeCount + 1);
+      const resetLink = new URL(sentResetEmails[sentResetEmails.length - 1].resetUrl);
+      const token = resetLink.searchParams.get('token');
+      expect(token).toBeTruthy();
+
+      const resetRes = await request(ctx.app.getHttpServer())
+        .post('/v1/auth/reset-password')
+        .send({ token, new_password: 'NewStrongPassword123!' })
+        .expect(200);
+      expect(resetRes.body.data).toEqual({ reset: true });
+
+      // Token must be single-use
+      const replayRes = await request(ctx.app.getHttpServer())
+        .post('/v1/auth/reset-password')
+        .send({ token, new_password: 'AnotherPassword123!' })
+        .expect(400);
+      expect(replayRes.body.error.code).toBe('INVALID_RESET_TOKEN');
+
+      // Existing sessions must be revoked
+      await request(ctx.app.getHttpServer())
+        .post('/v1/auth/refresh')
+        .send({ refresh_token: oldRefreshToken })
+        .expect(401);
+
+      // Old password fails, new password succeeds
+      await request(ctx.app.getHttpServer())
+        .post('/v1/auth/login')
+        .send({ provider: 'email', email, password: 'OldPassword123!' })
+        .expect(401);
+
+      await request(ctx.app.getHttpServer())
+        .post('/v1/auth/login')
+        .send({ provider: 'email', email, password: 'NewStrongPassword123!' })
+        .expect(200);
     });
   });
 });

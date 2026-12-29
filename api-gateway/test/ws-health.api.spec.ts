@@ -8,6 +8,7 @@ import request from 'supertest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
+import { setupGatewaySwagger } from '../src/swagger/swagger.setup';
 
 function startHttpStub(
   handler: (req: IncomingMessage, res: ServerResponse) => void,
@@ -142,6 +143,7 @@ describe('WebSocket Proxy & Health Endpoints (Step 3)', () => {
       bodyParser: false,
     });
     app.useGlobalFilters(new AllExceptionsFilter());
+    setupGatewaySwagger(app);
     await app.listen(0, '127.0.0.1');
     gatewayPort = (app.getHttpServer().address() as AddressInfo).port;
   });
@@ -314,6 +316,30 @@ describe('WebSocket Proxy & Health Endpoints (Step 3)', () => {
       expect(services.identity.status).toBe('up');
       expect(services.room.status).toBe('up');
       expect(services.activity.status).toBe('down');
+    });
+  });
+
+  describe('Swagger / OpenAPI endpoints', () => {
+    it('GET /docs and GET /docs-json return 200 without proxying upstream', async () => {
+      const uiRes = await request(app.getHttpServer())
+        .get('/docs')
+        .redirects(1);
+      expect(uiRes.status).toBe(200);
+      expect(uiRes.text).toContain('Swagger UI');
+
+      const jsonRes = await request(app.getHttpServer()).get('/docs-json');
+      expect(jsonRes.status).toBe(200);
+      expect(jsonRes.body.openapi).toMatch(/^3\./);
+      expect(jsonRes.body.paths['/v1/config']).toBeDefined();
+      expect(jsonRes.body.paths['/v1/auth/login']).toBeDefined();
+      expect(jsonRes.body.paths['/admin-api/auth/login']).toBeUndefined();
+      const tagNames = (jsonRes.body.tags ?? []).map(
+        (t: { name: string }) => t.name,
+      );
+      expect(tagNames).not.toContain('Admin');
+      expect(Object.keys(jsonRes.body.components?.schemas ?? {})).not.toEqual(
+        expect.arrayContaining([expect.stringMatching(/^Admin_/)]),
+      );
     });
   });
 });

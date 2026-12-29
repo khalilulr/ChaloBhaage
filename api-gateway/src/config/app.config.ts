@@ -35,6 +35,16 @@ export class AppConfig {
     return this.config.get<string>('TRUST_PROXY', 'false') === 'true';
   }
 
+  get publicUrl(): string {
+    const explicit =
+      this.config.get<string>('GATEWAY_PUBLIC_URL') ??
+      this.config.get<string>('PUBLIC_BASE_URL');
+    if (explicit && explicit.trim().length > 0) {
+      return explicit.trim().replace(/\/+$/, '');
+    }
+    return `http://localhost:${this.port}`;
+  }
+
   get identityJwksUrl(): string {
     const explicit = this.config.get<string>('IDENTITY_JWKS_URL');
     if (explicit && explicit.trim().length > 0) {
