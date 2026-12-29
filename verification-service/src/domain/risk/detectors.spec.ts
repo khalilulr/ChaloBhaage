@@ -427,6 +427,18 @@ describe('Risk Engine Detectors (23 detectors + boundaries)', () => {
         baseConfig,
       )[0].code,
     ).toBe('TREADMILL_MANUAL');
+    expect(
+      manualDet.evaluate(
+        makeCtx({ activity: { activity_type: 'treadmill', source: 'console', steps: 0 } }),
+        baseConfig,
+      )[0].detail.measured,
+    ).toBe('console_no_steps');
+    expect(
+      manualDet.evaluate(
+        makeCtx({ activity: { activity_type: 'treadmill', source: 'console', steps: 3200 } }),
+        baseConfig,
+      ),
+    ).toEqual([]);
 
     const capDet = new TreadmillDailyCapDetector();
     expect(

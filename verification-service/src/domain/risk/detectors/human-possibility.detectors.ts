@@ -432,8 +432,23 @@ export class TreadmillManualDetector implements Detector {
   readonly category = 'human_possibility' as const;
 
   evaluate(context: DetectorContext, config: RiskConfig): RiskSignal[] {
-    if (context.activity.activity_type === 'treadmill' && context.activity.source === 'manual') {
+    if (context.activity.activity_type !== 'treadmill') {
+      return [];
+    }
+    if (context.activity.source === 'manual') {
       return [makeSignal(this.code, config, 'manual', 'non_manual')];
+    }
+    const steps = context.activity.steps;
+    if (
+      context.activity.source === 'console' &&
+      (steps === undefined || steps === null || steps <= 0)
+    ) {
+      return [
+        makeSignal(this.code, config, 'console_no_steps', 'sensor_or_steps', {
+          source: 'console',
+          steps: steps ?? null,
+        }),
+      ];
     }
     return [];
   }
