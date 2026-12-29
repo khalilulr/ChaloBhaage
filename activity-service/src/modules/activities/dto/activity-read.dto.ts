@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class ActivitySplitDto {
   @ApiProperty({ example: 1 })
@@ -61,9 +63,17 @@ export class ActivityRoutePreviewDto {
 
 export class UpdateActivityDto {
   @ApiProperty({ example: 'Morning Tempo Run', minLength: 1, maxLength: 80 })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(80)
   title!: string;
 
   @ApiPropertyOptional({ example: 'Felt strong on the final km.', maxLength: 280, nullable: true })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(280)
   note?: string | null;
 }
 

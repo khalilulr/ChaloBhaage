@@ -1,6 +1,10 @@
-import { HttpStatus } from '@nestjs/common';
+import { HttpStatus, INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
+import { configureApp } from '../../app.setup';
 import { AppConfig } from '../../common/config/app.config';
 import { ErrorCode } from '../../common/errors/error-codes';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { AppLogger } from '../../common/logger/logger.factory';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import {
@@ -9,6 +13,7 @@ import {
 } from '../../repositories/activity.repository.interface';
 import { ObjectCleanupRepository } from '../../repositories/object-cleanup.repository.interface';
 import { TrackStorage } from '../tracks/track-storage.interface';
+import { ActivitiesController } from './activities.controller';
 import { ActivityConfigService, DEFAULT_ACTIVITY_TRACKING_CONFIG } from './activity-config.service';
 import { ActivityPersistenceService } from './activity-persistence.service';
 import { ActivityQueryService } from './activity-query.service';
@@ -393,6 +398,114 @@ describe('Activity tracking config, treadmill rules, detail, PATCH, and DELETE',
       // Repeat delete is a safe no-op and emits nothing again
       await query.softDelete(act.id, userSubject);
       expect(executeRaw).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('PATCH /v1/activities/:id passes real JSON through ValidationPipe (valid, empty title, too long, rejected)', async () => {
+    const store = new Map<string, ActivityWithDetails>();
+    store.set('a_ok', makeActivity({ id: 'a_ok', status: 'verified', title: 'Old Title' }));
+    store.set('a_rej', makeActivity({ id: 'a_rej', status: 'rejected', title: null }));
+
+    const repo: jest.Mocked<ActivityRepository> = {
+      create: jest.fn(),
+      findById: jest.fn(async (id: string) => store.get(id) ?? null),
+      findByClientRunId: jest.fn(async (_clientRunId: string) => null),
+      countPendingByOwner: jest.fn(async (_ownerId: string) => 0),
+      listByOwner: jest.fn(),
+      getSummaryByOwner: jest.fn(),
+      softDelete: jest.fn(async (_id: string, _ownerId: string) => true),
+      updateMetadata: jest.fn(async (id: string, ownerId: string, data) => {
+        const a = store.get(id);
+        if (!a || a.owner_id !== ownerId) return null;
+        a.title = data.title;
+        a.note = data.note;
+        return { ...a };
+      }),
+      sumTreadmillCoinsForDay: jest.fn(async () => 0),
+      applyStatusEvent: jest.fn(),
+      repointOwner: jest.fn(),
+      deleteByOwner: jest.fn(),
+      findPendingOlderThan: jest.fn(),
+      findTrackRetentionCandidates: jest.fn(),
+    };
+
+    const configSvc = new ActivityConfigService();
+    const query = new ActivityQueryService(
+      repo,
+      { enqueue: jest.fn() } as unknown as ObjectCleanupRepository,
+      {
+        signedGetUrl: jest.fn(async () => 'https://minio.local/signed'),
+        delete: jest.fn(async () => undefined),
+      } as unknown as TrackStorage,
+      {
+        runInTransaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
+      } as unknown as TransactionHelper,
+      baseAppConfig,
+      configSvc,
+    );
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [ActivitiesController],
+      providers: [
+        { provide: AppConfig, useValue: baseAppConfig },
+        { provide: ActivityQueryService, useValue: query },
+        { provide: ActivityUploadService, useValue: { submit: jest.fn() } },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate: (ctx: {
+          switchToHttp: () => { getRequest: () => Record<string, unknown> };
+        }) => {
+          ctx.switchToHttp().getRequest().user = userSubject;
+          return true;
+        },
+      })
+      .compile();
+
+    const app: INestApplication = moduleRef.createNestApplication({ logger: false });
+    configureApp(app);
+    await app.init();
+
+    try {
+      // Valid body (with surrounding whitespace trimmed by DTO + service)
+      const okRes = await request(app.getHttpServer())
+        .patch('/v1/activities/a_ok')
+        .send({ title: '  Evening Park Walk  ', note: '  Steady  ' });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.data).toMatchObject({
+        id: 'a_ok',
+        title: 'Evening Park Walk',
+        note: 'Steady',
+      });
+
+      // Empty / whitespace-only title -> 422 VALIDATION_FAILED
+      const emptyRes = await request(app.getHttpServer())
+        .patch('/v1/activities/a_ok')
+        .send({ title: '   ', note: 'Still fine' });
+      expect(emptyRes.status).toBe(422);
+      expect(emptyRes.body.error.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+      // Too long title (> 80 chars) -> rejected by ValidationPipe @MaxLength(80)
+      const longTitleRes = await request(app.getHttpServer())
+        .patch('/v1/activities/a_ok')
+        .send({ title: 'x'.repeat(81) });
+      expect(longTitleRes.status).toBe(400);
+
+      // Too long note (> 280 chars) -> rejected by ValidationPipe @MaxLength(280)
+      const longNoteRes = await request(app.getHttpServer())
+        .patch('/v1/activities/a_ok')
+        .send({ title: 'Valid Title', note: 'n'.repeat(281) });
+      expect(longNoteRes.status).toBe(400);
+
+      // Rejected activity -> 422 VALIDATION_FAILED
+      const rejRes = await request(app.getHttpServer())
+        .patch('/v1/activities/a_rej')
+        .send({ title: 'Cannot Edit' });
+      expect(rejRes.status).toBe(422);
+      expect(rejRes.body.error.code).toBe(ErrorCode.VALIDATION_FAILED);
+    } finally {
+      await app.close();
     }
   });
 });
