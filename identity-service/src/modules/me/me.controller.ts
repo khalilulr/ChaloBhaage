@@ -6,16 +6,19 @@ import {
   Headers,
   HttpCode,
   Patch,
+  Post,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { MeService } from './me.service';
+import { MergeGuestDto } from './dto/merge-guest.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentSubject } from '../../common/decorators/current-subject.decorator';
 import { RequestSubject } from '../../common/types/auth.types';
 import { EnvelopeInterceptor } from '../../common/interceptors/envelope.interceptor';
+import { hashRequest, IDEMPOTENCY_KEY_HEADER } from '../../domain/idempotency/idempotency.helper';
 
 @ApiTags('Me')
 @ApiBearerAuth()
@@ -38,8 +41,9 @@ export class MeController {
 
   @Patch()
   @ApiOperation({
-    summary: 'Update current user display name',
-    description: 'Updates display name for user tokens. Guests receive 403 Forbidden.',
+    summary: 'Update current user profile and consents',
+    description:
+      'Updates display name (1-24 chars), height, birth year, and consent flags for user tokens. Guests receive 403 Forbidden.',
   })
   @ApiResponse({ status: 200, description: 'Profile updated' })
   @ApiResponse({ status: 403, description: 'Forbidden for guests' })
@@ -50,17 +54,47 @@ export class MeController {
   @Delete()
   @HttpCode(202)
   @ApiOperation({
-    summary: 'Request account deletion',
+    summary: 'Schedule account deletion',
     description:
-      'Soft-deletes the user account, revokes all sessions, and emits subject.deleted. Completed within grace period.',
+      'Marks account pending_deletion after a 7-day grace period without revoking active sessions. Returns { status, scheduled_for }.',
   })
-  @ApiResponse({ status: 202, description: 'Deletion queued' })
+  @ApiResponse({ status: 202, description: 'Deletion scheduled (pending_deletion)' })
   @ApiResponse({ status: 403, description: 'Forbidden for guests' })
-  async deleteMe(
+  async deleteMe(@CurrentSubject() subject: RequestSubject) {
+    return this.meService.deleteAccount(subject);
+  }
+
+  @Post('cancel-deletion')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Cancel scheduled account deletion',
+    description: 'Cancels a pending grace-period account deletion and restores active status.',
+  })
+  @ApiResponse({ status: 200, description: 'Deletion cancelled; account is active' })
+  @ApiResponse({ status: 403, description: 'Forbidden for guests' })
+  async cancelDeletion(@CurrentSubject() subject: RequestSubject) {
+    return this.meService.cancelDeletion(subject);
+  }
+
+  @Post('merge-guest')
+  @HttpCode(202)
+  @ApiOperation({
+    summary: 'Merge an existing guest account into the authenticated user',
+    description:
+      'Validates ownership of guest_access_token, queues account.merged event, and is idempotent on repeat calls.',
+  })
+  @ApiResponse({ status: 202, description: 'Guest merge queued' })
+  @ApiResponse({ status: 403, description: 'Forbidden for guests or guest token mismatch' })
+  @ApiResponse({ status: 404, description: 'Guest not found or expired' })
+  @ApiResponse({ status: 409, description: 'Guest already merged into another account' })
+  async mergeGuest(
     @CurrentSubject() subject: RequestSubject,
+    @Body() dto: MergeGuestDto,
     @Headers('x-trace-id') traceId: string | undefined,
+    @Headers(IDEMPOTENCY_KEY_HEADER) idempotencyKey: string | undefined,
   ) {
-    return this.meService.deleteAccount(subject, traceId);
+    const requestHash = idempotencyKey ? hashRequest(dto) : undefined;
+    return this.meService.mergeGuest(subject, dto, traceId, idempotencyKey, requestHash);
   }
 
   @Get('export')

@@ -1,0 +1,889 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "HealthController_live",
+        "summary": "Liveness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "summary": "Readiness probe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The Health Check is successful",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "ok"
+                    },
+                    "info": {
+                      "type": "object",
+                      "example": {
+                        "database": {
+                          "status": "up"
+                        }
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "status"
+                        ],
+                        "properties": {
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": true
+                      },
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "example": {},
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "status"
+                        ],
+                        "properties": {
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": true
+                      },
+                      "nullable": true
+                    },
+                    "details": {
+                      "type": "object",
+                      "example": {
+                        "database": {
+                          "status": "up"
+                        }
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "status"
+                        ],
+                        "properties": {
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Health Check is not successful",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "error"
+                    },
+                    "info": {
+                      "type": "object",
+                      "example": {
+                        "database": {
+                          "status": "up"
+                        }
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "status"
+                        ],
+                        "properties": {
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": true
+                      },
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "example": {
+                        "redis": {
+                          "status": "down",
+                          "message": "Could not connect"
+                        }
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "status"
+                        ],
+                        "properties": {
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": true
+                      },
+                      "nullable": true
+                    },
+                    "details": {
+                      "type": "object",
+                      "example": {
+                        "database": {
+                          "status": "up"
+                        },
+                        "redis": {
+                          "status": "down",
+                          "message": "Could not connect"
+                        }
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "required": [
+                          "status"
+                        ],
+                        "properties": {
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/v1/guests": {
+      "post": {
+        "operationId": "GuestsController_createGuest",
+        "summary": "Create or reuse a guest account on first app launch",
+        "description": "Creates a new guest profile or reuses an existing active one for the same device_id. Returns JWT access token and refresh token.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGuestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing active guest reused with fresh tokens"
+          },
+          "201": {
+            "description": "New guest created"
+          }
+        },
+        "tags": [
+          "Guests"
+        ]
+      }
+    },
+    "/v1/auth/signup": {
+      "post": {
+        "operationId": "AuthController_signup",
+        "summary": "Sign up with Google, Apple, or Email/Password",
+        "description": "Creates a new user account. When merge_guest_id is provided, request must contain guest Bearer token to authorize merge.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/EmailSignupDto"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OAuthSignupDto"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "User account created"
+          },
+          "403": {
+            "description": "Guest token mismatch during merge"
+          },
+          "409": {
+            "description": "Email already taken or guest already merged"
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "operationId": "AuthController_login",
+        "summary": "Log in with Email, Google, or Apple",
+        "description": "Authenticates user and returns fresh access and refresh tokens.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated successfully"
+          },
+          "401": {
+            "description": "Invalid credentials or unauthenticated"
+          },
+          "429": {
+            "description": "Rate limit exceeded (5 failed attempts)"
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "operationId": "AuthController_refresh",
+        "summary": "Rotate refresh token",
+        "description": "Invalidates presented refresh token and issues a new pair. If already-used token is presented, revokes entire family.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New token pair issued"
+          },
+          "401": {
+            "description": "Invalid, expired, or reused refresh token"
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "AuthController_logout",
+        "summary": "Log out and revoke session family",
+        "description": "Revokes the session family corresponding to the given refresh token.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Logged out successfully"
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/auth/forgot-password": {
+      "post": {
+        "operationId": "AuthController_forgotPassword",
+        "summary": "Request password reset link",
+        "description": "Generates a single-use expiring reset token for matching email accounts without leaking account existence. Always returns 202.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Reset request accepted"
+          },
+          "422": {
+            "description": "Invalid email format"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/reset-password": {
+      "post": {
+        "operationId": "AuthController_resetPassword",
+        "summary": "Reset password with single-use token",
+        "description": "Consumes reset token, updates password, and revokes all active user sessions.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password reset succeeded"
+          },
+          "400": {
+            "description": "Invalid, expired, or already-used reset token"
+          },
+          "422": {
+            "description": "Password validation failed"
+          }
+        },
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "MeController_getMe",
+        "summary": "Get current user or guest profile",
+        "description": "Returns profile details for the authenticated user or guest token.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Profile retrieved"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        },
+        "tags": [
+          "Me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "MeController_updateMe",
+        "summary": "Update current user profile and consents",
+        "description": "Updates display name (1-24 chars), height, birth year, and consent flags for user tokens. Guests receive 403 Forbidden.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Profile updated"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "tags": [
+          "Me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "MeController_deleteMe",
+        "summary": "Schedule account deletion",
+        "description": "Marks account pending_deletion after a 7-day grace period without revoking active sessions. Returns { status, scheduled_for }.",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Deletion scheduled (pending_deletion)"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "tags": [
+          "Me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/me/cancel-deletion": {
+      "post": {
+        "operationId": "MeController_cancelDeletion",
+        "summary": "Cancel scheduled account deletion",
+        "description": "Cancels a pending grace-period account deletion and restores active status.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Deletion cancelled; account is active"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "tags": [
+          "Me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/me/merge-guest": {
+      "post": {
+        "operationId": "MeController_mergeGuest",
+        "summary": "Merge an existing guest account into the authenticated user",
+        "description": "Validates ownership of guest_access_token, queues account.merged event, and is idempotent on repeat calls.",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeGuestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Guest merge queued"
+          },
+          "403": {
+            "description": "Forbidden for guests or guest token mismatch"
+          },
+          "404": {
+            "description": "Guest not found or expired"
+          },
+          "409": {
+            "description": "Guest already merged into another account"
+          }
+        },
+        "tags": [
+          "Me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/me/export": {
+      "get": {
+        "operationId": "MeController_requestExport",
+        "summary": "Request data export",
+        "description": "Emits subject.export.requested event and returns an export ticket.",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "Export requested"
+          },
+          "403": {
+            "description": "Forbidden for guests"
+          }
+        },
+        "tags": [
+          "Me"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/.well-known/jwks.json": {
+      "get": {
+        "operationId": "JwksController_getJwks",
+        "summary": "Public JSON Web Key Set (JWKS)",
+        "description": "Serves the active public keys for RS256 token verification by the API gateway and peer microservices.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Public JWKS payload"
+          }
+        },
+        "tags": [
+          "JWKS"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "ChaloBhaage – Identity Service",
+    "description": "Manages guests, user accounts, authentication tokens and events.",
+    "version": "1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [
+    {
+      "url": "http://localhost:3001"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {
+      "CreateGuestDto": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Unique device identifier",
+            "example": "android-device-abc123",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "device_id"
+        ]
+      },
+      "EmailSignupDto": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "email"
+            ],
+            "example": "email"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address",
+            "example": "user@example.com",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "description": "Password",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Display name for the new account (required for email signup)",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Aarav"
+          },
+          "merge_guest_id": {
+            "type": "string",
+            "description": "Guest ID to merge into the new user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+          }
+        },
+        "required": [
+          "provider",
+          "email",
+          "password",
+          "display_name"
+        ]
+      },
+      "OAuthSignupDto": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "apple"
+            ],
+            "example": "google"
+          },
+          "id_token": {
+            "type": "string",
+            "description": "OAuth ID token"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Optional display name override",
+            "minLength": 1,
+            "maxLength": 24
+          },
+          "merge_guest_id": {
+            "type": "string",
+            "description": "Guest ID to merge into the new user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+          }
+        },
+        "required": [
+          "provider",
+          "id_token"
+        ]
+      },
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Authentication provider",
+            "enum": [
+              "google",
+              "apple",
+              "email"
+            ],
+            "example": "google"
+          },
+          "id_token": {
+            "type": "string",
+            "description": "OAuth ID token (required for google/apple providers)"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address (required for email provider)",
+            "example": "user@example.com",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "description": "Password (required for email provider)",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "merge_guest_id": {
+            "type": "string",
+            "description": "Guest ID to merge into the authenticated user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+          }
+        },
+        "required": [
+          "provider"
+        ]
+      },
+      "RefreshDto": {
+        "type": "object",
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "description": "Refresh token to rotate",
+            "example": "rt_abc123..."
+          }
+        },
+        "required": [
+          "refresh_token"
+        ]
+      },
+      "LogoutDto": {
+        "type": "object",
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "description": "Refresh token to revoke",
+            "example": "rt_abc123..."
+          }
+        },
+        "required": [
+          "refresh_token"
+        ]
+      },
+      "ForgotPasswordDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Account email address",
+            "example": "user@example.com",
+            "maxLength": 254
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "ResetPasswordDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Single-use password reset token",
+            "minLength": 16,
+            "maxLength": 256
+          },
+          "new_password": {
+            "type": "string",
+            "description": "New password (8-128 characters)",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ]
+      },
+      "ConsentsUpdateDto": {
+        "type": "object",
+        "properties": {
+          "terms_accepted_at": {
+            "type": "string",
+            "description": "Timestamp when terms of service were accepted (ISO-8601)",
+            "format": "date-time",
+            "example": "2026-12-15T10:00:00.000Z"
+          },
+          "gps_processing": {
+            "type": "boolean",
+            "description": "Consent for GPS track processing",
+            "example": true
+          },
+          "area_ranks": {
+            "type": "boolean",
+            "description": "Consent for area leaderboards/ranks",
+            "example": false
+          },
+          "marketing": {
+            "type": "boolean",
+            "description": "Consent for marketing communications",
+            "example": false
+          }
+        }
+      },
+      "UpdateProfileDto": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "New display name",
+            "minLength": 1,
+            "maxLength": 24,
+            "example": "Jane Doe"
+          },
+          "height_cm": {
+            "type": "number",
+            "description": "Height in centimeters",
+            "minimum": 50,
+            "maximum": 280,
+            "example": 172
+          },
+          "height_unit": {
+            "type": "string",
+            "description": "Preferred height display unit",
+            "enum": [
+              "cm",
+              "ft"
+            ],
+            "example": "cm"
+          },
+          "birth_year": {
+            "type": "number",
+            "description": "Birth year (sanity range 1900..current year)",
+            "minimum": 1900,
+            "maximum": 2026,
+            "example": 1996
+          },
+          "consents": {
+            "$ref": "#/components/schemas/ConsentsUpdateDto"
+          }
+        }
+      },
+      "MergeGuestDto": {
+        "type": "object",
+        "properties": {
+          "guest_id": {
+            "type": "string",
+            "description": "Guest ID to merge into the authenticated user account",
+            "example": "g_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+          },
+          "guest_access_token": {
+            "type": "string",
+            "description": "Guest access JWT proving ownership of guest_id"
+          }
+        },
+        "required": [
+          "guest_id",
+          "guest_access_token"
+        ]
+      }
+    }
+  }
+}

@@ -46,6 +46,18 @@ export default registerAs('app', () => {
       graceDays: parseInt(process.env.DELETION_GRACE_DAYS ?? '7', 10),
     },
 
+    internalApiToken: process.env.INTERNAL_API_TOKEN ?? '',
+
+    passwordReset: {
+      ttlMinutes: parseInt(process.env.PASSWORD_RESET_TTL_MINUTES ?? '30', 10),
+      rateLimitMax: parseInt(process.env.PASSWORD_RESET_RATE_LIMIT_MAX ?? '5', 10),
+      rateLimitWindowMinutes: parseInt(
+        process.env.PASSWORD_RESET_RATE_LIMIT_WINDOW_MINUTES ?? '15',
+        10,
+      ),
+      resetUrlBase: process.env.PASSWORD_RESET_URL_BASE ?? 'http://localhost:3000/reset-password',
+    },
+
     otel: {
       serviceName: process.env.OTEL_SERVICE_NAME ?? 'identity-service',
       exporterEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? '',
