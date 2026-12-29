@@ -410,12 +410,12 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
           live_positions_mode: room.live_mode,
         });
       } else if (effectiveStatus === 'live') {
-        const version = await this.redis.nextWsVersion(room.id, room.event_version);
         if (room.live_mode === 'live') {
           const [allProgress, allPresence] = await Promise.all([
             this.redis.getAllProgress(room.id),
             this.redis.getAllPresence(room.id),
           ]);
+          const version = await this.redis.nextWsVersion(room.id, room.event_version);
           const baseEnvelope = this.buildEnrichedStandingsEnvelope(
             snapshot,
             allProgress,
@@ -432,6 +432,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
           });
         } else {
           const own = await this.redis.getMemberProgress(room.id, member.id);
+          const version = await this.redis.nextWsVersion(room.id, room.event_version);
           this.sendJson(
             socket,
             this.buildResultsOnlyProgressAck(
@@ -520,16 +521,19 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
             payload: this.buildLobbyPayload(updatedState, cfg, undefined, now),
           });
         } else if (updatedState.live_mode === 'live') {
-          const [allProgress, allPresence, version] = await Promise.all([
+          const [allProgress, allPresence] = await Promise.all([
             this.redis.getAllProgress(client.roomId),
             this.redis.getAllPresence(client.roomId),
-            this.redis.nextWsVersion(client.roomId, updatedState.event_version ?? 1),
           ]);
           allPresence[client.memberId] = {
             state: existing.state,
             connected: false,
             last_seen_ms: existing.last_seen_ms,
           };
+          const version = await this.redis.nextWsVersion(
+            client.roomId,
+            updatedState.event_version ?? 1,
+          );
           await this.redis.publishRoomFanout({
             roomId: client.roomId,
             channel: 'main',
@@ -637,12 +641,12 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
           live_positions_mode: state.live_mode,
         });
       } else if (effectiveStatus === 'live') {
-        const version = await this.redis.nextWsVersion(state.id, state.event_version ?? 1);
         if (state.live_mode === 'live') {
           const [allProgress, allPresence] = await Promise.all([
             this.redis.getAllProgress(state.id),
             this.redis.getAllPresence(state.id),
           ]);
+          const version = await this.redis.nextWsVersion(state.id, state.event_version ?? 1);
           const baseEnvelope = this.buildEnrichedStandingsEnvelope(
             state,
             allProgress,
@@ -653,6 +657,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
           this.sendJson(client.socket, personalizeStandingsPayload(baseEnvelope, client.memberId));
         } else {
           const own = await this.redis.getMemberProgress(state.id, client.memberId);
+          const version = await this.redis.nextWsVersion(state.id, state.event_version ?? 1);
           this.sendJson(
             client.socket,
             this.buildResultsOnlyProgressAck(

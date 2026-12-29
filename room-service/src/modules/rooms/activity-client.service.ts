@@ -21,6 +21,10 @@ export interface SavedRoomPartialResult {
   duration_s: number;
 }
 
+export type SaveRoomPartialOutcome =
+  | { ok: true; data: SavedRoomPartialResult }
+  | { ok: false; code: string; message: string; retryable: boolean; status?: number };
+
 export interface InternalActivityStatusResult {
   id: string;
   status: string;
@@ -33,10 +37,15 @@ export class ActivityClientService {
 
   constructor(private readonly config: AppConfig) {}
 
-  async saveRoomPartial(params: SaveRoomPartialParams): Promise<SavedRoomPartialResult | null> {
+  async saveRoomPartialWithResult(params: SaveRoomPartialParams): Promise<SaveRoomPartialOutcome> {
     const baseUrl = this.config.activityUrl;
     if (!baseUrl) {
-      return null;
+      return {
+        ok: false,
+        code: 'PARTIAL_SAVE_UNAVAILABLE',
+        message: 'Activity service URL is not configured.',
+        retryable: false,
+      };
     }
 
     const url = `${baseUrl}/internal/activities/room-partial`;
@@ -52,44 +61,85 @@ export class ActivityClientService {
         signal: AbortSignal.timeout(this.config.identityTimeoutMs),
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(
         {
           room_id: params.room_id,
-          err: err instanceof Error ? err.message : String(err),
+          err: msg,
         },
         'Failed saving partial room activity in activity-service',
       );
-      return null;
+      return {
+        ok: false,
+        code: 'PARTIAL_SAVE_UNAVAILABLE',
+        message: `Activity service request failed: ${msg}`,
+        retryable: true,
+      };
+    }
+
+    let rawJson: Record<string, unknown> | null = null;
+    try {
+      rawJson = (await res.json()) as Record<string, unknown>;
+    } catch {
+      rawJson = null;
     }
 
     if (!res.ok) {
+      const upstreamErr =
+        rawJson && typeof rawJson['error'] === 'object' && rawJson['error'] !== null
+          ? (rawJson['error'] as Record<string, unknown>)
+          : null;
+      const upstreamCode =
+        typeof upstreamErr?.['code'] === 'string' ? upstreamErr['code'] : 'PARTIAL_SAVE_FAILED';
+      const upstreamMsg =
+        typeof upstreamErr?.['message'] === 'string'
+          ? upstreamErr['message']
+          : `activity-service returned HTTP ${res.status}`;
       this.logger.warn(
-        { room_id: params.room_id, status: res.status },
+        { room_id: params.room_id, status: res.status, code: upstreamCode },
         'activity-service /internal/activities/room-partial returned non-OK status',
       );
-      return null;
+      return {
+        ok: false,
+        code: upstreamCode,
+        message: upstreamMsg,
+        status: res.status,
+        retryable: res.status >= 500 || res.status === 429 || res.status === 408,
+      };
     }
 
-    try {
-      const json = (await res.json()) as {
-        data?: SavedRoomPartialResult;
-      } & Partial<SavedRoomPartialResult>;
-      const data = json.data ?? json;
-      if (typeof data.activity_id === 'string' && data.activity_id.length > 0) {
-        return {
+    const data =
+      rawJson && typeof rawJson['data'] === 'object' && rawJson['data'] !== null
+        ? (rawJson['data'] as Partial<SavedRoomPartialResult>)
+        : ((rawJson ?? {}) as Partial<SavedRoomPartialResult>);
+
+    if (typeof data.activity_id === 'string' && data.activity_id.length > 0) {
+      return {
+        ok: true,
+        data: {
           activity_id: data.activity_id,
           status: typeof data.status === 'string' ? data.status : 'left',
           distance_m: typeof data.distance_m === 'number' ? data.distance_m : params.distance_m,
           duration_s: typeof data.duration_s === 'number' ? data.duration_s : params.duration_s,
-        };
-      }
-    } catch (err) {
-      this.logger.warn(
-        { err: err instanceof Error ? err.message : String(err) },
-        'Failed parsing response from activity-service room-partial',
-      );
+        },
+      };
     }
-    return null;
+
+    this.logger.warn(
+      { room_id: params.room_id },
+      'Failed parsing response from activity-service room-partial',
+    );
+    return {
+      ok: false,
+      code: 'PARTIAL_SAVE_INVALID_RESPONSE',
+      message: 'Activity service returned an invalid partial-save response.',
+      retryable: true,
+    };
+  }
+
+  async saveRoomPartial(params: SaveRoomPartialParams): Promise<SavedRoomPartialResult | null> {
+    const outcome = await this.saveRoomPartialWithResult(params);
+    return outcome.ok ? outcome.data : null;
   }
 
   async getActivityStatus(activityId: string): Promise<InternalActivityStatusResult | null> {

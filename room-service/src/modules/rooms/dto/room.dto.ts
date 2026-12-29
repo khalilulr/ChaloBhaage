@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -13,6 +14,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import { RoomMode } from '../../../domain';
 
@@ -171,21 +173,41 @@ export class RecentRoomsQueryDto {
   limit?: number;
 }
 
+export class AdminRoomRaceTypeConfigDto {
+  @ApiProperty({ enum: ['distance', 'timed'] })
+  @IsIn(['distance', 'timed'])
+  type!: 'distance' | 'timed';
+
+  @ApiProperty({ enum: ['km', 'min'] })
+  @IsIn(['km', 'min'])
+  unit!: 'km' | 'min';
+
+  @ApiProperty({ type: [Number] })
+  @IsArray()
+  @IsNumber({}, { each: true })
+  presets!: number[];
+
+  @ApiProperty()
+  @IsObject()
+  custom!: { min: number; max: number; step: number; default: number };
+
+  @ApiProperty()
+  @IsNumber()
+  default_target!: number;
+}
+
 export class AdminUpdateRoomConfigDto {
   @ApiPropertyOptional({ example: { min: 2, max: 20, default: 6 } })
   @IsOptional()
   @IsObject()
   slots?: { min: number; max: number; default: number };
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ type: [AdminRoomRaceTypeConfigDto] })
   @IsOptional()
-  race_types?: Array<{
-    type: 'distance' | 'timed';
-    unit: 'km' | 'min';
-    presets: number[];
-    custom: { min: number; max: number; step: number; default: number };
-    default_target: number;
-  }>;
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AdminRoomRaceTypeConfigDto)
+  race_types?: AdminRoomRaceTypeConfigDto[];
 
   @ApiPropertyOptional()
   @IsOptional()

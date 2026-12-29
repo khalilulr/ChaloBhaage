@@ -492,7 +492,7 @@
         },
         "responses": {
           "200": {
-            "description": "Left room"
+            "description": "Left room (includes activity_id, partial_save_status, and retryable partial_save_error if partial save failed during a live race)"
           }
         },
         "tags": [
@@ -896,6 +896,44 @@
           "duration_s"
         ]
       },
+      "AdminRoomRaceTypeConfigDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "distance",
+              "timed"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "km",
+              "min"
+            ]
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "custom": {
+            "type": "object"
+          },
+          "default_target": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "type",
+          "unit",
+          "presets",
+          "custom",
+          "default_target"
+        ]
+      },
       "AdminUpdateRoomConfigDto": {
         "type": "object",
         "properties": {
@@ -910,7 +948,7 @@
           "race_types": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/AdminRoomRaceTypeConfigDto"
             }
           },
           "runner_name": {

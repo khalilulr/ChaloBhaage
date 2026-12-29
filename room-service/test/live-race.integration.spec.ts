@@ -141,6 +141,7 @@ describe('Live Race & Results Server-Driven Integration', () => {
 
   const activityStatusMap = new Map<string, string>();
   const partialCalls: Array<Record<string, unknown>> = [];
+  let failNextRoomPartial = false;
   const originalEnv = { ...process.env };
 
   async function signJwt(sub: string, subType: 'guest' | 'user', premium = false): Promise<string> {
@@ -177,6 +178,20 @@ describe('Live Race & Results Server-Driven Integration', () => {
         const chunks: Buffer[] = [];
         req.on('data', (c) => chunks.push(c));
         req.on('end', () => {
+          if (failNextRoomPartial) {
+            failNextRoomPartial = false;
+            res.writeHead(503, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                data: null,
+                error: {
+                  code: 'SERVICE_UNAVAILABLE',
+                  message: 'Temporary activity-service outage',
+                },
+              }),
+            );
+            return;
+          }
           const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<
             string,
             unknown
@@ -372,10 +387,11 @@ describe('Live Race & Results Server-Driven Integration', () => {
     });
 
     const proWs = connectBufferedWs(`${wsBase}/rooms/${roomId}?token=${proJwt}`);
-    const stdWs = connectBufferedWs(`${wsBase}/rooms/${roomId}?token=${stdJwt}`);
-    await Promise.all([proWs.waitForOpen(), stdWs.waitForOpen()]);
-
+    await proWs.waitForOpen();
     await proWs.waitForMessage((m) => m.type === 'standings');
+
+    const stdWs = connectBufferedWs(`${wsBase}/rooms/${roomId}?token=${stdJwt}`);
+    await stdWs.waitForOpen();
     await stdWs.waitForMessage((m) => m.type === 'standings');
 
     // Pro sends progress with > 500 path points to verify REST paths downsampling
@@ -457,7 +473,8 @@ describe('Live Race & Results Server-Driven Integration', () => {
     });
     expect(reconStandings).toBeDefined();
 
-    // Runner 3 leaves mid-race -> partial activity saved + marked 'left' + idempotent second call
+    // Runner 3 leaves mid-race: if activity-service fails, leave reports retryable failure; retry saves partial activity & idempotency holds
+    failNextRoomPartial = true;
     const leave1 = await request(app.getHttpServer())
       .post(`/v1/rooms/${roomId}/leave`)
       .set('Authorization', `Bearer ${leaverJwt}`)
@@ -467,9 +484,15 @@ describe('Live Race & Results Server-Driven Integration', () => {
       left: true,
       already_left: false,
       distance_m: 1450,
+      activity_id: null,
+      partial_save_status: 'failed',
+      partial_save_error: {
+        code: 'SERVICE_UNAVAILABLE',
+        retryable: true,
+      },
     });
-    expect(leave1.body.data.activity_id).toMatch(/^a_partial_/);
 
+    const callsBeforeRetry = partialCalls.length;
     const leave2 = await request(app.getHttpServer())
       .post(`/v1/rooms/${roomId}/leave`)
       .set('Authorization', `Bearer ${leaverJwt}`)
@@ -478,9 +501,27 @@ describe('Live Race & Results Server-Driven Integration', () => {
     expect(leave2.body.data).toMatchObject({
       left: true,
       already_left: true,
-      activity_id: leave1.body.data.activity_id,
       distance_m: 1450,
+      partial_save_status: 'saved',
+      partial_save_error: null,
     });
+    expect(leave2.body.data.activity_id).toMatch(/^a_partial_/);
+    expect(partialCalls.length).toBe(callsBeforeRetry + 1);
+
+    const leave3 = await request(app.getHttpServer())
+      .post(`/v1/rooms/${roomId}/leave`)
+      .set('Authorization', `Bearer ${leaverJwt}`)
+      .send({ distance_m: 1450, duration_s: 420 })
+      .expect(200);
+    expect(leave3.body.data).toMatchObject({
+      left: true,
+      already_left: true,
+      activity_id: leave2.body.data.activity_id,
+      distance_m: 1450,
+      partial_save_status: 'saved',
+      partial_save_error: null,
+    });
+    expect(partialCalls.length).toBe(callsBeforeRetry + 1);
 
     // Results while race is still running -> pending, non-member -> 403
     await request(app.getHttpServer())
@@ -574,12 +615,22 @@ describe('Live Race & Results Server-Driven Integration', () => {
     expect(outboxResults.map((r) => r.subject_id).sort()).toEqual(['u_lr_1', 'u_lr_2']);
     expect(outboxResults.some((r) => r.subject_id === 'u_lr_3')).toBe(false);
 
-    // Leaver's results view also keeps can_share=false
+    // Leaver can read final GET /results after the room finishes and keeps status='left', can_share=false
     const leaverResults = await request(app.getHttpServer())
       .get(`/v1/rooms/${roomId}/results`)
       .set('Authorization', `Bearer ${leaverJwt}`)
       .expect(200);
-    expect(leaverResults.body.data.me.can_share).toBe(false);
+    expect(leaverResults.body.data).toMatchObject({
+      status: 'ready',
+      me: {
+        activity_id: leave2.body.data.activity_id,
+        can_share: false,
+      },
+    });
+    const leaverSelfRow = (
+      leaverResults.body.data.runners as Array<{ is_me: boolean; status: string }>
+    ).find((r) => r.is_me);
+    expect(leaverSelfRow?.status).toBe('left');
 
     const raceEnded = await proWs.waitForMessage((m) => m.type === 'race.ended');
     expect(raceEnded.reason).toBe('all_finished');

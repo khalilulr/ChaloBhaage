@@ -1097,6 +1097,11 @@ export class RoomsService implements OnModuleDestroy {
         const existingResult = await tx.result.findUnique({
           where: { room_id_member_id: { room_id: room.id, member_id: previousMember.id } },
         });
+        const leftDuringLiveRace =
+          Boolean(existingResult?.left_early) ||
+          (room.go_at !== null &&
+            previousMember.left_at !== null &&
+            previousMember.left_at >= room.go_at);
         return {
           alreadyLeft: true as const,
           room,
@@ -1109,12 +1114,13 @@ export class RoomsService implements OnModuleDestroy {
           leftMemberId: previousMember.id,
           leftMemberSubjectType: previousMember.subject_type as SubjectType,
           effectiveStatus: room.status as RoomStatus,
+          leftDuringLiveRace,
           newHostName: null as string | null,
           hostTransferred: false,
           closedRoom: false,
           eventVersion: room.event_version,
           existingResult,
-          now: new Date(),
+          now: previousMember.left_at ?? new Date(),
         };
       }
 
@@ -1268,6 +1274,32 @@ export class RoomsService implements OnModuleDestroy {
     });
 
     if (result.alreadyLeft) {
+      const existingActivityId = result.existingResult?.activity_id ?? null;
+      let activityId = existingActivityId;
+      let distanceM = result.existingResult?.distance_m ?? 0;
+      let partialSaveStatus: 'saved' | 'failed' | 'not_applicable' = !result.leftDuringLiveRace
+        ? 'not_applicable'
+        : existingActivityId
+          ? 'saved'
+          : 'failed';
+      let partialSaveError: { code: string; message: string; retryable: boolean } | null = null;
+
+      if (result.leftDuringLiveRace && !existingActivityId) {
+        const retried = await this.persistPartialLeaveActivity({
+          room: result.room,
+          memberId: result.leftMemberId,
+          subjectId: subject.sub,
+          subjectType: result.leftMemberSubjectType,
+          endedAt: result.now,
+          dto,
+          existingDistanceM: distanceM,
+        });
+        activityId = retried.activity_id;
+        distanceM = retried.distance_m;
+        partialSaveStatus = retried.partial_save_status;
+        partialSaveError = retried.partial_save_error;
+      }
+
       return {
         room_id: result.room.id,
         left_member_id: result.leftMemberId,
@@ -1275,54 +1307,32 @@ export class RoomsService implements OnModuleDestroy {
         status: result.room.status as RoomStatus,
         already_left: true,
         left: true,
-        activity_id: result.existingResult?.activity_id ?? null,
-        distance_m: result.existingResult?.distance_m ?? 0,
+        activity_id: activityId,
+        distance_m: distanceM,
+        partial_save_status: partialSaveStatus,
+        partial_save_error: partialSaveError,
       };
     }
 
     let partialActivityId: string | null = null;
     let partialDistanceM = 0;
+    let partialSaveStatus: 'saved' | 'failed' | 'not_applicable' = 'not_applicable';
+    let partialSaveError: { code: string; message: string; retryable: boolean } | null = null;
 
     if (result.isLiveRaceLeave) {
-      const [progress, pathPoints] = await Promise.all([
-        this.redis.getMemberProgress(result.room.id, result.leftMemberId),
-        this.redis.getMemberPathPoints(result.room.id, result.leftMemberId),
-      ]);
-      partialDistanceM = Math.max(progress?.distance_m ?? 0, dto?.distance_m ?? 0);
-      const startedAt = result.room.go_at ?? result.room.created_at;
-      const elapsedS = Math.max(0, Math.round((result.now.getTime() - startedAt.getTime()) / 1000));
-      const durationS =
-        typeof dto?.duration_s === 'number' && Number.isFinite(dto.duration_s)
-          ? Math.max(0, Math.round(dto.duration_s))
-          : elapsedS;
-
-      const savedPartial = this.activityClient
-        ? await this.activityClient.saveRoomPartial({
-            owner_id: subject.sub,
-            owner_type: result.leftMemberSubjectType,
-            client_run_id: `room-leave-${result.room.id}-${result.leftMemberId}`,
-            room_id: result.room.id,
-            activity_type: 'run',
-            started_at: startedAt.toISOString(),
-            ended_at: result.now.toISOString(),
-            duration_s: durationS,
-            distance_m: partialDistanceM,
-            track: pathPoints.length > 0 ? pathPoints : undefined,
-          })
-        : null;
-
-      if (savedPartial) {
-        partialActivityId = savedPartial.activity_id;
-        await this.prisma.result.updateMany({
-          where: { room_id: result.room.id, member_id: result.leftMemberId },
-          data: {
-            distance_m: partialDistanceM,
-            activity_id: savedPartial.activity_id,
-            activity_status: savedPartial.status,
-            left_early: true,
-          },
-        });
-      }
+      const saved = await this.persistPartialLeaveActivity({
+        room: result.room,
+        memberId: result.leftMemberId,
+        subjectId: subject.sub,
+        subjectType: result.leftMemberSubjectType,
+        endedAt: result.now,
+        dto,
+        existingDistanceM: 0,
+      });
+      partialActivityId = saved.activity_id;
+      partialDistanceM = saved.distance_m;
+      partialSaveStatus = saved.partial_save_status;
+      partialSaveError = saved.partial_save_error;
     }
 
     const membersForRedis =
@@ -1407,11 +1417,11 @@ export class RoomsService implements OnModuleDestroy {
         },
       });
       if (result.room.live_mode === 'live') {
-        const [allProgress, allPresence, wsVersion] = await Promise.all([
+        const [allProgress, allPresence] = await Promise.all([
           this.redis.getAllProgress(result.room.id),
           this.redis.getAllPresence(result.room.id),
-          this.redis.nextWsVersion(result.room.id, result.eventVersion),
         ]);
+        const wsVersion = await this.redis.nextWsVersion(result.room.id, result.eventVersion);
         const runners = buildEnrichedRunners({
           mode: result.room.mode as RoomMode,
           targetValue: result.room.target_value,
@@ -1459,6 +1469,111 @@ export class RoomsService implements OnModuleDestroy {
       left: true,
       activity_id: partialActivityId,
       distance_m: partialDistanceM,
+      partial_save_status: partialSaveStatus,
+      partial_save_error: partialSaveError,
+    };
+  }
+
+  private async persistPartialLeaveActivity(params: {
+    room: { id: string; go_at: Date | null; created_at: Date };
+    memberId: string;
+    subjectId: string;
+    subjectType: SubjectType;
+    endedAt: Date;
+    dto?: LeaveRoomDto;
+    existingDistanceM: number;
+  }): Promise<{
+    activity_id: string | null;
+    distance_m: number;
+    partial_save_status: 'saved' | 'failed';
+    partial_save_error: { code: string; message: string; retryable: boolean } | null;
+  }> {
+    const [progress, pathPoints] = await Promise.all([
+      this.redis.getMemberProgress(params.room.id, params.memberId),
+      this.redis.getMemberPathPoints(params.room.id, params.memberId),
+    ]);
+    const partialDistanceM = Math.max(
+      params.existingDistanceM,
+      progress?.distance_m ?? 0,
+      params.dto?.distance_m ?? 0,
+    );
+    const startedAt = params.room.go_at ?? params.room.created_at;
+    const elapsedS = Math.max(
+      0,
+      Math.round((params.endedAt.getTime() - startedAt.getTime()) / 1000),
+    );
+    const durationS =
+      typeof params.dto?.duration_s === 'number' && Number.isFinite(params.dto.duration_s)
+        ? Math.max(0, Math.round(params.dto.duration_s))
+        : elapsedS;
+
+    if (!this.activityClient) {
+      return {
+        activity_id: null,
+        distance_m: partialDistanceM,
+        partial_save_status: 'failed',
+        partial_save_error: {
+          code: 'PARTIAL_SAVE_UNAVAILABLE',
+          message: 'Activity service client is not configured.',
+          retryable: false,
+        },
+      };
+    }
+
+    const payload = {
+      owner_id: params.subjectId,
+      owner_type: params.subjectType,
+      client_run_id: `room-leave-${params.room.id}-${params.memberId}`,
+      room_id: params.room.id,
+      activity_type: 'run' as const,
+      started_at: startedAt.toISOString(),
+      ended_at: params.endedAt.toISOString(),
+      duration_s: durationS,
+      distance_m: partialDistanceM,
+      track: pathPoints.length > 0 ? pathPoints : undefined,
+    };
+
+    const outcome =
+      typeof this.activityClient.saveRoomPartialWithResult === 'function'
+        ? await this.activityClient.saveRoomPartialWithResult(payload)
+        : await this.activityClient.saveRoomPartial(payload).then((res) =>
+            res
+              ? { ok: true as const, data: res }
+              : {
+                  ok: false as const,
+                  code: 'PARTIAL_SAVE_FAILED',
+                  message: 'Failed saving partial room activity.',
+                  retryable: true,
+                },
+          );
+
+    if (outcome.ok) {
+      await this.prisma.result.updateMany({
+        where: { room_id: params.room.id, member_id: params.memberId },
+        data: {
+          distance_m: partialDistanceM,
+          activity_id: outcome.data.activity_id,
+          activity_status: outcome.data.status,
+          left_early: true,
+        },
+      });
+      return {
+        activity_id: outcome.data.activity_id,
+        distance_m: partialDistanceM,
+        partial_save_status: 'saved',
+        partial_save_error: null,
+      };
+    }
+
+    return {
+      activity_id: null,
+      distance_m: partialDistanceM,
+      partial_save_status: 'failed',
+      partial_save_error: {
+        code: outcome.code,
+        message: outcome.message,
+        retryable: outcome.retryable,
+      },
     };
   }
 

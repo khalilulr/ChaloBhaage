@@ -228,7 +228,11 @@ export class RoomsController {
     summary:
       'Leave a room (idempotent; transfers host/closes empty lobby, or saves partial activity during live race)',
   })
-  @ApiResponse({ status: 200, description: 'Left room' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Left room (includes activity_id, partial_save_status, and retryable partial_save_error if partial save failed during a live race)',
+  })
   leaveRoom(
     @Param('id') id: string,
     @CurrentSubject() subject: RequestSubject,
