@@ -936,4 +936,38 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
     expect(raceHtml.text).not.toContain('u_carol');
     expect(raceHtml.text).not.toContain('Evening 5K');
   });
+
+  it('disables active share cards on activity.deleted and returns 410 on /s/:token', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Idempotency-Key', 'del_card_1')
+      .send({
+        activity_id: 'a_run_ok',
+        theme_id: 'chalk',
+        options: { route: true, pace: true, coins: true, podium: false },
+      });
+    expect(created.status).toBe(201);
+    const token = String(created.body.data.url).split('/').pop()!;
+
+    await eventsHandler.handleEnvelope('activity.deleted', {
+      event_id: 'ev_a_run_ok_deleted',
+      type: 'activity.deleted',
+      version: 1,
+      occurred_at: '2026-12-20T10:00:00.000Z',
+      producer: 'activity-service',
+      trace_id: 'tr_del',
+      payload: {
+        activity_id: 'a_run_ok',
+        owner_id: 'u_alice',
+        owner_type: 'user',
+        type: 'run',
+        previous_status: 'verified',
+        started_at: '2026-12-10T05:34:56.000Z',
+        deleted_at: '2026-12-20T10:00:00.000Z',
+      },
+    });
+
+    const pageRes = await request(app.getHttpServer()).get(`/s/${token}`);
+    expect(pageRes.status).toBe(410);
+  });
 });

@@ -4,7 +4,12 @@ import { Injectable } from '@nestjs/common';
 import Ajv, { ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
 
-export const CONTRACT_EVENTS = ['subject.deleted', 'activity.flagged', 'appeal.resolved'] as const;
+export const CONTRACT_EVENTS = [
+  'subject.deleted',
+  'activity.flagged',
+  'activity.deleted',
+  'appeal.resolved',
+] as const;
 
 export type ContractEventType = (typeof CONTRACT_EVENTS)[number];
 

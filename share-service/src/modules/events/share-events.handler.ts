@@ -16,6 +16,7 @@ export class NonRetryableEventError extends Error {
 export const CONSUMED_EVENT_TYPES = [
   'subject.deleted',
   'activity.flagged',
+  'activity.deleted',
   'appeal.resolved',
 ] as const;
 export type ConsumedEventType = (typeof CONSUMED_EVENT_TYPES)[number];
@@ -71,6 +72,11 @@ export class ShareEventsHandler {
       return;
     }
 
+    if (expectedEventType === 'activity.deleted') {
+      await this.handleActivityDeleted(rawEnvelope as EventEnvelope<{ activity_id: string }>);
+      return;
+    }
+
     if (expectedEventType === 'appeal.resolved') {
       await this.handleAppealResolved(
         rawEnvelope as EventEnvelope<{ activity_id: string; outcome: 'overturned' | 'upheld' }>,
@@ -107,6 +113,17 @@ export class ShareEventsHandler {
     }
 
     await this.disableCardsForActivity(envelope.payload.activity_id, 'activity_flagged');
+    await this.processedEvents.markProcessed(envelope.event_id);
+  }
+
+  private async handleActivityDeleted(
+    envelope: EventEnvelope<{ activity_id: string }>,
+  ): Promise<void> {
+    if (await this.processedEvents.exists(envelope.event_id)) {
+      return;
+    }
+
+    await this.disableCardsForActivity(envelope.payload.activity_id, 'activity_deleted');
     await this.processedEvents.markProcessed(envelope.event_id);
   }
 
