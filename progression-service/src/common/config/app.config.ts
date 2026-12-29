@@ -177,6 +177,28 @@ export class AppConfig {
     return Number(this.config.get<string>('HTTP_CLIENT_TIMEOUT_MS', '5000'));
   }
 
+  get identityUrl(): string | null {
+    const explicit = this.config.get<string>('IDENTITY_URL')?.trim();
+    if (explicit) {
+      return explicit.replace(/\/+$/, '');
+    }
+    try {
+      const parsed = new URL(this.identityJwksUrl);
+      return parsed.origin;
+    } catch {
+      return null;
+    }
+  }
+
+  get identityInternalToken(): string {
+    return this.config.get<string>('IDENTITY_INTERNAL_TOKEN') || this.internalApiToken;
+  }
+
+  get rankCacheTtlMs(): number {
+    const parsed = Number(this.config.get<string>('RANK_CACHE_TTL_MS', '30000'));
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 30000;
+  }
+
   get consumerPrefetch(): number {
     return Number(this.config.get<string>('CONSUMER_PREFETCH', '10'));
   }

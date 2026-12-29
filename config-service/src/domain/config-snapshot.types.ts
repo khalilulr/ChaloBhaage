@@ -4,6 +4,7 @@ export const CONFIG_SECTIONS = [
   'rank_tiers',
   'badges',
   'shop_items',
+  'area_scopes',
 ] as const;
 
 export type ConfigSection = (typeof CONFIG_SECTIONS)[number];
@@ -86,12 +87,20 @@ export interface ShopItemConfig {
   price: number;
 }
 
+export interface AreaScopeConfig {
+  scope: string;
+  label: string;
+  order: number;
+  enabled: boolean;
+}
+
 export interface ConfigSnapshot {
   levels: LevelConfig[];
   settings: ConfigSettings;
   rank_tiers: RankTierConfig[];
   badges: BadgeConfig[];
   shop_items: ShopItemConfig[];
+  area_scopes?: AreaScopeConfig[];
 }
 
 export interface ValidationErrorDetail {
