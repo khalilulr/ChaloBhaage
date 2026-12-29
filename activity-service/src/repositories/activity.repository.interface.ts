@@ -22,6 +22,7 @@ export interface CreateActivityInput {
   client_run_id: string;
   payload_hash: string;
   activity_type: ActivityType;
+  status?: ActivityStatus;
   started_at: Date;
   ended_at: Date;
   duration_s: number;
@@ -41,7 +42,7 @@ export interface CreateActivityInput {
   app_version: string | null;
   mock_location?: boolean;
   splits: Array<{ km_index: number; split_s: number }>;
-  outbox: {
+  outbox?: {
     id: string;
     event_type: string;
     routing_key: string;

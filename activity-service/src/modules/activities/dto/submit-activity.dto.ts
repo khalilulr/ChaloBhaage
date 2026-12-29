@@ -110,9 +110,58 @@ export class SubmitActivityResponseDto {
   @ApiProperty({ example: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
   activity_id!: string;
 
-  @ApiProperty({ enum: ['pending', 'verified', 'rejected'], example: 'pending' })
+  @ApiProperty({ enum: ['pending', 'verified', 'rejected', 'left'], example: 'pending' })
   status!: string;
 
   @ApiProperty({ example: 40 })
   estimated_coins!: number;
+}
+
+export class SaveRoomPartialActivityDto {
+  @ApiProperty({ example: 'u_01JDP9...' })
+  owner_id!: string;
+
+  @ApiPropertyOptional({ enum: ['guest', 'user'], example: 'user' })
+  owner_type?: 'guest' | 'user';
+
+  @ApiProperty({ example: 'room-leave-r_01-m_01' })
+  client_run_id!: string;
+
+  @ApiProperty({ example: 'r_01J...' })
+  room_id!: string;
+
+  @ApiPropertyOptional({ enum: ['run', 'walk'], example: 'run' })
+  activity_type?: 'run' | 'walk';
+
+  @ApiProperty({ example: '2026-12-02T05:00:00.000Z', format: 'date-time' })
+  started_at!: string;
+
+  @ApiProperty({ example: '2026-12-02T05:10:00.000Z', format: 'date-time' })
+  ended_at!: string;
+
+  @ApiProperty({ example: 600, minimum: 0 })
+  duration_s!: number;
+
+  @ApiProperty({ example: 1850.5, minimum: 0 })
+  distance_m!: number;
+
+  @ApiPropertyOptional({ type: [TrackPointDto] })
+  track?: TrackPointDto[];
+}
+
+export class SaveRoomPartialActivityResponseDto {
+  @ApiProperty({ example: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  activity_id!: string;
+
+  @ApiProperty({ enum: ['left'], example: 'left' })
+  status!: string;
+
+  @ApiProperty({ example: 1850.5 })
+  distance_m!: number;
+
+  @ApiProperty({ example: 600 })
+  duration_s!: number;
+
+  @ApiProperty({ example: false })
+  replayed!: boolean;
 }
