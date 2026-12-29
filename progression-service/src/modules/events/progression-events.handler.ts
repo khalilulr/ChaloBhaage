@@ -278,6 +278,7 @@ export class ProgressionEventsHandler {
       previous_status: string;
       started_at: string;
       deleted_at: string;
+      distance_m?: number;
     }>,
   ): Promise<void> {
     await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
@@ -287,6 +288,12 @@ export class ProgressionEventsHandler {
       await this.progressionService.revokeActivityStreakDayInTx(tx, {
         activity_id: envelope.payload.activity_id,
         user_id: envelope.payload.owner_id,
+      });
+      await this.progressionService.revokeActivityStatsAndRatingInTx?.(tx, {
+        activity_id: envelope.payload.activity_id,
+        user_id: envelope.payload.owner_id,
+        type: envelope.payload.type,
+        distance_m: envelope.payload.distance_m,
       });
       await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.owner_id);
       if (this.rankCache?.invalidateUser) {
