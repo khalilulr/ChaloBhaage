@@ -17,14 +17,17 @@ RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm install --no-audit --no-fund
 # ══ Stage 2 – builder ════════════════════════════════════════════════════════
 FROM node:20-alpine AS builder
 
+ARG PRISMA_ENGINES_MIRROR
+
 WORKDIR /app
 
 RUN apk add --no-cache openssl libc6-compat
 
 COPY --from=deps /app/node_modules ./node_modules
+COPY prisma ./prisma/
+RUN NODE_OPTIONS="--dns-result-order=ipv4first" sh -c 'for i in 1 2 3; do npx prisma generate && exit 0; [ "$i" -eq 3 ] && exit 1; sleep 3; done'
 COPY . .
 
-RUN npx prisma generate
 RUN npm run build
 
 # ══ Stage 3 – production ═════════════════════════════════════════════════════
@@ -59,6 +62,8 @@ CMD ["node", "dist/main"]
 # ══ Stage 4 – development (used by docker-compose) ═══════════════════════════
 FROM node:20-alpine AS development
 
+ARG PRISMA_ENGINES_MIRROR
+
 WORKDIR /app
 ENV NODE_ENV=development
 ENV PORT=3011
@@ -68,9 +73,10 @@ RUN apk add --no-cache openssl libc6-compat
 COPY package*.json ./
 RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm install --no-audit --no-fund --ignore-scripts
 
+COPY prisma ./prisma/
+RUN NODE_OPTIONS="--dns-result-order=ipv4first" sh -c 'for i in 1 2 3; do npx prisma generate && exit 0; [ "$i" -eq 3 ] && exit 1; sleep 3; done'
 COPY . .
 
-RUN npx prisma generate
 RUN npm run build
 
 EXPOSE 3011

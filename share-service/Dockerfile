@@ -11,11 +11,13 @@ COPY package*.json ./
 RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm ci --no-audit --no-fund
 
 FROM node:20-alpine AS builder
+ARG PRISMA_ENGINES_MIRROR
 WORKDIR /app
 RUN apk add --no-cache openssl libc6-compat fontconfig ttf-dejavu
 COPY --from=deps /app/node_modules ./node_modules
+COPY prisma ./prisma/
+RUN NODE_OPTIONS="--dns-result-order=ipv4first" sh -c 'for i in 1 2 3; do npx prisma generate && exit 0; [ "$i" -eq 3 ] && exit 1; sleep 3; done'
 COPY . .
-RUN npx prisma generate
 RUN npm run build
 
 FROM node:20-alpine AS production
@@ -41,12 +43,14 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
 CMD ["node", "dist/main"]
 
 FROM node:20-alpine AS development
+ARG PRISMA_ENGINES_MIRROR
 WORKDIR /app
 RUN apk add --no-cache openssl libc6-compat fontconfig ttf-dejavu
 COPY package*.json ./
 RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm ci --no-audit --no-fund
+COPY prisma ./prisma/
+RUN NODE_OPTIONS="--dns-result-order=ipv4first" sh -c 'for i in 1 2 3; do npx prisma generate && exit 0; [ "$i" -eq 3 ] && exit 1; sleep 3; done'
 COPY . .
-RUN npx prisma generate
 RUN npm run build
 
 EXPOSE 3007
