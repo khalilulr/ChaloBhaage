@@ -75,7 +75,7 @@
             "example": {
               "counts_for_levels": false,
               "counts_for_rank": false,
-              "counts_for_streak": true,
+              "counts_for_streak": false,
               "daily_coin_cap": 100,
               "flat_coins_per_km": 4,
               "max_distance_km": 25,
