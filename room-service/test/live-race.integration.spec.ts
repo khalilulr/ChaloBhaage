@@ -538,6 +538,49 @@ describe('Live Race & Results Server-Driven Integration', () => {
       results_ready: true,
     });
 
+    // Retrying finish with the SAME Idempotency-Key returns the identical response and does NOT finish twice
+    const finStdReplay = await request(app.getHttpServer())
+      .post(`/v1/rooms/${roomId}/finish`)
+      .set('Authorization', `Bearer ${stdJwt}`)
+      .set('Idempotency-Key', 'fin-key-std-1')
+      .send({ activity_id: 'a_std_pending_2', distance_m: 5000, duration_s: 1250 })
+      .expect(200);
+    expect(finStdReplay.body.data).toEqual(finStd.body.data);
+
+    // Same Idempotency-Key with different payload must conflict cleanly (409)
+    await request(app.getHttpServer())
+      .post(`/v1/rooms/${roomId}/finish`)
+      .set('Authorization', `Bearer ${stdJwt}`)
+      .set('Idempotency-Key', 'fin-key-std-1')
+      .send({ activity_id: 'a_std_pending_2', distance_m: 5100, duration_s: 1250 })
+      .expect(409);
+
+    const finishEventsCount = await prisma.roomEvent.count({
+      where: { room_id: roomId, type: 'finished' },
+    });
+    expect(finishEventsCount).toBe(1);
+
+    const allOutbox = await prisma.outbox.findMany({ where: { topic: 'race.finished' } });
+    const roomOutboxEvents = allOutbox.filter(
+      (ev) =>
+        ((ev.payload as Record<string, unknown>)['payload'] as Record<string, unknown>)[
+          'room_id'
+        ] === roomId,
+    );
+    expect(roomOutboxEvents).toHaveLength(1);
+    const outboxResults = (
+      (roomOutboxEvents[0].payload as Record<string, unknown>)['payload'] as Record<string, unknown>
+    )['results'] as Array<{ subject_id: string }>;
+    expect(outboxResults.map((r) => r.subject_id).sort()).toEqual(['u_lr_1', 'u_lr_2']);
+    expect(outboxResults.some((r) => r.subject_id === 'u_lr_3')).toBe(false);
+
+    // Leaver's results view also keeps can_share=false
+    const leaverResults = await request(app.getHttpServer())
+      .get(`/v1/rooms/${roomId}/results`)
+      .set('Authorization', `Bearer ${leaverJwt}`)
+      .expect(200);
+    expect(leaverResults.body.data.me.can_share).toBe(false);
+
     const raceEnded = await proWs.waitForMessage((m) => m.type === 'race.ended');
     expect(raceEnded.reason).toBe('all_finished');
 

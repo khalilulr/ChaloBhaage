@@ -382,6 +382,21 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
     });
     expect(resultsRes.body.data.results[1]).toMatchObject({ rank: 2, left: true, award: null });
 
+    const outboxRows = await prisma.outbox.findMany({ where: { topic: 'race.finished' } });
+    const rmOutbox = outboxRows.find(
+      (ev) =>
+        ((ev.payload as Record<string, unknown>)['payload'] as Record<string, unknown>)[
+          'room_id'
+        ] === roomId,
+    );
+    expect(rmOutbox).toBeDefined();
+    const emittedSubjects = (
+      ((rmOutbox!.payload as Record<string, unknown>)['payload'] as Record<string, unknown>)[
+        'results'
+      ] as Array<{ subject_id: string }>
+    ).map((r) => r.subject_id);
+    expect(emittedSubjects).toEqual(['u_rm_host']);
+
     // Non-host cannot rematch
     await request(app.getHttpServer())
       .post(`/v1/rooms/${roomId}/rematch`)

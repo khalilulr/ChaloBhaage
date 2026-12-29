@@ -2864,18 +2864,21 @@ export class RoomsService implements OnModuleDestroy {
       payload: {
         room_id: room.id,
         mode: room.mode as RoomMode,
-        results: ranked.map((r) => {
-          const member = memberById.get(r.memberId)!;
-          return {
-            member_id: r.memberId,
-            subject_id: member.subject_id,
-            subject_type: member.subject_type as SubjectType,
-            rank: r.rank,
-            distance_m: r.distanceM,
-            finish_s: r.finishS,
-            tied: r.tied,
-          };
-        }),
+        results: ranked
+          .filter((r) => !r.leftEarly)
+          .map((r) => {
+            const member = memberById.get(r.memberId)!;
+            return {
+              member_id: r.memberId,
+              subject_id: member.subject_id,
+              subject_type: member.subject_type as SubjectType,
+              rank: r.rank,
+              distance_m: r.distanceM,
+              finish_s: r.finishS,
+              tied: r.tied,
+              left_early: false,
+            };
+          }),
       },
     };
 
