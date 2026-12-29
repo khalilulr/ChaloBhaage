@@ -77,6 +77,11 @@ describe('progression-service activity.deleted handling', () => {
           events.push(data);
           return data;
         }),
+        delete: jest.fn(async ({ where }: { where: { id: string } }) => {
+          const idx = events.findIndex((e) => e.id === where.id);
+          if (idx >= 0) events.splice(idx, 1);
+          return {};
+        }),
       },
       userStats: {
         findUnique: jest.fn(async () => ({ ...stats })),
@@ -215,9 +220,7 @@ describe('progression-service activity.deleted handling', () => {
     expect(stats.walks).toBe(0);
     expect(stats.total_km).toBe(0);
     expect(rating.rating).toBe(1000);
-    expect(events.some((e) => e.source === 'activity_deleted' && e.ref_id === 'a_walk_only')).toBe(
-      true,
-    );
+    expect(events.some((e) => e.ref_id === 'a_walk_only')).toBe(false);
 
     // Double delivery (even without processed_events dedupe) changes nothing twice
     const second = await svc.revokeActivityStatsAndRatingInTx(tx, {

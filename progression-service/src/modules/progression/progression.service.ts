@@ -646,9 +646,9 @@ export class ProgressionService {
   }
 
   /**
-   * Reverts user_stats counts/records and the rating delta applied by a deleted run or walk.
-   * Uses a deterministic `rating_events` row (`source: 'activity_deleted'`, `ref_id: activity_id`)
-   * so redelivery across distinct event IDs is strictly idempotent.
+   * Reverts user_stats counts/records and the rating delta applied by a deleted run or walk,
+   * removing the original `rating_events` row (`source: 'activity'`, `ref_id: activity_id`) so
+   * `rating_events_source_check` stays intact and redelivery is strictly idempotent.
    * Level records are intentionally left unchanged, matching the appeal-upheld path.
    */
   async revokeActivityStatsAndRatingInTx(
@@ -670,25 +670,6 @@ export class ProgressionService {
     }
     if (!tx.ratingEvent?.findUnique || !tx.userStats?.findUnique) {
       return { reverted: false, rating_after: null, mode_count_after: null };
-    }
-
-    const existingReversal = await tx.ratingEvent.findUnique({
-      where: {
-        user_id_type_source_ref_id: {
-          user_id: input.user_id,
-          type: input.type,
-          source: 'activity_deleted',
-          ref_id: input.activity_id,
-        },
-      },
-      select: { id: true, rating_after: true },
-    });
-    if (existingReversal) {
-      return {
-        reverted: false,
-        rating_after: existingReversal.rating_after,
-        mode_count_after: null,
-      };
     }
 
     const originalEvent = await tx.ratingEvent.findUnique({
@@ -768,20 +749,8 @@ export class ProgressionService {
       },
     });
 
-    await tx.ratingEvent.create({
-      data: {
-        id: generateRatingEventId(),
-        user_id: userId,
-        type: mode,
-        source: 'activity_deleted',
-        ref_id: input.activity_id,
-        delta: nextRating - lockedRating.rating,
-        rating_before: lockedRating.rating,
-        rating_after: nextRating,
-        config_version: snapshot.version,
-        created_at: now,
-      },
-    });
+    // Delete original rating event so rating_events_source_check is respected and replays are no-ops
+    await tx.ratingEvent.delete({ where: { id: originalEvent.id } });
 
     return {
       reverted: true,
