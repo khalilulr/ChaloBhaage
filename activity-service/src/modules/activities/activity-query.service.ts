@@ -259,10 +259,42 @@ export class ActivityQueryService {
       }
     }
 
+    const deletedAt = new Date();
+    const outboxEventId = `ev_${id}_deleted`;
+    const deletedEnvelope = {
+      event_id: outboxEventId,
+      type: 'activity.deleted',
+      version: 1,
+      occurred_at: deletedAt.toISOString(),
+      producer: 'activity-service',
+      trace_id: '',
+      payload: {
+        activity_id: existing.id,
+        owner_id: existing.owner_id,
+        owner_type: existing.owner_type,
+        type: existing.activity_type,
+        previous_status: existing.status,
+        started_at: existing.started_at.toISOString(),
+        deleted_at: deletedAt.toISOString(),
+      },
+    };
+
     await this.txHelper.runInTransaction(async (tx) => {
       await this.activityRepo.softDelete(id, subject.sub, tx);
       if (trackKey && storageDeleteError !== null) {
         await this.cleanupRepo.enqueue(trackKey, storageDeleteError, tx);
+      }
+      if (typeof tx?.$executeRaw === 'function') {
+        await tx.$executeRaw`
+          INSERT INTO "outbox" ("id", "event_type", "routing_key", "payload")
+          VALUES (
+            ${outboxEventId},
+            ${'activity.deleted'},
+            ${'activity.deleted'},
+            ${JSON.stringify(deletedEnvelope)}::jsonb
+          )
+          ON CONFLICT ("id") DO NOTHING
+        `;
       }
     });
   }

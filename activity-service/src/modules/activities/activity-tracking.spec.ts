@@ -376,4 +376,23 @@ describe('Activity tracking config, treadmill rules, detail, PATCH, and DELETE',
     await verified.query.softDelete('a_test_1', userSubject);
     expect(verified.trackStorage.delete).toHaveBeenCalledTimes(1);
   });
+
+  it('emits activity.deleted outbox event on softDelete for both pending and verified activities', async () => {
+    for (const status of ['pending', 'verified'] as const) {
+      const executeRaw = jest.fn(async () => 1);
+      const act = makeActivity({ id: `a_del_${status}`, status });
+      const { query } = makeHarness({ activity: act });
+      (query as unknown as { txHelper: TransactionHelper }).txHelper = {
+        runInTransaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+          fn({ $executeRaw: executeRaw }),
+        ),
+      } as unknown as TransactionHelper;
+
+      await query.softDelete(act.id, userSubject);
+      expect(executeRaw).toHaveBeenCalledTimes(1);
+      // Repeat delete is a safe no-op and emits nothing again
+      await query.softDelete(act.id, userSubject);
+      expect(executeRaw).toHaveBeenCalledTimes(1);
+    }
+  });
 });

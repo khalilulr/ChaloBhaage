@@ -12,6 +12,7 @@ export const CONTRACT_EVENTS = [
   'appeal.resolved',
   'account.merged',
   'subject.deleted',
+  'activity.deleted',
   'coins.credited',
   'level.cleared',
 ] as const;
