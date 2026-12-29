@@ -18,11 +18,14 @@ import {
   WS_CLOSE_POLICY_VIOLATION,
   WS_CLOSE_TOO_LARGE,
   WS_CLOSE_UNAUTHENTICATED,
+  buildEnrichedRunners,
+  buildRaceMeta,
   buildRoomTitle,
   canAccessPathsChannel,
   canStartRoom,
   colorKeyForColor,
   computeDistanceFinishSeconds,
+  computeProgressPct,
   computeStandings,
   decideLiveMode,
   deriveRoomStatus,
@@ -33,10 +36,12 @@ import {
   isMemberSilent,
   isWsFrameOversized,
   parseRoomWsUrl,
+  personalizeStandingsPayload,
 } from '../../domain';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ROOM_REDIS_FINISH_TTL_S,
+  RedisMemberPresence,
   RedisMemberProgress,
   RedisPathPoint,
   RedisRoomMemberSnapshot,
@@ -179,12 +184,14 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const now = new Date();
+    const earlyCfg = await this.roomConfigService.getSettings();
     const effectiveStatus = deriveRoomStatus(
       room.status as RoomStatus,
       room.go_at,
       now,
       room.mode as RoomMode,
       room.target_value,
+      earlyCfg.race_timeout_s,
     );
 
     // Members who left in lobby before start cannot connect without rejoining
@@ -244,12 +251,26 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    // Reconnect before room finishes: restore active state if previously marked left
+    // Reconnect before room finishes: restore active state if previously marked left silently
     let reconnectedFromLeft = false;
     if (
       member.left_at !== null &&
       (effectiveStatus === 'countdown' || effectiveStatus === 'live')
     ) {
+      const explicitLeaveResult = await this.prisma.result.findUnique({
+        where: { room_id_member_id: { room_id: room.id, member_id: member.id } },
+        select: { left_early: true },
+      });
+      if (explicitLeaveResult?.left_early) {
+        detachEarlyListeners();
+        this.closeWithError(
+          socket,
+          WS_CLOSE_FORBIDDEN,
+          'FORBIDDEN',
+          'Runner has already left this race.',
+        );
+        return;
+      }
       const updated = await this.prisma.member.updateMany({
         where: { id: member.id, left_at: { not: null }, removed: false },
         data: { left_at: null },
@@ -310,7 +331,14 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
 
       // Ensure Redis state is present and fresh
       const refreshedMembers = await this.prisma.member.findMany({
-        where: { room_id: room.id, left_at: null, removed: false },
+        where:
+          effectiveStatus === 'lobby'
+            ? { room_id: room.id, left_at: null, removed: false }
+            : {
+                room_id: room.id,
+                removed: false,
+                OR: [{ left_at: null }, ...(room.go_at ? [{ left_at: { gte: room.go_at } }] : [])],
+              },
         orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
       });
 
@@ -382,25 +410,39 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
           live_positions_mode: room.live_mode,
         });
       } else if (effectiveStatus === 'live') {
+        const version = await this.redis.nextWsVersion(room.id, room.event_version);
         if (room.live_mode === 'live') {
-          const allProgress = await this.redis.getAllProgress(room.id);
-          const standings = this.buildStandingsFromSnapshot(snapshot, allProgress);
-          this.sendJson(socket, {
-            type: 'standings',
-            room_id: room.id,
-            server_time: now.toISOString(),
-            standings,
+          const [allProgress, allPresence] = await Promise.all([
+            this.redis.getAllProgress(room.id),
+            this.redis.getAllPresence(room.id),
+          ]);
+          const baseEnvelope = this.buildEnrichedStandingsEnvelope(
+            snapshot,
+            allProgress,
+            allPresence,
+            now,
+            version,
+          );
+          this.sendJson(socket, personalizeStandingsPayload(baseEnvelope, member.id));
+          await this.redis.publishRoomFanout({
+            roomId: room.id,
+            channel: 'main',
+            excludeMemberId: member.id,
+            payload: baseEnvelope,
           });
         } else {
           const own = await this.redis.getMemberProgress(room.id, member.id);
-          this.sendJson(socket, {
-            type: 'progress_ack',
-            room_id: room.id,
-            member_id: member.id,
-            distance_m: own?.distance_m ?? 0,
-            accepted: true,
-            server_time: now.toISOString(),
-          });
+          this.sendJson(
+            socket,
+            this.buildResultsOnlyProgressAck(
+              snapshot,
+              cfg,
+              member.id,
+              own?.distance_m ?? 0,
+              version,
+              now,
+            ),
+          );
         }
       }
     } else if (parsed.channel === 'paths' && room.live_mode === 'live') {
@@ -452,20 +494,55 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       .catch(() => undefined);
 
     const state = await this.loadRoomState(client.roomId).catch(() => null);
-    if (state && state.status === 'lobby') {
-      const updatedState: RedisRoomStateSnapshot = {
-        ...state,
-        members: state.members.map((m) =>
-          m.id === client.memberId ? { ...m, connected: false } : m,
-        ),
-      };
-      await this.redis.setRoomState(client.roomId, updatedState, ROOM_REDIS_FINISH_TTL_S);
+    if (state) {
       const cfg = await this.roomConfigService.getSettings();
-      await this.redis.publishRoomFanout({
-        roomId: client.roomId,
-        channel: 'main',
-        payload: this.buildLobbyPayload(updatedState, cfg, undefined, now),
-      });
+      const effectiveStatus = deriveRoomStatus(
+        state.status,
+        state.go_at ? new Date(state.go_at) : null,
+        now,
+        state.mode,
+        state.target_value,
+        cfg.race_timeout_s,
+      );
+      if (effectiveStatus === 'lobby' || effectiveStatus === 'live') {
+        const updatedState: RedisRoomStateSnapshot = {
+          ...state,
+          status: effectiveStatus,
+          members: state.members.map((m) =>
+            m.id === client.memberId ? { ...m, connected: false } : m,
+          ),
+        };
+        await this.redis.setRoomState(client.roomId, updatedState, ROOM_REDIS_FINISH_TTL_S);
+        if (effectiveStatus === 'lobby') {
+          await this.redis.publishRoomFanout({
+            roomId: client.roomId,
+            channel: 'main',
+            payload: this.buildLobbyPayload(updatedState, cfg, undefined, now),
+          });
+        } else if (updatedState.live_mode === 'live') {
+          const [allProgress, allPresence, version] = await Promise.all([
+            this.redis.getAllProgress(client.roomId),
+            this.redis.getAllPresence(client.roomId),
+            this.redis.nextWsVersion(client.roomId, updatedState.event_version ?? 1),
+          ]);
+          allPresence[client.memberId] = {
+            state: existing.state,
+            connected: false,
+            last_seen_ms: existing.last_seen_ms,
+          };
+          await this.redis.publishRoomFanout({
+            roomId: client.roomId,
+            channel: 'main',
+            payload: this.buildEnrichedStandingsEnvelope(
+              updatedState,
+              allProgress,
+              allPresence,
+              now,
+              version,
+            ),
+          });
+        }
+      }
     }
   }
 
@@ -542,6 +619,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         nowDate,
         state.mode,
         state.target_value,
+        cfg.race_timeout_s,
       );
       if (effectiveStatus === 'lobby') {
         this.sendJson(client.socket, this.buildLobbyPayload(state, cfg, client.memberId, nowDate));
@@ -559,24 +637,33 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
           live_positions_mode: state.live_mode,
         });
       } else if (effectiveStatus === 'live') {
+        const version = await this.redis.nextWsVersion(state.id, state.event_version ?? 1);
         if (state.live_mode === 'live') {
-          const allProgress = await this.redis.getAllProgress(state.id);
-          this.sendJson(client.socket, {
-            type: 'standings',
-            room_id: state.id,
-            server_time: nowDate.toISOString(),
-            standings: this.buildStandingsFromSnapshot(state, allProgress),
-          });
+          const [allProgress, allPresence] = await Promise.all([
+            this.redis.getAllProgress(state.id),
+            this.redis.getAllPresence(state.id),
+          ]);
+          const baseEnvelope = this.buildEnrichedStandingsEnvelope(
+            state,
+            allProgress,
+            allPresence,
+            nowDate,
+            version,
+          );
+          this.sendJson(client.socket, personalizeStandingsPayload(baseEnvelope, client.memberId));
         } else {
           const own = await this.redis.getMemberProgress(state.id, client.memberId);
-          this.sendJson(client.socket, {
-            type: 'progress_ack',
-            room_id: state.id,
-            member_id: client.memberId,
-            distance_m: own?.distance_m ?? 0,
-            accepted: true,
-            server_time: nowDate.toISOString(),
-          });
+          this.sendJson(
+            client.socket,
+            this.buildResultsOnlyProgressAck(
+              state,
+              cfg,
+              client.memberId,
+              own?.distance_m ?? 0,
+              version,
+              nowDate,
+            ),
+          );
         }
       }
       return;
@@ -621,6 +708,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     const state = await this.loadRoomState(client.roomId);
     if (!state) return;
 
+    const cfg = await this.roomConfigService.getSettings();
     const nowDate = new Date(nowMs);
     const goAtMs = state.go_at ? new Date(state.go_at).getTime() : Number.POSITIVE_INFINITY;
     const effectiveStatus = deriveRoomStatus(
@@ -629,6 +717,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       nowDate,
       state.mode,
       state.target_value,
+      cfg.race_timeout_s,
     );
 
     if (effectiveStatus === 'finished' && state.status !== 'finished') {
@@ -720,30 +809,52 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    const version = await this.redis.nextWsVersion(state.id, state.event_version ?? 1);
+
     // Send runner's own distance echo
-    this.sendJson(client.socket, {
-      type: 'progress_ack',
-      room_id: state.id,
-      member_id: client.memberId,
-      distance_m: evaluation.distanceM,
-      accepted: true,
-      server_time: nowDate.toISOString(),
-    });
+    if (state.live_mode === 'live') {
+      this.sendJson(client.socket, {
+        type: 'progress_ack',
+        room_id: state.id,
+        member_id: client.memberId,
+        distance_m: evaluation.distanceM,
+        accepted: true,
+        server_time: nowDate.toISOString(),
+        version,
+        server_now_ms: nowDate.getTime(),
+      });
+    } else {
+      this.sendJson(
+        client.socket,
+        this.buildResultsOnlyProgressAck(
+          state,
+          cfg,
+          client.memberId,
+          evaluation.distanceM,
+          version,
+          nowDate,
+        ),
+      );
+    }
 
     // Only live rooms get standings and optional premium paths
     if (state.live_mode === 'live') {
-      const allProgress = await this.redis.getAllProgress(state.id);
+      const [allProgress, allPresence] = await Promise.all([
+        this.redis.getAllProgress(state.id),
+        this.redis.getAllPresence(state.id),
+      ]);
       allProgress[client.memberId] = updatedProgress;
-      const standings = this.buildStandingsFromSnapshot(state, allProgress);
+      const baseEnvelope = this.buildEnrichedStandingsEnvelope(
+        state,
+        allProgress,
+        allPresence,
+        nowDate,
+        version,
+      );
       await this.redis.publishRoomFanout({
         roomId: state.id,
         channel: 'main',
-        payload: {
-          type: 'standings',
-          room_id: state.id,
-          server_time: nowDate.toISOString(),
-          standings,
-        },
+        payload: baseEnvelope,
       });
 
       const points = this.extractPathPoints(msg, nowMs);
@@ -859,6 +970,25 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
             server_time: nowDate.toISOString(),
           },
         });
+        const nextState: RedisRoomStateSnapshot = {
+          ...state,
+          status: effectiveStatus,
+          members: updatedMembers,
+        };
+        if (effectiveStatus === 'live' && nextState.live_mode === 'live') {
+          const nextVersion = await this.redis.nextWsVersion(roomId, nextState.event_version ?? 1);
+          await this.redis.publishRoomFanout({
+            roomId,
+            channel: 'main',
+            payload: this.buildEnrichedStandingsEnvelope(
+              nextState,
+              progressMap,
+              presenceMap,
+              nowDate,
+              nextVersion,
+            ),
+          });
+        }
         await this.roomsService.tryFinalizeRoom(roomId);
       }
     }
@@ -902,11 +1032,16 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       event.channel === 'main' &&
       event.payload['type'] === 'lobby' &&
       Array.isArray(event.payload['runners']);
+    const isStandingsBroadcast =
+      event.channel === 'main' &&
+      event.payload['type'] === 'standings' &&
+      Array.isArray(event.payload['runners']);
     const hostRunnerId =
       typeof event.payload['host_runner_id'] === 'string'
         ? (event.payload['host_runner_id'] as string)
         : null;
-    const serialized = isLobbyBroadcast ? '' : JSON.stringify(event.payload);
+    const serialized =
+      isLobbyBroadcast || isStandingsBroadcast ? '' : JSON.stringify(event.payload);
 
     for (const client of this.clients) {
       if (client.roomId !== event.roomId || client.channel !== event.channel) {
@@ -934,6 +1069,10 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
               },
               runners,
             }),
+          );
+        } else if (isStandingsBroadcast) {
+          client.socket.send(
+            JSON.stringify(personalizeStandingsPayload(event.payload, client.memberId)),
           );
         } else {
           client.socket.send(serialized);
@@ -1101,6 +1240,84 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         };
       }),
     );
+  }
+
+  private buildEnrichedStandingsEnvelope(
+    snapshot: RedisRoomStateSnapshot,
+    progressMap: Record<string, RedisMemberProgress>,
+    presenceMap: Record<string, RedisMemberPresence>,
+    now: Date,
+    version: number,
+  ): Record<string, unknown> {
+    const goAtMs = snapshot.go_at ? Date.parse(snapshot.go_at) : null;
+    const serverNowMs = now.getTime();
+    const legacyStandings = this.buildStandingsFromSnapshot(snapshot, progressMap);
+    const runners = buildEnrichedRunners({
+      mode: snapshot.mode,
+      targetValue: snapshot.target_value,
+      goAtMs: goAtMs !== null && Number.isFinite(goAtMs) ? goAtMs : null,
+      serverNowMs,
+      runners: snapshot.members.map((m) => {
+        const prog = progressMap[m.id];
+        const pres = presenceMap[m.id];
+        return {
+          runner_id: m.id,
+          display_name: m.name,
+          color: m.color,
+          distance_m: prog?.distance_m ?? 0,
+          finish_s: prog?.finish_s ?? null,
+          left_at: m.left_at,
+          connected: pres ? pres.connected : (m.connected ?? true),
+        };
+      }),
+    });
+
+    return {
+      type: 'standings',
+      room_id: snapshot.id,
+      version,
+      server_time: now.toISOString(),
+      server_now_ms: serverNowMs,
+      race: buildRaceMeta(snapshot.mode, snapshot.target_value, snapshot.status),
+      me_runner_id: null,
+      runners,
+      standings: legacyStandings,
+    };
+  }
+
+  private buildResultsOnlyProgressAck(
+    snapshot: RedisRoomStateSnapshot,
+    cfg: RoomSettingsConfig,
+    memberId: string,
+    distanceM: number,
+    version: number,
+    now: Date,
+  ): Record<string, unknown> {
+    const goAtMs = snapshot.go_at ? Date.parse(snapshot.go_at) : null;
+    const serverNowMs = now.getTime();
+    return {
+      type: 'progress_ack',
+      room_id: snapshot.id,
+      member_id: memberId,
+      distance_m: distanceM,
+      accepted: true,
+      server_time: now.toISOString(),
+      version,
+      server_now_ms: serverNowMs,
+      race: buildRaceMeta(snapshot.mode, snapshot.target_value, snapshot.status),
+      me_runner_id: memberId,
+      progress_pct: computeProgressPct({
+        mode: snapshot.mode,
+        targetValue: snapshot.target_value,
+        distanceM,
+        finished: snapshot.mode === 'distance' && distanceM >= snapshot.target_value,
+        goAtMs: goAtMs !== null && Number.isFinite(goAtMs) ? goAtMs : null,
+        serverNowMs,
+      }),
+      live_positions_mode: 'results_only',
+      mode_notice: cfg.results_only_mode_text,
+      runners: [],
+    };
   }
 
   private extractPathPoints(msg: IncomingProgressFrame, defaultT: number): RedisPathPoint[] {

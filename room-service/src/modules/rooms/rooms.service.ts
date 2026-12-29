@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { Member, Prisma, Room } from '@prisma/client';
 import { AppConfig } from '../../common/config/app.config';
@@ -24,8 +24,11 @@ import {
   RoomStatus,
   SubjectType,
   WS_CLOSE_FORBIDDEN,
+  buildEnrichedRunners,
+  buildRaceMeta,
   buildRoomLink,
   buildRoomTitle,
+  canAccessPathsChannel,
   canStartRoom,
   colorKeyForColor,
   computeDistanceFinishSeconds,
@@ -33,10 +36,13 @@ import {
   computeTimedEndAt,
   decideLiveMode,
   deriveRoomStatus,
+  downsamplePathPoints,
   extractInitial,
   formatUiTarget,
   generateRoomCode,
+  isDistanceRaceTimedOut,
   isNameTaken,
+  isTimedRaceExpired,
   isValidRoomCode,
   normalizeRoomCode,
   pickNextColor,
@@ -56,7 +62,14 @@ import {
   RedisService,
 } from '../../redis/redis.service';
 import { ContractValidatorService } from '../events/contract-validator.service';
-import { CreateRoomDto, FinishRoomDto, JoinRoomDto, UpdateRoomDto } from './dto/room.dto';
+import { ActivityClientService } from './activity-client.service';
+import {
+  CreateRoomDto,
+  FinishRoomDto,
+  JoinRoomDto,
+  LeaveRoomDto,
+  UpdateRoomDto,
+} from './dto/room.dto';
 import { IdentityClientService } from './identity-client.service';
 
 interface LockedRoomRow {
@@ -85,6 +98,7 @@ interface FinalizedRoomPayload {
   members: Member[];
   ranked: RankedResult[];
   finishedAt: Date;
+  closedReason: 'all_finished' | 'all_left' | 'timeout';
 }
 
 const MAX_CODE_RETRIES = 5;
@@ -132,6 +146,7 @@ export class RoomsService implements OnModuleDestroy {
     private readonly jwtVerifier: JwtVerifierService,
     private readonly identityClient: IdentityClientService,
     private readonly contractValidator: ContractValidatorService,
+    @Optional() private readonly activityClient?: ActivityClientService,
   ) {}
 
   onModuleDestroy(): void {
@@ -1058,7 +1073,7 @@ export class RoomsService implements OnModuleDestroy {
     };
   }
 
-  async leaveRoom(roomId: string, subject: RequestSubject) {
+  async leaveRoom(roomId: string, subject: RequestSubject, dto?: LeaveRoomDto) {
     const cfg = await this.roomConfigService.getSettings();
     const result = await this.txHelper.runInTransaction(async (tx) => {
       const room = await this.lockRoomById(tx, roomId);
@@ -1079,16 +1094,26 @@ export class RoomsService implements OnModuleDestroy {
         if (!previousMember) {
           throw AppException.notFound('Room');
         }
+        const existingResult = await tx.result.findUnique({
+          where: { room_id_member_id: { room_id: room.id, member_id: previousMember.id } },
+        });
         return {
           alreadyLeft: true as const,
           room,
           remaining: activeMembers,
+          liveMembersSnapshot: allMembers.filter(
+            (m) =>
+              !m.removed &&
+              (m.left_at === null || (room.go_at !== null && m.left_at >= room.go_at)),
+          ),
           leftMemberId: previousMember.id,
+          leftMemberSubjectType: previousMember.subject_type as SubjectType,
           effectiveStatus: room.status as RoomStatus,
           newHostName: null as string | null,
           hostTransferred: false,
           closedRoom: false,
           eventVersion: room.event_version,
+          existingResult,
           now: new Date(),
         };
       }
@@ -1100,14 +1125,46 @@ export class RoomsService implements OnModuleDestroy {
         now,
         room.mode as RoomMode,
         room.target_value,
+        cfg.race_timeout_s,
       );
 
       await tx.member.update({
         where: { id: caller.id },
-        data: { left_at: now, connected: false },
+        data: { left_at: now, connected: false, disconnected_at: now },
       });
 
       const remaining = activeMembers.filter((m) => m.id !== caller.id);
+      const isLiveRaceLeave =
+        effectiveStatus === 'live' ||
+        (effectiveStatus === 'countdown' && room.go_at !== null && now >= room.go_at);
+
+      if (isLiveRaceLeave) {
+        const existingResult = await tx.result.findUnique({
+          where: { room_id_member_id: { room_id: room.id, member_id: caller.id } },
+        });
+        const redisProg = await this.redis.getMemberProgress(room.id, caller.id);
+        const partialDistanceM = Math.max(
+          existingResult?.distance_m ?? 0,
+          redisProg?.distance_m ?? 0,
+          dto?.distance_m ?? 0,
+        );
+        await tx.result.upsert({
+          where: { room_id_member_id: { room_id: room.id, member_id: caller.id } },
+          create: {
+            room_id: room.id,
+            member_id: caller.id,
+            distance_m: partialDistanceM,
+            finish_s: null,
+            left_early: true,
+          },
+          update: {
+            distance_m: partialDistanceM,
+            finish_s: null,
+            left_early: true,
+          },
+        });
+      }
+
       let nextHostId = room.host_member_id;
       let nextStatus: RoomStatus = effectiveStatus;
       let finishedAt = room.finished_at;
@@ -1181,12 +1238,27 @@ export class RoomsService implements OnModuleDestroy {
         });
       }
 
+      const updatedMembersForSnapshot = allMembers
+        .filter(
+          (m) =>
+            !m.removed &&
+            (m.id === caller.id ||
+              m.left_at === null ||
+              (room.go_at !== null && m.left_at >= room.go_at)),
+        )
+        .map((m) =>
+          m.id === caller.id ? { ...m, left_at: now, connected: false, disconnected_at: now } : m,
+        );
+
       return {
         alreadyLeft: false as const,
         room: { ...updatedRoom, event_version: eventVersion },
         remaining,
+        liveMembersSnapshot: updatedMembersForSnapshot,
         leftMemberId: caller.id,
+        leftMemberSubjectType: caller.subject_type as SubjectType,
         effectiveStatus,
+        isLiveRaceLeave,
         newHostName,
         hostTransferred,
         closedRoom,
@@ -1202,10 +1274,63 @@ export class RoomsService implements OnModuleDestroy {
         host_member_id: result.room.host_member_id,
         status: result.room.status as RoomStatus,
         already_left: true,
+        left: true,
+        activity_id: result.existingResult?.activity_id ?? null,
+        distance_m: result.existingResult?.distance_m ?? 0,
       };
     }
 
-    const snapshot = await this.syncRedisState(result.room, result.remaining);
+    let partialActivityId: string | null = null;
+    let partialDistanceM = 0;
+
+    if (result.isLiveRaceLeave) {
+      const [progress, pathPoints] = await Promise.all([
+        this.redis.getMemberProgress(result.room.id, result.leftMemberId),
+        this.redis.getMemberPathPoints(result.room.id, result.leftMemberId),
+      ]);
+      partialDistanceM = Math.max(progress?.distance_m ?? 0, dto?.distance_m ?? 0);
+      const startedAt = result.room.go_at ?? result.room.created_at;
+      const elapsedS = Math.max(0, Math.round((result.now.getTime() - startedAt.getTime()) / 1000));
+      const durationS =
+        typeof dto?.duration_s === 'number' && Number.isFinite(dto.duration_s)
+          ? Math.max(0, Math.round(dto.duration_s))
+          : elapsedS;
+
+      const savedPartial = this.activityClient
+        ? await this.activityClient.saveRoomPartial({
+            owner_id: subject.sub,
+            owner_type: result.leftMemberSubjectType,
+            client_run_id: `room-leave-${result.room.id}-${result.leftMemberId}`,
+            room_id: result.room.id,
+            activity_type: 'run',
+            started_at: startedAt.toISOString(),
+            ended_at: result.now.toISOString(),
+            duration_s: durationS,
+            distance_m: partialDistanceM,
+            track: pathPoints.length > 0 ? pathPoints : undefined,
+          })
+        : null;
+
+      if (savedPartial) {
+        partialActivityId = savedPartial.activity_id;
+        await this.prisma.result.updateMany({
+          where: { room_id: result.room.id, member_id: result.leftMemberId },
+          data: {
+            distance_m: partialDistanceM,
+            activity_id: savedPartial.activity_id,
+            activity_status: savedPartial.status,
+            left_early: true,
+          },
+        });
+      }
+    }
+
+    const membersForRedis =
+      result.effectiveStatus === 'lobby' || result.room.status === 'cancelled'
+        ? result.remaining
+        : result.liveMembersSnapshot;
+    const snapshot = await this.syncRedisState(result.room, membersForRedis);
+
     if (result.room.status === 'cancelled') {
       await this.redis.publishRoomFanout({
         roomId: result.room.id,
@@ -1264,7 +1389,6 @@ export class RoomsService implements OnModuleDestroy {
       }
       await this.publishLobbySnapshot(snapshot, cfg, result.now);
     } else {
-      const progress = await this.redis.getMemberProgress(result.room.id, result.leftMemberId);
       await this.redis.setMemberPresence(result.room.id, result.leftMemberId, {
         state: 'left',
         connected: false,
@@ -1278,10 +1402,50 @@ export class RoomsService implements OnModuleDestroy {
           room_id: result.room.id,
           member_id: result.leftMemberId,
           state: 'left',
-          distance_m: progress?.distance_m ?? 0,
+          distance_m: partialDistanceM,
           server_time: new Date().toISOString(),
         },
       });
+      if (result.room.live_mode === 'live') {
+        const [allProgress, allPresence, wsVersion] = await Promise.all([
+          this.redis.getAllProgress(result.room.id),
+          this.redis.getAllPresence(result.room.id),
+          this.redis.nextWsVersion(result.room.id, result.eventVersion),
+        ]);
+        const runners = buildEnrichedRunners({
+          mode: result.room.mode as RoomMode,
+          targetValue: result.room.target_value,
+          goAtMs: result.room.go_at ? result.room.go_at.getTime() : null,
+          serverNowMs: result.now.getTime(),
+          runners: snapshot.members.map((m) => ({
+            runner_id: m.id,
+            display_name: m.name,
+            color: m.color,
+            distance_m: allProgress[m.id]?.distance_m ?? 0,
+            finish_s: allProgress[m.id]?.finish_s ?? null,
+            left_at: m.left_at,
+            connected: allPresence[m.id]?.connected ?? m.connected ?? true,
+          })),
+        });
+        await this.redis.publishRoomFanout({
+          roomId: result.room.id,
+          channel: 'main',
+          payload: {
+            type: 'standings',
+            room_id: result.room.id,
+            version: wsVersion,
+            server_time: result.now.toISOString(),
+            server_now_ms: result.now.getTime(),
+            race: buildRaceMeta(
+              result.room.mode as RoomMode,
+              result.room.target_value,
+              result.effectiveStatus,
+            ),
+            me_runner_id: null,
+            runners,
+          },
+        });
+      }
       await this.tryFinalizeRoom(result.room.id);
     }
 
@@ -1292,6 +1456,9 @@ export class RoomsService implements OnModuleDestroy {
       host_member_id: latestRoom?.host_member_id ?? result.room.host_member_id,
       status: (latestRoom?.status ?? result.room.status) as RoomStatus,
       already_left: false,
+      left: true,
+      activity_id: partialActivityId,
+      distance_m: partialDistanceM,
     };
   }
 
@@ -1505,16 +1672,75 @@ export class RoomsService implements OnModuleDestroy {
         result.room.id,
         computeTimedEndAt(result.goAt, result.room.target_value),
       );
+    } else if (cfg.race_timeout_s > 0) {
+      this.scheduleTimedFinish(
+        result.room.id,
+        new Date(result.goAt.getTime() + cfg.race_timeout_s * 1000),
+      );
     }
 
     return result.responsePayload;
   }
 
-  async finishMember(roomId: string, subject: RequestSubject, dto: FinishRoomDto, traceId = '') {
+  async finishMember(
+    roomId: string,
+    subject: RequestSubject,
+    dto: FinishRoomDto,
+    traceId = '',
+    idempotencyKeyHeader?: string,
+  ) {
+    const cfg = await this.roomConfigService.getSettings();
+    const trimmedKey = typeof idempotencyKeyHeader === 'string' ? idempotencyKeyHeader.trim() : '';
+    const requestedActivityId =
+      typeof dto.activity_id === 'string' && dto.activity_id.trim().length > 0
+        ? dto.activity_id.trim()
+        : null;
+    const finishRequestHash = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          room_id: roomId,
+          activity_id: requestedActivityId,
+          distance_m: dto.distance_m,
+          duration_s: dto.duration_s,
+        }),
+      )
+      .digest('hex');
+
     const out = await this.txHelper.runInTransaction(async (tx) => {
       const room = await this.lockRoomById(tx, roomId);
       if (!room) {
         throw AppException.notFound('Room');
+      }
+
+      if (trimmedKey.length > 0 && tx.roomIdempotencyKey) {
+        const existingKey = await tx.roomIdempotencyKey.findUnique({
+          where: {
+            scope_subject_id_idempotency_key: {
+              scope: 'finish_room',
+              subject_id: subject.sub,
+              idempotency_key: trimmedKey,
+            },
+          },
+        });
+        if (existingKey) {
+          if (existingKey.room_id !== roomId || existingKey.request_hash !== finishRequestHash) {
+            throw AppException.idempotencyConflict();
+          }
+          const saved = existingKey.response_json as Record<string, unknown>;
+          return {
+            replayed: true as const,
+            replayResponse: {
+              ...saved,
+              results_ready: room.status === 'finished',
+            },
+            finalized: null as FinalizedRoomPayload | null,
+            roomId: room.id,
+            memberId: String(saved['member_id'] ?? ''),
+            activityId:
+              typeof saved['activity_id'] === 'string' ? (saved['activity_id'] as string) : null,
+          };
+        }
       }
 
       const allMembers = await tx.member.findMany({
@@ -1539,6 +1765,7 @@ export class RoomsService implements OnModuleDestroy {
         now,
         room.mode as RoomMode,
         room.target_value,
+        cfg.race_timeout_s,
       );
 
       if (
@@ -1555,18 +1782,49 @@ export class RoomsService implements OnModuleDestroy {
       });
 
       if (room.status === 'finished') {
-        if (existingResult && !existingResult.activity_id) {
+        const finalActivityId = existingResult?.activity_id ?? requestedActivityId;
+        if (existingResult && !existingResult.activity_id && requestedActivityId) {
           await tx.result.update({
             where: { room_id_member_id: { room_id: room.id, member_id: caller.id } },
-            data: { activity_id: dto.activity_id },
+            data: { activity_id: requestedActivityId },
+          });
+        }
+        const alreadyDistanceM =
+          existingResult?.distance_m ?? redisProg?.distance_m ?? dto.distance_m;
+        const alreadyFinishS = existingResult?.finish_s ?? redisProg?.finish_s ?? null;
+        const responsePayload = {
+          room_id: room.id,
+          member_id: caller.id,
+          distance_m: alreadyDistanceM,
+          finish_s: alreadyFinishS,
+          room_status: 'finished' as RoomStatus,
+          status: (finalActivityId ? 'finished' : 'saving') as 'saving' | 'finished',
+          activity_id: finalActivityId,
+          results_ready: true,
+        };
+        if (trimmedKey.length > 0 && tx.roomIdempotencyKey) {
+          await tx.roomIdempotencyKey.create({
+            data: {
+              scope: 'finish_room',
+              subject_id: subject.sub,
+              idempotency_key: trimmedKey,
+              request_hash: finishRequestHash,
+              room_id: room.id,
+              response_json: responsePayload as unknown as Prisma.InputJsonValue,
+              created_at: now,
+            },
           });
         }
         return {
+          replayed: false as const,
           roomId: room.id,
           memberId: caller.id,
-          distanceM: existingResult?.distance_m ?? redisProg?.distance_m ?? dto.distance_m,
-          finishS: existingResult?.finish_s ?? redisProg?.finish_s ?? null,
+          distanceM: alreadyDistanceM,
+          finishS: alreadyFinishS,
           roomStatus: 'finished' as RoomStatus,
+          activityId: finalActivityId,
+          resultsReady: true,
+          responsePayload,
           finalized: null as FinalizedRoomPayload | null,
         };
       }
@@ -1583,6 +1841,8 @@ export class RoomsService implements OnModuleDestroy {
         }
       }
 
+      const savedActivityId = requestedActivityId ?? existingResult?.activity_id ?? null;
+
       await tx.result.upsert({
         where: { room_id_member_id: { room_id: room.id, member_id: caller.id } },
         create: {
@@ -1590,13 +1850,13 @@ export class RoomsService implements OnModuleDestroy {
           member_id: caller.id,
           distance_m: distanceM,
           finish_s: finishS,
-          activity_id: dto.activity_id,
+          activity_id: savedActivityId,
           left_early: false,
         },
         update: {
           distance_m: distanceM,
           finish_s: finishS,
-          activity_id: dto.activity_id,
+          activity_id: savedActivityId,
           left_early: false,
         },
       });
@@ -1617,6 +1877,7 @@ export class RoomsService implements OnModuleDestroy {
         mode: room.mode as RoomMode,
         goAt: room.go_at,
         targetValue: room.target_value,
+        raceTimeoutS: cfg.race_timeout_s,
         now,
         members: nonRemoved.map((m) => ({
           leftAt: m.left_at,
@@ -1627,30 +1888,78 @@ export class RoomsService implements OnModuleDestroy {
 
       let finalized: FinalizedRoomPayload | null = null;
       if (shouldFinish) {
-        finalized = await this.finalizeRoomInTx(tx, room, nonRemoved, now, traceId);
+        finalized = await this.finalizeRoomInTx(
+          tx,
+          room,
+          nonRemoved,
+          now,
+          traceId,
+          cfg.race_timeout_s,
+        );
+      }
+
+      const roomStatus: RoomStatus = finalized ? 'finished' : effectiveStatus;
+      const resultsReady = roomStatus === 'finished';
+      const responsePayload = {
+        room_id: room.id,
+        member_id: caller.id,
+        distance_m: distanceM,
+        finish_s: finishS,
+        room_status: roomStatus,
+        status: (savedActivityId ? 'finished' : 'saving') as 'saving' | 'finished',
+        activity_id: savedActivityId,
+        results_ready: resultsReady,
+      };
+
+      if (trimmedKey.length > 0 && tx.roomIdempotencyKey) {
+        await tx.roomIdempotencyKey.create({
+          data: {
+            scope: 'finish_room',
+            subject_id: subject.sub,
+            idempotency_key: trimmedKey,
+            request_hash: finishRequestHash,
+            room_id: room.id,
+            response_json: responsePayload as unknown as Prisma.InputJsonValue,
+            created_at: now,
+          },
+        });
       }
 
       return {
+        replayed: false as const,
         roomId: room.id,
         memberId: caller.id,
         distanceM,
         finishS,
-        roomStatus: (finalized ? 'finished' : effectiveStatus) as RoomStatus,
+        roomStatus,
+        activityId: savedActivityId,
+        resultsReady,
+        responsePayload,
         finalized,
       };
     });
+
+    if (out.replayed) {
+      return out.replayResponse;
+    }
+
+    if (out.activityId && this.activityClient) {
+      const act = await this.activityClient.getActivityStatus(out.activityId);
+      if (act?.status) {
+        await this.prisma.result
+          .updateMany({
+            where: { room_id: out.roomId, member_id: out.memberId },
+            data: { activity_status: act.status },
+          })
+          .catch(() => undefined);
+      }
+    }
 
     if (out.finalized) {
       await this.afterFinalize(out.finalized);
     }
 
-    return {
-      room_id: out.roomId,
-      member_id: out.memberId,
-      distance_m: out.distanceM,
-      finish_s: out.finishS,
-      room_status: out.roomStatus,
-    };
+    return out.responsePayload;
   }
 
   async getResults(roomId: string, subject: RequestSubject) {
@@ -1664,37 +1973,209 @@ export class RoomsService implements OnModuleDestroy {
       throw AppException.notFound('Room');
     }
 
+    const cfg = await this.roomConfigService.getSettings();
     const now = new Date();
     const activeMembers = room.members.filter((m) => m.left_at === null && !m.removed);
-    const effectiveStatus = await this.reconcileClockStatus(room, activeMembers, now);
+    const effectiveStatus = await this.reconcileClockStatus(
+      room,
+      activeMembers,
+      now,
+      cfg.race_timeout_s,
+    );
 
     if (!this.canMemberReadRoom(room, room.members, subject.sub, effectiveStatus)) {
-      throw AppException.notFound('Room');
+      throw AppException.forbidden('Only room members may view results.');
     }
 
-    if (effectiveStatus !== 'finished') {
+    if (effectiveStatus === 'lobby' || effectiveStatus === 'cancelled') {
       throw AppException.roomNotFinished();
     }
 
-    if (room.status !== 'finished') {
+    if (effectiveStatus === 'finished' && room.status !== 'finished') {
       room = await this.prisma.room.findUniqueOrThrow({
         where: { id: roomId },
         include: { members: { orderBy: [{ joined_at: 'asc' }, { id: 'asc' }] } },
       });
     }
 
+    const mode = room.mode as RoomMode;
+    const uiTarget = formatUiTarget(mode, room.target_value);
+    const rankedBy: 'time' | 'distance' = mode === 'timed' ? 'distance' : 'time';
+    const title = room.title ?? buildRoomTitle(mode, room.target_value);
+
+    const eligibleMembers = room.members.filter(
+      (m) => !m.removed && (m.left_at === null || (room.go_at !== null && m.left_at >= room.go_at)),
+    );
+    const callerMember =
+      eligibleMembers.find((m) => m.subject_id === subject.sub) ??
+      room.members.find((m) => m.subject_id === subject.sub && !m.removed)!;
+
     const rows = await this.prisma.result.findMany({
       where: { room_id: room.id },
       include: { member: true },
       orderBy: [{ rank: 'asc' }, { member_id: 'asc' }],
     });
+    const rowByMember = new Map(rows.map((r) => [r.member_id, r]));
+
+    if (effectiveStatus !== 'finished') {
+      const progressMap = await this.redis.getAllProgress(room.id);
+      const finishInputs = eligibleMembers.map((m) => {
+        const res = rowByMember.get(m.id);
+        const prog = progressMap[m.id];
+        return {
+          memberId: m.id,
+          distanceM: Math.max(res?.distance_m ?? 0, prog?.distance_m ?? 0),
+          finishS: mode === 'distance' ? (res?.finish_s ?? prog?.finish_s ?? null) : null,
+          leftEarly: res ? res.left_early : m.left_at !== null,
+        };
+      });
+      const ranked = rankRaceResults(mode, finishInputs, this.config.tieWindowM);
+      const memberById = new Map(eligibleMembers.map((m) => [m.id, m]));
+      const finishedSet = new Set(rows.filter((r) => !r.left_early).map((r) => r.member_id));
+      const stillRunning = eligibleMembers.filter(
+        (m) => m.left_at === null && !finishedSet.has(m.id),
+      ).length;
+
+      const runners = ranked.map((r) => {
+        const member = memberById.get(r.memberId)!;
+        const runnerStatus: 'finished' | 'left' | 'dnf' = r.leftEarly
+          ? 'left'
+          : r.finishS !== null || finishedSet.has(r.memberId)
+            ? 'finished'
+            : 'dnf';
+        return {
+          rank: r.rank,
+          runner_id: r.memberId,
+          display_name: member.name,
+          initial: extractInitial(member.name),
+          color_key: colorKeyForColor(member.color),
+          status: runnerStatus,
+          finish_time_s: r.finishS,
+          distance_m: r.distanceM,
+          is_me: r.memberId === callerMember.id,
+        };
+      });
+
+      const myRunner = runners.find((r) => r.is_me);
+      const myRow = rowByMember.get(callerMember.id);
+
+      return {
+        room_id: room.id,
+        title,
+        race_type: mode,
+        target: uiTarget.target,
+        unit: uiTarget.unit,
+        code: room.code,
+        mode,
+        target_value: room.target_value,
+        slots: room.slots,
+        status: 'pending' as const,
+        ranked_by: rankedBy,
+        still_running: stillRunning,
+        running_count: stillRunning,
+        finished_at: null,
+        runners,
+        me: {
+          rank: myRunner?.rank ?? null,
+          activity_id: myRow?.activity_id ?? null,
+          can_share: false,
+        },
+        podium_ids: [] as string[],
+        rematch_prefill: {
+          race_type: mode,
+          target: uiTarget.target,
+          slots: room.slots,
+        },
+        results: ranked.map((r) => ({
+          member_id: r.memberId,
+          rank: r.rank,
+          name: memberById.get(r.memberId)?.name ?? '',
+          finish_s: r.finishS,
+          distance_m: r.distanceM,
+          tied: r.tied,
+          left: r.leftEarly,
+          award: r.rank === 1 ? 'WINNER' : null,
+        })),
+      };
+    }
+
+    const myRow = rows.find((r) => r.member_id === callerMember.id) ?? null;
+    let activityStatus = myRow?.activity_status ?? null;
+    if (
+      myRow?.activity_id &&
+      !myRow.left_early &&
+      activityStatus !== 'verified' &&
+      activityStatus !== 'rejected' &&
+      this.activityClient
+    ) {
+      const liveAct = await this.activityClient.getActivityStatus(myRow.activity_id);
+      if (liveAct?.status) {
+        activityStatus = liveAct.status;
+        await this.prisma.result
+          .updateMany({
+            where: { room_id: room.id, member_id: callerMember.id },
+            data: { activity_status: activityStatus },
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    const canShare = Boolean(
+      myRow && !myRow.left_early && myRow.activity_id && activityStatus === 'verified',
+    );
+
+    const runners = rows.map((r) => {
+      const runnerStatus: 'finished' | 'left' | 'dnf' = r.left_early
+        ? 'left'
+        : mode === 'timed' || r.finish_s !== null
+          ? 'finished'
+          : 'dnf';
+      return {
+        rank: r.rank ?? 1,
+        runner_id: r.member_id,
+        display_name: r.member.name,
+        initial: extractInitial(r.member.name),
+        color_key: colorKeyForColor(r.member.color),
+        status: runnerStatus,
+        finish_time_s: r.finish_s,
+        distance_m: r.distance_m,
+        is_me: r.member_id === callerMember.id,
+      };
+    });
+
+    const myRunner = runners.find((r) => r.is_me);
+    const podiumIds = runners
+      .filter((r) => r.status === 'finished')
+      .slice(0, 3)
+      .map((r) => r.runner_id);
 
     return {
       room_id: room.id,
-      mode: room.mode as RoomMode,
+      title,
+      race_type: mode,
+      target: uiTarget.target,
+      unit: uiTarget.unit,
+      code: room.code,
+      mode,
       target_value: room.target_value,
-      status: 'finished' as const,
+      slots: room.slots,
+      status: 'ready' as const,
+      ranked_by: rankedBy,
+      still_running: 0,
+      running_count: 0,
       finished_at: room.finished_at ? room.finished_at.toISOString() : null,
+      runners,
+      me: {
+        rank: myRunner?.rank ?? null,
+        activity_id: myRow?.activity_id ?? null,
+        can_share: canShare,
+      },
+      podium_ids: podiumIds,
+      rematch_prefill: {
+        race_type: mode,
+        target: uiTarget.target,
+        slots: room.slots,
+      },
       results: rows.map((r) => ({
         member_id: r.member_id,
         rank: r.rank ?? 1,
@@ -1705,6 +2186,84 @@ export class RoomsService implements OnModuleDestroy {
         left: r.left_early,
         award: r.rank === 1 ? 'WINNER' : null,
       })),
+    };
+  }
+
+  async getPaths(roomId: string, subject: RequestSubject) {
+    const room = await this.prisma.room.findUnique({
+      where: { id: roomId },
+      include: {
+        members: { orderBy: [{ joined_at: 'asc' }, { id: 'asc' }] },
+      },
+    });
+    if (!room) {
+      throw AppException.notFound('Room');
+    }
+
+    const cfg = await this.roomConfigService.getSettings();
+    const now = new Date();
+    const activeMembers = room.members.filter((m) => m.left_at === null && !m.removed);
+    const effectiveStatus = await this.reconcileClockStatus(
+      room,
+      activeMembers,
+      now,
+      cfg.race_timeout_s,
+    );
+
+    if (!this.canMemberReadRoom(room, room.members, subject.sub, effectiveStatus)) {
+      throw AppException.forbidden('Only room members may access live paths.');
+    }
+
+    const hasGuestMember = activeMembers.some((m) => m.subject_type === 'guest');
+    const gate = canAccessPathsChannel({
+      subjectType: subject.sub_type,
+      premium: subject.premium,
+      liveMode: (room.live_mode as LiveMode | null) ?? null,
+      hasGuestMember,
+    });
+    if (!gate.allowed) {
+      if (gate.code === 'PRO_REQUIRED') {
+        throw AppException.proRequired(gate.reason);
+      }
+      throw AppException.notAvailable(gate.reason);
+    }
+
+    if (effectiveStatus !== 'live' && effectiveStatus !== 'countdown') {
+      throw AppException.notAvailable('Live paths are only available while a race is active.');
+    }
+
+    const rate = await this.redis.consumeRateLimit(
+      `rl:room-paths:${room.id}:${subject.sub}`,
+      cfg.paths_rate_limit_per_min,
+      60,
+    );
+    if (!rate.allowed) {
+      throw AppException.rateLimited(rate.retryAfterS);
+    }
+
+    const liveMembers = room.members.filter(
+      (m) => !m.removed && (m.left_at === null || (room.go_at !== null && m.left_at >= room.go_at)),
+    );
+
+    const runners = await Promise.all(
+      liveMembers.map(async (m) => {
+        const rawPoints = await this.redis.getMemberPathPoints(room.id, m.id);
+        const points = downsamplePathPoints(rawPoints, cfg.paths_max_points);
+        return {
+          runner_id: m.id,
+          display_name: m.name,
+          color_key: colorKeyForColor(m.color),
+          point_count: points.length,
+          total_points: rawPoints.length,
+          points,
+        };
+      }),
+    );
+
+    return {
+      room_id: room.id,
+      max_points_per_runner: cfg.paths_max_points,
+      runners,
     };
   }
 
@@ -2051,6 +2610,7 @@ export class RoomsService implements OnModuleDestroy {
   }
 
   async tryFinalizeRoom(roomId: string, traceId = ''): Promise<boolean> {
+    const cfg = await this.roomConfigService.getSettings();
     const finalized = await this.txHelper.runInTransaction(async (tx) => {
       const room = await this.lockRoomById(tx, roomId);
       if (
@@ -2074,6 +2634,7 @@ export class RoomsService implements OnModuleDestroy {
         mode: room.mode as RoomMode,
         goAt: room.go_at,
         targetValue: room.target_value,
+        raceTimeoutS: cfg.race_timeout_s,
         now,
         members: allMembers.map((m) => ({
           leftAt: m.left_at,
@@ -2086,7 +2647,7 @@ export class RoomsService implements OnModuleDestroy {
         return null;
       }
 
-      return this.finalizeRoomInTx(tx, room, allMembers, now, traceId);
+      return this.finalizeRoomInTx(tx, room, allMembers, now, traceId, cfg.race_timeout_s);
     });
 
     if (!finalized) {
@@ -2125,13 +2686,18 @@ export class RoomsService implements OnModuleDestroy {
     if (process.env['SKIP_DB_CONNECT'] === 'true') {
       return 0;
     }
+    const cfg = await this.roomConfigService.getSettings();
+    const raceTimeoutS = cfg.race_timeout_s;
     const dueTimedRooms = await this.prisma.$queryRaw<Array<{ id: string }>>`
       SELECT "id"
       FROM "rooms"
-      WHERE "mode" = 'timed'
-        AND "status" IN ('countdown', 'live')
+      WHERE "status" IN ('countdown', 'live')
         AND "go_at" IS NOT NULL
-        AND ("go_at" + ("target_value" * INTERVAL '1 second')) <= ${now}
+        AND (
+          ("mode" = 'timed' AND ("go_at" + ("target_value" * INTERVAL '1 second')) <= ${now})
+          OR
+          ("mode" = 'distance' AND ${raceTimeoutS}::int > 0 AND ("go_at" + (${raceTimeoutS}::int * INTERVAL '1 second')) <= ${now})
+        )
       LIMIT 100
     `;
 
@@ -2198,6 +2764,7 @@ export class RoomsService implements OnModuleDestroy {
     nonRemovedMembers: Member[],
     now: Date,
     traceId: string,
+    raceTimeoutS?: number,
   ): Promise<FinalizedRoomPayload> {
     const existingResults = await tx.result.findMany({ where: { room_id: room.id } });
     const resultByMember = new Map(existingResults.map((r) => [r.member_id, r]));
@@ -2234,6 +2801,15 @@ export class RoomsService implements OnModuleDestroy {
 
     const ranked = rankRaceResults(room.mode as RoomMode, finishInputs, this.config.tieWindowM);
 
+    const timedOut =
+      isTimedRaceExpired(room.mode as RoomMode, room.go_at, room.target_value, now) ||
+      isDistanceRaceTimedOut(room.mode as RoomMode, room.go_at, raceTimeoutS, now);
+    const closedReason: 'all_finished' | 'all_left' | 'timeout' = timedOut
+      ? 'timeout'
+      : ranked.length > 0 && ranked.every((r) => r.leftEarly)
+        ? 'all_left'
+        : 'all_finished';
+
     for (const r of ranked) {
       const existing = resultByMember.get(r.memberId);
       await tx.result.upsert({
@@ -2246,6 +2822,7 @@ export class RoomsService implements OnModuleDestroy {
           rank: r.rank,
           tied: r.tied,
           activity_id: existing?.activity_id ?? null,
+          activity_status: existing?.activity_status ?? null,
           left_early: r.leftEarly,
         },
         update: {
@@ -2263,12 +2840,15 @@ export class RoomsService implements OnModuleDestroy {
       data: {
         status: 'finished',
         finished_at: now,
+        closed_at: now,
+        closed_reason: closedReason,
         last_activity_at: now,
       },
     });
 
     const eventVersion = await this.recordRoomEventInTx(tx, room.id, 'finished', now, {
       room_id: room.id,
+      reason: closedReason,
       finished_at: now.toISOString(),
     });
 
@@ -2317,11 +2897,12 @@ export class RoomsService implements OnModuleDestroy {
       members: eligibleMembers,
       ranked,
       finishedAt: now,
+      closedReason,
     };
   }
 
   private async afterFinalize(finalized: FinalizedRoomPayload): Promise<void> {
-    const { room, members, ranked, finishedAt } = finalized;
+    const { room, members, ranked, finishedAt, closedReason } = finalized;
     const cdTimer = this.countdownTimers.get(room.id);
     if (cdTimer) {
       clearTimeout(cdTimer);
@@ -2343,14 +2924,30 @@ export class RoomsService implements OnModuleDestroy {
       ROOM_REDIS_FINISH_TTL_S,
     );
 
+    const wsVersion = await this.redis.nextWsVersion(room.id, room.event_version);
     const memberById = new Map(members.map((m) => [m.id, m]));
+
+    await this.redis.publishRoomFanout({
+      roomId: room.id,
+      channel: 'main',
+      payload: {
+        type: 'race.ended',
+        room_id: room.id,
+        version: wsVersion,
+        reason: closedReason,
+        finished_at: finishedAt.toISOString(),
+        server_now_ms: finishedAt.getTime(),
+      },
+    });
+
     await this.redis.publishRoomFanout({
       roomId: room.id,
       channel: 'main',
       payload: {
         type: 'finished',
         room_id: room.id,
-        version: room.event_version,
+        version: wsVersion,
+        reason: closedReason,
         finished_at: finishedAt.toISOString(),
         results: ranked.map((r) => ({
           member_id: r.memberId,
@@ -2410,6 +3007,7 @@ export class RoomsService implements OnModuleDestroy {
     room: Room,
     activeMembers: Member[],
     now: Date,
+    raceTimeoutS?: number,
   ): Promise<RoomStatus> {
     const effective = deriveRoomStatus(
       room.status as RoomStatus,
@@ -2417,6 +3015,7 @@ export class RoomsService implements OnModuleDestroy {
       now,
       room.mode as RoomMode,
       room.target_value,
+      raceTimeoutS,
     );
     if (effective === 'finished' && room.status !== 'finished') {
       await this.tryFinalizeRoom(room.id);

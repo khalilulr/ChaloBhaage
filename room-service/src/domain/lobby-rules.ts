@@ -95,18 +95,38 @@ export function isTimedRaceExpired(
   return now.getTime() >= computeTimedEndAt(goAt, targetValueS).getTime();
 }
 
+export function isDistanceRaceTimedOut(
+  mode: RoomMode,
+  goAt: Date | null,
+  raceTimeoutS: number | undefined,
+  now: Date,
+): boolean {
+  if (mode !== 'distance' || goAt === null || !raceTimeoutS || raceTimeoutS <= 0) {
+    return false;
+  }
+  return now.getTime() >= goAt.getTime() + raceTimeoutS * 1000;
+}
+
 export function deriveRoomStatus(
   status: RoomStatus,
   goAt: Date | null,
   now: Date,
   mode?: RoomMode,
   targetValue?: number,
+  raceTimeoutS?: number,
 ): RoomStatus {
   if (
     (status === 'countdown' || status === 'live') &&
     mode === 'timed' &&
     targetValue !== undefined &&
     isTimedRaceExpired(mode, goAt, targetValue, now)
+  ) {
+    return 'finished';
+  }
+  if (
+    (status === 'countdown' || status === 'live') &&
+    mode !== undefined &&
+    isDistanceRaceTimedOut(mode, goAt, raceTimeoutS, now)
   ) {
     return 'finished';
   }
@@ -126,10 +146,14 @@ export function shouldRoomFinish(params: {
   mode: RoomMode;
   goAt: Date | null;
   targetValue: number;
+  raceTimeoutS?: number;
   now: Date;
   members: readonly RoomFinishCheckMember[];
 }): boolean {
   if (isTimedRaceExpired(params.mode, params.goAt, params.targetValue, params.now)) {
+    return true;
+  }
+  if (isDistanceRaceTimedOut(params.mode, params.goAt, params.raceTimeoutS, params.now)) {
     return true;
   }
   const eligible = params.members.filter((m) => !m.removed);

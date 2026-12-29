@@ -325,8 +325,175 @@ async function main(): Promise<void> {
     },
   });
 
+  // 8. Running room with 4 runners
+  await prisma.room.create({
+    data: {
+      id: 'rm_seed_live_4',
+      code: 'RUN4LIVE',
+      host_member_id: 'mb_seed_live4_1',
+      mode: 'distance',
+      target_value: 5000,
+      title: buildRoomTitle('distance', 5000),
+      slots: 4,
+      status: 'live',
+      live_mode: 'live',
+      notice_version: 'v1',
+      event_version: 5,
+      go_at: ago(4),
+      created_by: 'u_seed_live4_1',
+      members: {
+        create: [0, 1, 2, 3].map((idx) => ({
+          id: `mb_seed_live4_${idx + 1}`,
+          subject_id: `u_seed_live4_${idx + 1}`,
+          subject_type: 'user',
+          name: ['Aarav', 'Meera', 'Kabir', 'Diya'][idx],
+          color: ROOM_PALETTE[idx % ROOM_PALETTE.length],
+          premium: idx === 0,
+        })),
+      },
+    },
+  });
+
+  // 9. Running room with 20 runners
+  await prisma.room.create({
+    data: {
+      id: 'rm_seed_live_20',
+      code: 'RUN20LIV',
+      host_member_id: 'mb_seed_live20_1',
+      mode: 'distance',
+      target_value: 10000,
+      title: buildRoomTitle('distance', 10000),
+      slots: 20,
+      status: 'live',
+      live_mode: 'live',
+      notice_version: 'v1',
+      event_version: 22,
+      go_at: ago(8),
+      created_by: 'u_seed_live20_1',
+      members: {
+        create: Array.from({ length: 20 }, (_, idx) => ({
+          id: `mb_seed_live20_${idx + 1}`,
+          subject_id: `u_seed_live20_${idx + 1}`,
+          subject_type: 'user',
+          name: `Runner_${idx + 1}`,
+          color: ROOM_PALETTE[idx % ROOM_PALETTE.length],
+          premium: idx % 3 === 0,
+        })),
+      },
+    },
+  });
+
+  // 10. Finished room with a left runner (and verified winner + DNF/left mix)
+  await prisma.room.create({
+    data: {
+      id: 'rm_seed_fin_left',
+      code: 'FINLFT88',
+      host_member_id: 'mb_seed_fl_1',
+      mode: 'distance',
+      target_value: 5000,
+      title: buildRoomTitle('distance', 5000),
+      slots: 3,
+      status: 'finished',
+      live_mode: 'live',
+      notice_version: 'v1',
+      event_version: 7,
+      go_at: ago(35),
+      finished_at: ago(15),
+      closed_at: ago(15),
+      closed_reason: 'all_finished',
+      created_by: 'u_seed_fl_1',
+      members: {
+        create: [
+          {
+            id: 'mb_seed_fl_1',
+            subject_id: 'u_seed_fl_1',
+            subject_type: 'user',
+            name: 'Vikram',
+            color: ROOM_PALETTE[0],
+            premium: true,
+          },
+          {
+            id: 'mb_seed_fl_2',
+            subject_id: 'u_seed_fl_2',
+            subject_type: 'user',
+            name: 'Sana',
+            color: ROOM_PALETTE[1],
+            premium: false,
+          },
+          {
+            id: 'mb_seed_fl_3',
+            subject_id: 'u_seed_fl_3',
+            subject_type: 'user',
+            name: 'Rohan',
+            color: ROOM_PALETTE[2],
+            left_at: ago(28),
+          },
+        ],
+      },
+      results: {
+        create: [
+          {
+            member_id: 'mb_seed_fl_1',
+            distance_m: 5000,
+            finish_s: 1210,
+            rank: 1,
+            tied: false,
+            left_early: false,
+            activity_status: 'verified',
+          },
+          {
+            member_id: 'mb_seed_fl_2',
+            distance_m: 5000,
+            finish_s: 1295,
+            rank: 2,
+            tied: false,
+            left_early: false,
+            activity_status: 'pending',
+          },
+          {
+            member_id: 'mb_seed_fl_3',
+            distance_m: 1850,
+            finish_s: null,
+            rank: 3,
+            tied: false,
+            left_early: true,
+            activity_status: 'left',
+          },
+        ],
+      },
+    },
+  });
+
+  // 11. Active timed room
+  await prisma.room.create({
+    data: {
+      id: 'rm_seed_timed_live',
+      code: 'TIMED99L',
+      host_member_id: 'mb_seed_tl_1',
+      mode: 'timed',
+      target_value: 1200,
+      title: buildRoomTitle('timed', 1200),
+      slots: 4,
+      status: 'live',
+      live_mode: 'live',
+      notice_version: 'v1',
+      event_version: 5,
+      go_at: ago(5),
+      created_by: 'u_seed_tl_1',
+      members: {
+        create: [0, 1, 2].map((idx) => ({
+          id: `mb_seed_tl_${idx + 1}`,
+          subject_id: `u_seed_tl_${idx + 1}`,
+          subject_type: 'user',
+          name: ['Tara', 'Neha', 'Kiran'][idx],
+          color: ROOM_PALETTE[idx % ROOM_PALETTE.length],
+        })),
+      },
+    },
+  });
+
   console.log(
-    'Seeded room-service scenarios: 3 recent finished, lobby (open/full/guest), countdown, live, closed.',
+    'Seeded room-service scenarios: 3 recent finished, lobby (open/full/guest), countdown, live (2/4/20 runners), finished-with-left, timed live, closed.',
   );
   await prisma.$disconnect();
 }

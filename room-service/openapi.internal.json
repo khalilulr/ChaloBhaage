@@ -303,14 +303,32 @@
           "slots"
         ]
       },
+      "LeaveRoomDto": {
+        "type": "object",
+        "properties": {
+          "distance_m": {
+            "type": "number",
+            "minimum": 0,
+            "example": 1850,
+            "description": "Distance covered so far in metres when leaving a live race early"
+          },
+          "duration_s": {
+            "type": "number",
+            "minimum": 0,
+            "example": 610,
+            "description": "Elapsed duration in seconds when leaving a live race early"
+          }
+        }
+      },
       "FinishRoomDto": {
         "type": "object",
         "properties": {
           "activity_id": {
-            "type": "string",
+            "type": "object",
             "minLength": 1,
             "maxLength": 128,
-            "example": "act_01J..."
+            "example": "act_01J...",
+            "nullable": true
           },
           "distance_m": {
             "type": "number",
@@ -324,7 +342,6 @@
           }
         },
         "required": [
-          "activity_id",
           "distance_m",
           "duration_s"
         ]
@@ -375,6 +392,24 @@
           },
           "finished_retention_days": {
             "type": "number"
+          },
+          "race_timeout_s": {
+            "type": "number",
+            "minimum": 30,
+            "maximum": 86400,
+            "example": 14400
+          },
+          "paths_max_points": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 5000,
+            "example": 500
+          },
+          "paths_rate_limit_per_min": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 600,
+            "example": 60
           }
         }
       }

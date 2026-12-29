@@ -113,11 +113,12 @@ export class UpdateRoomDto {
 }
 
 export class FinishRoomDto {
-  @ApiProperty({ minLength: 1, maxLength: 128, example: 'act_01J...' })
+  @ApiPropertyOptional({ minLength: 1, maxLength: 128, example: 'act_01J...', nullable: true })
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(128)
-  activity_id!: string;
+  activity_id?: string | null;
 
   @ApiProperty({ minimum: 0, example: 5000 })
   @IsNumber()
@@ -128,6 +129,28 @@ export class FinishRoomDto {
   @IsNumber()
   @Min(0)
   duration_s!: number;
+}
+
+export class LeaveRoomDto {
+  @ApiPropertyOptional({
+    minimum: 0,
+    example: 1850,
+    description: 'Distance covered so far in metres when leaving a live race early',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  distance_m?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    example: 610,
+    description: 'Elapsed duration in seconds when leaving a live race early',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  duration_s?: number;
 }
 
 export class LookupRoomQueryDto {
@@ -223,4 +246,25 @@ export class AdminUpdateRoomConfigDto {
   @Min(1)
   @Max(365)
   finished_retention_days?: number;
+
+  @ApiPropertyOptional({ minimum: 30, maximum: 86400, example: 14400 })
+  @IsOptional()
+  @IsInt()
+  @Min(30)
+  @Max(86400)
+  race_timeout_s?: number;
+
+  @ApiPropertyOptional({ minimum: 10, maximum: 5000, example: 500 })
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(5000)
+  paths_max_points?: number;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 600, example: 60 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(600)
+  paths_rate_limit_per_min?: number;
 }

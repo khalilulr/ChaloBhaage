@@ -23,6 +23,7 @@ import {
   CreateRoomDto,
   FinishRoomDto,
   JoinRoomDto,
+  LeaveRoomDto,
   LookupRoomQueryDto,
   RecentRoomsQueryDto,
   UpdateRoomDto,
@@ -223,10 +224,17 @@ export class RoomsController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Leave a room (idempotent; transfers host or closes empty lobby)' })
+  @ApiOperation({
+    summary:
+      'Leave a room (idempotent; transfers host/closes empty lobby, or saves partial activity during live race)',
+  })
   @ApiResponse({ status: 200, description: 'Left room' })
-  leaveRoom(@Param('id') id: string, @CurrentSubject() subject: RequestSubject) {
-    return this.roomsService.leaveRoom(id, subject);
+  leaveRoom(
+    @Param('id') id: string,
+    @CurrentSubject() subject: RequestSubject,
+    @Body() dto?: LeaveRoomDto,
+  ) {
+    return this.roomsService.leaveRoom(id, subject, dto);
   }
 
   @Post(':id/start')
@@ -253,27 +261,56 @@ export class RoomsController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Record member finish and finalize room when all finished or left' })
-  @ApiResponse({ status: 200, description: 'Member finish recorded' })
-  @ApiResponse({ status: 409, description: 'ROOM_LOCKED if race has not started' })
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  @ApiOperation({ summary: 'Record member finish (idempotent) and finalize room when ready' })
+  @ApiResponse({
+    status: 200,
+    description: 'Member finish recorded with status (saving|finished), activity_id, results_ready',
+  })
+  @ApiResponse({ status: 409, description: 'ROOM_LOCKED or IDEMPOTENCY_CONFLICT' })
   finishRoom(
     @Param('id') id: string,
     @CurrentSubject() subject: RequestSubject,
     @Body() dto: FinishRoomDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
     @Headers('x-trace-id') traceId?: string,
   ) {
-    return this.roomsService.finishMember(id, subject, dto, traceId ?? '');
+    return this.roomsService.finishMember(id, subject, dto, traceId ?? '', idempotencyKey);
   }
 
   @Get(':id/results')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get final race results (members only)' })
-  @ApiResponse({ status: 200, description: 'Ranked room results with WINNER award' })
-  @ApiResponse({ status: 404, description: 'Room not found or caller is not a member' })
-  @ApiResponse({ status: 409, description: 'ROOM_NOT_FINISHED' })
+  @ApiOperation({
+    summary: 'Get race results (pending while running, ready when finished; members only)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Race results with runners, me (can_share), and podium_ids',
+  })
+  @ApiResponse({ status: 403, description: 'FORBIDDEN: Non-members cannot read results' })
+  @ApiResponse({ status: 404, description: 'Room not found' })
+  @ApiResponse({ status: 409, description: 'ROOM_NOT_FINISHED (race has not started yet)' })
   getResults(@Param('id') id: string, @CurrentSubject() subject: RequestSubject) {
     return this.roomsService.getResults(id, subject);
+  }
+
+  @Get(':id/paths')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Get downsampled live GPS paths for Pro users in live-mode rooms',
+  })
+  @ApiResponse({ status: 200, description: 'Downsampled runner paths' })
+  @ApiResponse({
+    status: 403,
+    description:
+      'PRO_REQUIRED (non-Pro), NOT_AVAILABLE (results_only room), or FORBIDDEN (non-member)',
+  })
+  @ApiResponse({ status: 404, description: 'Room not found' })
+  @ApiResponse({ status: 429, description: 'RATE_LIMITED' })
+  getPaths(@Param('id') id: string, @CurrentSubject() subject: RequestSubject) {
+    return this.roomsService.getPaths(id, subject);
   }
 
   @Post(':id/rematch')
