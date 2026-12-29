@@ -307,6 +307,72 @@ export class HoldsService {
     return forfeitedCount;
   }
 
+  async handleActivityDeletedInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      activity_id: string;
+      owner_id: string;
+      owner_type: OwnerType;
+      trace_id?: string;
+    },
+  ): Promise<{ action: 'forfeited_hold' | 'reversed_credit' | 'noop'; reversed_amount: number }> {
+    await this.lockActivity(tx, input.activity_id);
+    const { existingHold, activityLedgerKey } = await this.loadActivityState(tx, input.activity_id);
+
+    // 1. If a hold is currently active, forfeit the hold and mark its held ledger entry reversed.
+    if (existingHold && existingHold.state === 'held') {
+      await this.applyHoldForfeit(tx, existingHold, 'activity_deleted');
+      return { action: 'forfeited_hold', reversed_amount: existingHold.amount };
+    }
+
+    // 2. If coins were already credited/released for this activity, write a one-time reversal debit.
+    const creditedRow = existingHold?.ledger_id
+      ? await tx.ledger.findUnique({ where: { id: existingHold.ledger_id } })
+      : await tx.ledger.findUnique({ where: { idempotency_key: activityLedgerKey } });
+
+    if (!creditedRow || creditedRow.delta <= 0) {
+      // Safe no-op for activities deleted while pending or with 0 awarded coins.
+      return { action: 'noop', reversed_amount: 0 };
+    }
+
+    const revKey = `activity_deleted_rev:${input.activity_id}`;
+    const existingRev = await tx.ledger.findUnique({
+      where: { idempotency_key: revKey },
+      select: { id: true, delta: true },
+    });
+    if (existingRev) {
+      return { action: 'noop', reversed_amount: 0 };
+    }
+
+    const currentBalance = await this.ledgerService.getBalance(creditedRow.owner_id, tx);
+    const debitAmount = Math.min(creditedRow.delta, Math.max(0, currentBalance));
+    if (debitAmount > 0) {
+      await this.ledgerService.debitInTx(tx, {
+        owner_id: creditedRow.owner_id,
+        owner_type: (creditedRow.owner_type as OwnerType) ?? input.owner_type,
+        amount: debitAmount,
+        reason: 'adjustment',
+        ref_id: input.activity_id,
+        idempotency_key: revKey,
+        meta: {
+          activity_id: input.activity_id,
+          reversed_ledger_id: creditedRow.id,
+          resolution: 'activity_deleted',
+        },
+        trace_id: input.trace_id,
+        internal: true,
+      });
+    }
+
+    await this.ledgerService.appendStatusHistoryInTx(
+      tx,
+      creditedRow.id,
+      'reversed',
+      'activity_deleted',
+    );
+    return { action: 'reversed_credit', reversed_amount: debitAmount };
+  }
+
   async forfeitHoldsForSubject(ownerId: string): Promise<number> {
     const held = await this.prisma.hold.findMany({
       where: { owner_id: ownerId, state: 'held' },
