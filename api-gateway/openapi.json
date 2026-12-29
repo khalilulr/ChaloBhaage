@@ -3481,7 +3481,7 @@
         },
         "responses": {
           "200": {
-            "description": "Left room"
+            "description": "Left room (includes activity_id, partial_save_status, and retryable partial_save_error if partial save failed during a live race)"
           }
         },
         "security": [
