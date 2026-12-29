@@ -20,6 +20,7 @@ import {
 import { EventsModule } from '../src/events/events.module';
 import { EventConsumerService } from '../src/events/event-consumer.service';
 import { GuestExpiryJob } from '../src/jobs/guest-expiry.job';
+import { DeletionPurgeJob } from '../src/jobs/deletion-purge.job';
 import { JobsModule } from '../src/jobs/jobs.module';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { GuestsModule } from '../src/modules/guests/guests.module';
@@ -61,6 +62,7 @@ describe('Identity Service Integration (Testcontainers Postgres + RabbitMQ)', ()
   let relayService: OutboxRelayService;
   let consumerService: EventConsumerService;
   let guestExpiryJob: GuestExpiryJob;
+  let deletionPurgeJob: DeletionPurgeJob;
   let rmqUrl: string;
   let prevDbUrl: string | undefined;
   let prevRmqUrl: string | undefined;
@@ -133,6 +135,7 @@ describe('Identity Service Integration (Testcontainers Postgres + RabbitMQ)', ()
     relayService = app.get(OutboxRelayService);
     consumerService = app.get(EventConsumerService);
     guestExpiryJob = app.get(GuestExpiryJob);
+    deletionPurgeJob = app.get(DeletionPurgeJob);
   }, 120_000);
 
   afterAll(async () => {
@@ -334,6 +337,49 @@ describe('Identity Service Integration (Testcontainers Postgres + RabbitMQ)', ()
       `SELECT id FROM outbox WHERE topic = 'subject.deleted' AND (payload::text LIKE '%${g1}%' OR payload::text LIKE '%${g2}%')`,
     );
     expect(rows.length).toBe(2);
+  });
+
+  it('hard-deletes overdue scheduled users in DeletionPurgeJob, revokes sessions, and emits subject.deleted', async () => {
+    const email = `purge_user_${Date.now()}@example.com`;
+    const signup = await request(app.getHttpServer())
+      .post('/v1/auth/signup')
+      .send({
+        provider: 'email',
+        email,
+        password: 'Password123!',
+        display_name: 'Purge Runner',
+      })
+      .expect(201);
+    const userId = signup.body.data.user_id as string;
+    const refreshToken = signup.body.data.refresh_token as string;
+
+    await request(app.getHttpServer())
+      .delete('/v1/me')
+      .set('Authorization', `Bearer ${signup.body.data.access_token}`)
+      .expect(202);
+
+    // Move scheduled date into the past (simulating 7-day grace elapsed)
+    await prisma.user.update({
+      where: { id: userId },
+      data: { deletionScheduledFor: new Date(Date.now() - 60_000) },
+    });
+
+    await deletionPurgeJob.handleDeletionPurge();
+
+    const purged = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(purged.displayName).toBe('Deleted user');
+    expect(purged.email).toBeNull();
+    expect(purged.deletedAt).not.toBeNull();
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/refresh')
+      .send({ refresh_token: refreshToken })
+      .expect(401);
+
+    const outboxRows = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+      `SELECT id FROM outbox WHERE topic = 'subject.deleted' AND payload::text LIKE '%${userId}%'`,
+    );
+    expect(outboxRows.length).toBe(1);
   });
 
   it('survives RabbitMQ broker restart: relay delivers outbox and consumer re-subscribes and processes account.merge.acked', async () => {

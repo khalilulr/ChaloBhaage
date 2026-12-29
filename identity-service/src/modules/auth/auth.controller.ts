@@ -7,12 +7,22 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiExtraModels,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+  getSchemaPath,
+} from '@nestjs/swagger';
 import { AuthService } from './auth.service';
-import { SignupDto } from './dto/signup.dto';
+import { EmailSignupDto, OAuthSignupDto, SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { LogoutDto } from './dto/logout.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { EnvelopeInterceptor } from '../../common/interceptors/envelope.interceptor';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -21,6 +31,7 @@ import { RequestSubject } from '../../common/types/auth.types';
 import { hashRequest, IDEMPOTENCY_KEY_HEADER } from '../../domain/idempotency/idempotency.helper';
 
 @ApiTags('Auth')
+@ApiExtraModels(EmailSignupDto, OAuthSignupDto)
 @Controller('auth')
 @UseInterceptors(EnvelopeInterceptor)
 export class AuthController {
@@ -29,6 +40,11 @@ export class AuthController {
   @Post('signup')
   @HttpCode(201)
   @UseGuards(OptionalJwtAuthGuard)
+  @ApiBody({
+    schema: {
+      oneOf: [{ $ref: getSchemaPath(EmailSignupDto) }, { $ref: getSchemaPath(OAuthSignupDto) }],
+    },
+  })
   @ApiOperation({
     summary: 'Sign up with Google, Apple, or Email/Password',
     description:
@@ -89,5 +105,32 @@ export class AuthController {
   @ApiResponse({ status: 204, description: 'Logged out successfully' })
   async logout(@Body() dto: LogoutDto) {
     await this.authService.logout(dto.refresh_token);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(202)
+  @ApiOperation({
+    summary: 'Request password reset link',
+    description:
+      'Generates a single-use expiring reset token for matching email accounts without leaking account existence. Always returns 202.',
+  })
+  @ApiResponse({ status: 202, description: 'Reset request accepted' })
+  @ApiResponse({ status: 422, description: 'Invalid email format' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Post('reset-password')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Reset password with single-use token',
+    description: 'Consumes reset token, updates password, and revokes all active user sessions.',
+  })
+  @ApiResponse({ status: 200, description: 'Password reset succeeded' })
+  @ApiResponse({ status: 400, description: 'Invalid, expired, or already-used reset token' })
+  @ApiResponse({ status: 422, description: 'Password validation failed' })
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto.token, dto.new_password);
   }
 }

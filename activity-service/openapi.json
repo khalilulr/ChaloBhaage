@@ -1184,6 +1184,22 @@
           "track_available": {
             "type": "boolean",
             "example": true
+          },
+          "coins_awarded": {
+            "type": "object",
+            "nullable": true,
+            "example": 40
+          },
+          "route_polyline": {
+            "type": "object",
+            "nullable": true,
+            "example": "_p~iF~ps|U_ulLnnqC"
+          },
+          "deleted_at": {
+            "type": "object",
+            "nullable": true,
+            "example": null,
+            "format": "date-time"
           }
         },
         "required": [
@@ -1208,7 +1224,10 @@
           "track_ref",
           "room_id",
           "source",
-          "track_available"
+          "track_available",
+          "coins_awarded",
+          "route_polyline",
+          "deleted_at"
         ]
       }
     }

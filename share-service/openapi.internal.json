@@ -87,7 +87,8 @@
           "theme": {
             "type": "string",
             "enum": [
-              "default"
+              "default",
+              "chalk"
             ],
             "default": "default",
             "example": "default"
@@ -202,6 +203,59 @@
         },
         "required": [
           "items"
+        ]
+      },
+      "ShareCardOptionsDto": {
+        "type": "object",
+        "properties": {
+          "route": {
+            "type": "boolean",
+            "default": true,
+            "example": true
+          },
+          "pace": {
+            "type": "boolean",
+            "default": true,
+            "example": true
+          },
+          "coins": {
+            "type": "boolean",
+            "default": false,
+            "example": true
+          },
+          "podium": {
+            "type": "boolean",
+            "default": false,
+            "example": false
+          }
+        }
+      },
+      "CreateShareCardDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "room_id": {
+            "type": "string",
+            "example": "rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "race_id": {
+            "type": "string",
+            "example": "rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "theme_id": {
+            "type": "string",
+            "default": "chalk",
+            "example": "chalk"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ShareCardOptionsDto"
+          }
+        },
+        "required": [
+          "options"
         ]
       }
     }

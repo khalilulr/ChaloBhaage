@@ -679,6 +679,67 @@
           }
         ]
       }
+    },
+    "/internal/shop/items": {
+      "get": {
+        "operationId": "InternalShopQueryController_listItems",
+        "summary": "Internal read-only shop catalogue items (for share themes/config)",
+        "parameters": [
+          {
+            "name": "category",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of shop items optionally filtered by category."
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
+    "/internal/shop/owned": {
+      "get": {
+        "operationId": "InternalShopQueryController_listOwned",
+        "summary": "Internal read-only owned items for a user",
+        "parameters": [
+          {
+            "name": "owner_id",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned and equipped items for the owner."
+          },
+          "422": {
+            "description": "VALIDATION_FAILED when owner_id is missing."
+          }
+        },
+        "tags": [
+          "internal"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
     }
   },
   "info": {

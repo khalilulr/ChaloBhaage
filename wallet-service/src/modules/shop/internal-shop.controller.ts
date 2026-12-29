@@ -124,3 +124,31 @@ export class InternalShopController {
     });
   }
 }
+
+@ApiTags('internal')
+@ApiSecurity('internal-token')
+@UseGuards(InternalTokenGuard)
+@Controller('internal/shop')
+export class InternalShopQueryController {
+  constructor(private readonly shopService: ShopService) {}
+
+  @Get('items')
+  @ApiOperation({ summary: 'Internal read-only shop catalogue items (for share themes/config)' })
+  @ApiResponse({ status: 200, description: 'List of shop items optionally filtered by category.' })
+  async listItems(@Query('category') category?: string) {
+    return this.shopService.listInternalShopItems(category);
+  }
+
+  @Get('owned')
+  @ApiOperation({ summary: 'Internal read-only owned items for a user' })
+  @ApiResponse({ status: 200, description: 'Owned and equipped items for the owner.' })
+  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED when owner_id is missing.' })
+  async listOwned(@Query('owner_id') ownerId?: string) {
+    const trimmed = typeof ownerId === 'string' ? ownerId.trim() : '';
+    if (!trimmed) {
+      throw AppException.validationFailed('Query parameter owner_id is required.');
+    }
+    const items = await this.shopService.listOwned(trimmed);
+    return { items };
+  }
+}

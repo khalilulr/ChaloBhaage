@@ -13,8 +13,24 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   { method: string; path: string; protocol?: 'http' | 'ws' }
 > = {
   'identity-guests-create': { method: 'POST', path: '/v1/guests' },
+  'identity-auth-forgot-password': {
+    method: 'POST',
+    path: '/v1/auth/forgot-password',
+  },
+  'identity-auth-reset-password': {
+    method: 'POST',
+    path: '/v1/auth/reset-password',
+  },
   'identity-auth': { method: 'POST', path: '/v1/auth/login' },
   'identity-me': { method: 'GET', path: '/v1/me' },
+  'identity-me-cancel-deletion': {
+    method: 'POST',
+    path: '/v1/me/cancel-deletion',
+  },
+  'identity-me-merge-guest': {
+    method: 'POST',
+    path: '/v1/me/merge-guest',
+  },
   'identity-me-export': { method: 'GET', path: '/v1/me/export' },
   'progression-me-profile': { method: 'GET', path: '/v1/me/profile' },
   'progression-profile-area-ranks': {
@@ -52,6 +68,9 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
   'room-paths': { method: 'GET', path: '/v1/rooms/rm_123/paths' },
   'room-other': { method: 'POST', path: '/v1/rooms' },
   'room-websocket': { method: 'GET', path: '/rooms/rm_123', protocol: 'ws' },
+  'share-cards-config': { method: 'GET', path: '/v1/share-cards/config' },
+  'share-cards-create': { method: 'POST', path: '/v1/share-cards' },
+  'share-cards-api': { method: 'GET', path: '/v1/share-cards/eligibility' },
   'share-api': { method: 'POST', path: '/v1/shares' },
   'share-public-redirect': { method: 'GET', path: '/s/xyz123' },
   'subscription-api': { method: 'GET', path: '/v1/subscription/status' },
@@ -161,7 +180,62 @@ describe('ROUTE_TABLE', () => {
         'verification',
       );
       expect(matchRoute('GET', '/v1/me')?.upstream).toBe('identity');
+      expect(matchRoute('POST', '/v1/me/cancel-deletion')?.upstream).toBe(
+        'identity',
+      );
+      expect(matchRoute('POST', '/v1/me/merge-guest')?.upstream).toBe(
+        'identity',
+      );
+      expect(matchRoute('POST', '/v1/me/merge-guest')?.auth).toBe('token');
       expect(matchRoute('GET', '/v1/me/export')?.upstream).toBe('identity');
+    });
+
+    it('routes /v1/auth/forgot-password and /reset-password as public rate-limited routes', () => {
+      const forgot = matchRoute('POST', '/v1/auth/forgot-password');
+      expect(forgot?.id).toBe('identity-auth-forgot-password');
+      expect(forgot?.auth).toBe('public');
+      expect(forgot?.rateLimit).toEqual({
+        bucket: 'identity-auth-password-reset',
+        limit: 10,
+        windowMs: 60_000,
+        keyBy: 'ip',
+      });
+
+      const reset = matchRoute('POST', '/v1/auth/reset-password');
+      expect(reset?.id).toBe('identity-auth-reset-password');
+      expect(reset?.auth).toBe('public');
+      expect(reset?.rateLimit.limit).toBe(10);
+    });
+
+    it('routes /v1/share-cards config, rate-limited POST /v1/share-cards, eligibility/list/delete, and /s/*', () => {
+      const cfg = matchRoute('GET', '/v1/share-cards/config');
+      expect(cfg?.id).toBe('share-cards-config');
+      expect(cfg?.upstream).toBe('share');
+      expect(cfg?.auth).toBe('token');
+
+      const create = matchRoute('POST', '/v1/share-cards');
+      expect(create?.id).toBe('share-cards-create');
+      expect(create?.rateLimit).toEqual({
+        bucket: 'share-cards-create',
+        limit: 20,
+        windowMs: 60_000,
+        keyBy: 'user',
+      });
+
+      const elig = matchRoute(
+        'GET',
+        '/v1/share-cards/eligibility?activity_id=a_1',
+      );
+      expect(elig?.id).toBe('share-cards-api');
+      expect(elig?.auth).toBe('token');
+
+      const del = matchRoute('DELETE', '/v1/share-cards/sh_1');
+      expect(del?.id).toBe('share-cards-api');
+
+      const pub = matchRoute('GET', '/s/AbCdEf1234');
+      expect(pub?.id).toBe('share-public-redirect');
+      expect(pub?.auth).toBe('public');
+      expect(pub?.rateLimit.keyBy).toBe('ip');
     });
 
     it('matches query strings cleanly without breaking exact paths', () => {

@@ -588,6 +588,15 @@ export class ShopService {
     });
   }
 
+  async listInternalShopItems(category?: string) {
+    const trimmedCategory = typeof category === 'string' ? category.trim() : '';
+    const items = await this.prisma.shopItem.findMany({
+      ...(trimmedCategory ? { where: { category: trimmedCategory } } : {}),
+      orderBy: [{ sort_order: 'asc' }, { id: 'asc' }],
+    });
+    return { items: items.map((i) => this.formatAdminItem(i)) };
+  }
+
   async consumeConsumable(input: UseConsumableInput): Promise<UseConsumableResult> {
     const trimmedKey =
       typeof input.idempotency_key === 'string' ? input.idempotency_key.trim() : '';

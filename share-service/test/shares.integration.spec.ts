@@ -37,10 +37,12 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
   let jwksServer: http.Server;
   let activityServer: http.Server;
   let roomServer: http.Server;
+  let walletServer: http.Server;
   let app: INestApplication;
   let prisma: PrismaService;
   let cardRenderer: CardRendererService;
   let privateKey: jose.KeyLike;
+  const walletOwnedItems = new Map<string, string[]>([['u_alice', ['theme_dusk']]]);
 
   const originalEnv = { ...process.env };
   const internalToken = 'share-integration-internal-token-12345';
@@ -97,6 +99,28 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
             avg_pace_s_per_km: 293,
             coins_awarded: 40,
             route_polyline: SAMPLE_POLYLINE,
+          },
+          error: null,
+        },
+        '/internal/activities/a_long_verified': {
+          data: {
+            id: 'a_long_verified',
+            owner_id: 'u_alice',
+            owner_type: 'user',
+            type: 'run',
+            status: 'verified',
+            started_at: '2026-12-10T05:34:56.000Z',
+            duration_s: 1500,
+            computed_distance_m: 5120,
+            avg_pace_s_per_km: 293,
+            coins_awarded: 40,
+            route_polyline: encodePolyline(
+              Array.from({ length: 16 }, (_, i) => ({
+                lat: 28.6139 + i * 0.0007,
+                lng: 77.209 + Math.sin(i * 0.3) * 0.0007 + i * 0.0003,
+              })),
+            ),
+            title: 'Morning 28.6139, 77.2090 u_alice Run',
           },
           error: null,
         },
@@ -199,15 +223,70 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
       res.end();
     });
 
+    walletServer = http.createServer((req, res) => {
+      if (req.headers['x-internal-token'] !== internalToken) {
+        res.writeHead(401);
+        res.end();
+        return;
+      }
+      const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (reqUrl.pathname === '/internal/shop/items') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            data: {
+              items: [
+                {
+                  id: 'theme_dusk',
+                  name: 'Dusk',
+                  category: 'card_theme',
+                  price: 150,
+                  is_active: true,
+                  is_pro_only: false,
+                  is_consumable: false,
+                  preview: { icon_key: 'card_theme_dusk', colors: ['#2D1B4E', '#F97316'] },
+                },
+              ],
+            },
+            error: null,
+          }),
+        );
+        return;
+      }
+      if (reqUrl.pathname === '/internal/shop/owned') {
+        const ownerId = reqUrl.searchParams.get('owner_id') ?? '';
+        const owned = walletOwnedItems.get(ownerId) ?? [];
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            data: {
+              items: owned.map((id) => ({
+                item_id: id,
+                category: 'card_theme',
+                quantity: 1,
+                equipped: false,
+              })),
+            },
+            error: null,
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
     await Promise.all([
       new Promise<void>((resolve) => jwksServer.listen(0, '127.0.0.1', resolve)),
       new Promise<void>((resolve) => activityServer.listen(0, '127.0.0.1', resolve)),
       new Promise<void>((resolve) => roomServer.listen(0, '127.0.0.1', resolve)),
+      new Promise<void>((resolve) => walletServer.listen(0, '127.0.0.1', resolve)),
     ]);
 
     const jwksPort = (jwksServer.address() as { port: number }).port;
     const activityPort = (activityServer.address() as { port: number }).port;
     const roomPort = (roomServer.address() as { port: number }).port;
+    const walletPort = (walletServer.address() as { port: number }).port;
 
     console.log('[integration] Starting Postgres container...');
     pgContainer = await new PostgreSqlContainer('postgres:16-alpine')
@@ -254,6 +333,7 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
     process.env.INTERNAL_API_TOKEN = internalToken;
     process.env.ACTIVITY_URL = `http://127.0.0.1:${activityPort}`;
     process.env.ROOM_URL = `http://127.0.0.1:${roomPort}`;
+    process.env.WALLET_URL = `http://127.0.0.1:${walletPort}`;
     process.env.PUBLIC_BASE_URL = 'http://localhost:3007';
     process.env.S3_ENDPOINT = s3Endpoint;
     process.env.S3_REGION = 'us-east-1';
@@ -298,6 +378,7 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
       new Promise<void>((resolve) => jwksServer?.close(() => resolve())),
       new Promise<void>((resolve) => activityServer?.close(() => resolve())),
       new Promise<void>((resolve) => roomServer?.close(() => resolve())),
+      new Promise<void>((resolve) => walletServer?.close(() => resolve())),
     ]);
     process.env = originalEnv;
   });
@@ -444,7 +525,7 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
     expect((imgRes.body as Buffer).subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   });
 
-  it('revoke-returns-404: deletes MinIO object, is repeatable, and page/image return 404 with no-store', async () => {
+  it('revoke-returns-410: deletes MinIO object, is repeatable, and page/image return 410 with noindex and no-store', async () => {
     const aliceJwt = await signJwt('u_alice', 'user');
 
     const created = await request(app.getHttpServer())
@@ -470,11 +551,12 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
     expect(await listBucketKeys()).toHaveLength(0);
 
     const htmlAfter = await request(app.getHttpServer()).get(`/s/${token}`);
-    expect(htmlAfter.status).toBe(404);
+    expect(htmlAfter.status).toBe(410);
     expect(htmlAfter.headers['cache-control']).toBe('private, no-store');
+    expect(htmlAfter.headers['x-robots-tag']).toContain('noindex');
 
     const imgAfter = await request(app.getHttpServer()).get(`/s/${token}/image.png`);
-    expect(imgAfter.status).toBe(404);
+    expect(imgAfter.status).toBe(410);
     expect(imgAfter.headers['cache-control']).toBe('private, no-store');
   });
 
@@ -572,5 +654,100 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
     expect(
       await prisma.processedEvent.findUnique({ where: { event_id: 'ev_purge_alice_2' } }),
     ).not.toBeNull();
+  });
+
+  it('supports /v1/share-cards config, eligibility, create, dedupe, revoke, and appeal.resolved upheld lifecycle', async () => {
+    const aliceJwt = await signJwt('u_alice', 'user');
+
+    const cfgRes = await request(app.getHttpServer())
+      .get('/v1/share-cards/config')
+      .set('Authorization', `Bearer ${aliceJwt}`);
+    expect(cfgRes.status).toBe(200);
+    expect(
+      cfgRes.body.data.themes.some(
+        (t: { id: string; price: number | null }) => t.id === 'dusk' && t.price === 150,
+      ),
+    ).toBe(true);
+
+    const eligRes = await request(app.getHttpServer())
+      .get('/v1/share-cards/eligibility?activity_id=a_long_verified')
+      .set('Authorization', `Bearer ${aliceJwt}`);
+    expect(eligRes.status).toBe(200);
+    expect(eligRes.body.data.eligible).toBe(true);
+    expect(eligRes.body.data.preview.date).toBe('2026-12-10');
+    expect(JSON.stringify(eligRes.body.data)).not.toContain('u_alice');
+
+    const created = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Authorization', `Bearer ${aliceJwt}`)
+      .set('Idempotency-Key', 'int_sc_1')
+      .send({
+        activity_id: 'a_long_verified',
+        theme_id: 'dusk',
+        options: { route: true, pace: true, coins: true, podium: false },
+      });
+    expect(created.status).toBe(201);
+    const cardToken = (created.body.data.url as string).split('/s/')[1];
+
+    // Duplicate check returns 200 with existing=true
+    const dup = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Authorization', `Bearer ${aliceJwt}`)
+      .set('Idempotency-Key', 'int_sc_2')
+      .send({
+        activity_id: 'a_long_verified',
+        theme_id: 'dusk',
+        options: { route: true, pace: true, coins: true, podium: false },
+      });
+    expect(dup.status).toBe(200);
+    expect(dup.body.data.existing).toBe(true);
+
+    // Emit appeal.resolved (upheld) on a_long_verified -> disables card & public link returns 410 immediately
+    const conn = await amqp.connect(rmqContainer.getAmqpUrl());
+    const ch = await conn.createConfirmChannel();
+    await ch.assertExchange('chalobhaage.events', 'topic', { durable: true });
+    await new Promise<void>((resolve, reject) => {
+      ch.publish(
+        'chalobhaage.events',
+        'appeal.resolved',
+        Buffer.from(
+          JSON.stringify({
+            event_id: 'ev_appeal_upheld_int_1',
+            type: 'appeal.resolved',
+            version: 1,
+            occurred_at: '2026-12-12T10:00:00.000Z',
+            producer: 'verification-service',
+            trace_id: 'tr_appeal_int',
+            payload: {
+              appeal_id: 'ap_int_1',
+              activity_id: 'a_long_verified',
+              user_id: 'u_alice',
+              outcome: 'upheld',
+            },
+          }),
+        ),
+        { persistent: true, contentType: 'application/json' },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const row = await prisma.share.findUnique({ where: { id: created.body.data.id } });
+      if (row?.status === 'disabled') {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await ch.close();
+    await conn.close();
+
+    const rowAfter = await prisma.share.findUnique({ where: { id: created.body.data.id } });
+    expect(rowAfter?.status).toBe('disabled');
+    expect(await listBucketKeys()).toHaveLength(0);
+
+    const publicAfter = await request(app.getHttpServer()).get(`/s/${cardToken}`);
+    expect(publicAfter.status).toBe(410);
+    expect(publicAfter.text).toContain('This share card is no longer available.');
   });
 });

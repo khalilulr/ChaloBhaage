@@ -35,6 +35,10 @@ export class AppModule implements NestModule {
         { path: 'health/live', method: RequestMethod.ALL },
         { path: 'health/ready', method: RequestMethod.ALL },
         { path: 'health/services', method: RequestMethod.ALL },
+        { path: 'docs', method: RequestMethod.ALL },
+        { path: 'docs/(.*)', method: RequestMethod.ALL },
+        { path: 'docs-json', method: RequestMethod.ALL },
+        { path: 'docs-yaml', method: RequestMethod.ALL },
       )
       .forRoutes('*');
   }

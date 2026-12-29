@@ -14,6 +14,11 @@ import {
   ProviderVerifier,
 } from '../../src/domain/providers/provider-verifier.interface';
 import { RabbitMQService } from '../../src/outbox/rabbitmq.service';
+import {
+  PASSWORD_RESET_SENDER,
+  PasswordResetEmailPayload,
+  PasswordResetSender,
+} from '../../src/modules/auth/password-reset-sender.interface';
 
 export interface TestContext {
   app: NestExpressApplication;
@@ -56,9 +61,12 @@ export const mockRabbitMQService = {
 };
 
 export async function createTestApp(
-  options: { managePostgres?: boolean } = {},
+  options: {
+    managePostgres?: boolean;
+    onResetEmail?: (payload: PasswordResetEmailPayload) => void;
+  } = {},
 ): Promise<TestContext> {
-  const managePostgres = options.managePostgres ?? true;
+  const managePostgres = options.managePostgres ?? process.env.USE_EXISTING_DATABASE !== 'true';
   let pgContainer: StartedPostgreSqlContainer | null = null;
   const prevDatabaseUrl = process.env.DATABASE_URL;
 
@@ -79,6 +87,12 @@ export async function createTestApp(
     });
   }
 
+  const resetSender: PasswordResetSender = {
+    async sendResetEmail(payload) {
+      options.onResetEmail?.(payload);
+    },
+  };
+
   const moduleRef: TestingModule = await Test.createTestingModule({
     imports: [AppModule],
   })
@@ -88,6 +102,8 @@ export async function createTestApp(
     .useValue(mockAppleVerifier)
     .overrideProvider(RabbitMQService)
     .useValue(mockRabbitMQService)
+    .overrideProvider(PASSWORD_RESET_SENDER)
+    .useValue(resetSender)
     .compile();
 
   const app = moduleRef.createNestApplication<NestExpressApplication>();

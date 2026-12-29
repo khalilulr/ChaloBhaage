@@ -123,10 +123,369 @@
         ]
       }
     },
+    "/v1/share-cards/config": {
+      "get": {
+        "operationId": "ShareCardsController_getConfig",
+        "summary": "Server-driven share card config, active themes (with Wallet prices), toggle defaults, and dimensions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Active share card themes, toggle defaults, dimensions, and public base URL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "themes": [
+                        {
+                          "id": "chalk",
+                          "name": "Chalk",
+                          "shop_item_id": null,
+                          "price": null,
+                          "colors": {
+                            "background": "#F1EDE4",
+                            "surface": "#E6E0D3",
+                            "border": "#CFC7B6",
+                            "text": "#17191B",
+                            "muted_text": "#5A5E63",
+                            "accent": "#FF5B1F",
+                            "route_stroke": "#000000"
+                          }
+                        },
+                        {
+                          "id": "dusk",
+                          "name": "Dusk",
+                          "shop_item_id": "theme_dusk",
+                          "price": 150,
+                          "colors": {
+                            "background": "#1F1435",
+                            "surface": "#2D1B4E",
+                            "border": "#4C3575",
+                            "text": "#FFF7ED",
+                            "muted_text": "#D6C7F0",
+                            "accent": "#F97316",
+                            "route_stroke": "#FB923C"
+                          }
+                        }
+                      ],
+                      "toggles": {
+                        "route": {
+                          "default": true
+                        },
+                        "pace": {
+                          "default": true
+                        },
+                        "coins": {
+                          "default": true
+                        },
+                        "podium": {
+                          "default": false
+                        }
+                      },
+                      "card": {
+                        "width": 1080,
+                        "height": 1350
+                      },
+                      "public_base_url": "http://localhost:3000"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE"
+          }
+        },
+        "tags": [
+          "share-cards"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/share-cards/eligibility": {
+      "get": {
+        "operationId": "ShareCardsController_getEligibility",
+        "summary": "Check share card eligibility and privacy-safe server preview for a run or finished race",
+        "parameters": [
+          {
+            "name": "activity_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          },
+          {
+            "name": "room_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          },
+          {
+            "name": "race_id",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Eligibility status, denial reason (if any), preview data, available toggles, and existing card ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": {
+                      "eligible": true,
+                      "reason": null,
+                      "type": "run",
+                      "preview": {
+                        "title": "Morning Run",
+                        "date": "2026-12-10",
+                        "distance_label": "5.12 KM",
+                        "pace_label": "4:53 /KM",
+                        "coins_label": "+40",
+                        "podium_label": null,
+                        "route_preview": {
+                          "points": [
+                            [
+                              0.12,
+                              0.84
+                            ],
+                            [
+                              0.51,
+                              0.42
+                            ],
+                            [
+                              0.89,
+                              0.16
+                            ]
+                          ]
+                        }
+                      },
+                      "available_toggles": {
+                        "route": true,
+                        "pace": true,
+                        "coins": true,
+                        "podium": false
+                      },
+                      "existing_card_id": null
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE"
+          }
+        },
+        "tags": [
+          "share-cards"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/share-cards": {
+      "get": {
+        "operationId": "ShareCardsController_listCards",
+        "summary": "List caller share cards with keyset pagination (hides revoked by default)",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "eyJjIjoiMjAyNi0xMi0xMFQxMDowMDowMC4wMDBaIiwiaSI6InNoXzAxIn0",
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "active",
+              "enum": [
+                "active",
+                "revoked",
+                "expired",
+                "disabled"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of share cards owned by the caller."
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "422": {
+            "description": "VALIDATION_FAILED"
+          }
+        },
+        "tags": [
+          "share-cards"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "ShareCardsController_createCard",
+        "summary": "Create a privacy-safe share card (idempotent with Idempotency-Key, deduplicates same activity + options)",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShareCardDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent replay or existing active card returned (existing=true)."
+          },
+          "201": {
+            "description": "Share card created and rendered."
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED | NOT_OWNER | THEME_NOT_OWNED (details: { shop_item_id, price })"
+          },
+          "404": {
+            "description": "ACTIVITY_NOT_FOUND"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT"
+          },
+          "422": {
+            "description": "ACTIVITY_NOT_VERIFIED | OPTION_NOT_AVAILABLE | IDEMPOTENCY_KEY_REQUIRED | VALIDATION_FAILED"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE | STORAGE_UNAVAILABLE"
+          }
+        },
+        "tags": [
+          "share-cards"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/share-cards/{id}": {
+      "delete": {
+        "operationId": "ShareCardsController_revokeCard",
+        "summary": "Revoke an own share card immediately (idempotent on already-revoked or missing own card)",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "sh_01JDP9X8T3M4K7V6Q2W5N1Z8YR",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Card revoked (or already revoked/missing)."
+          },
+          "401": {
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "description": "ACCOUNT_REQUIRED"
+          },
+          "404": {
+            "description": "NOT_FOUND (belongs to another user)"
+          }
+        },
+        "tags": [
+          "share-cards"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/s/{token}": {
       "get": {
         "operationId": "PublicSharesController_getPublicPage",
-        "summary": "Public HTML page with Open Graph tags and card image",
+        "summary": "Public HTML page with Open Graph tags and card image (or neutral 410/404 when unavailable)",
         "parameters": [
           {
             "name": "token",
@@ -140,10 +499,16 @@
         ],
         "responses": {
           "200": {
-            "description": "HTML share page"
+            "description": "Active HTML share page"
           },
           "404": {
-            "description": "NOT_FOUND (unknown or revoked)"
+            "description": "Unknown token (neutral unavailable page + noindex)"
+          },
+          "410": {
+            "description": "Revoked, expired, or disabled share card (neutral unavailable page + noindex)"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
           }
         },
         "tags": [
@@ -171,7 +536,10 @@
             "description": "PNG image binary"
           },
           "404": {
-            "description": "NOT_FOUND (unknown or revoked)"
+            "description": "Unknown token"
+          },
+          "410": {
+            "description": "Revoked, expired, or disabled share card"
           }
         },
         "tags": [
@@ -232,7 +600,8 @@
           "theme": {
             "type": "string",
             "enum": [
-              "default"
+              "default",
+              "chalk"
             ],
             "default": "default",
             "example": "default"
@@ -347,6 +716,59 @@
         },
         "required": [
           "items"
+        ]
+      },
+      "ShareCardOptionsDto": {
+        "type": "object",
+        "properties": {
+          "route": {
+            "type": "boolean",
+            "default": true,
+            "example": true
+          },
+          "pace": {
+            "type": "boolean",
+            "default": true,
+            "example": true
+          },
+          "coins": {
+            "type": "boolean",
+            "default": false,
+            "example": true
+          },
+          "podium": {
+            "type": "boolean",
+            "default": false,
+            "example": false
+          }
+        }
+      },
+      "CreateShareCardDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "room_id": {
+            "type": "string",
+            "example": "rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "race_id": {
+            "type": "string",
+            "example": "rm_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "theme_id": {
+            "type": "string",
+            "default": "chalk",
+            "example": "chalk"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ShareCardOptionsDto"
+          }
+        },
+        "required": [
+          "options"
         ]
       }
     }

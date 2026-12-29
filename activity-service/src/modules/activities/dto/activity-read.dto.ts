@@ -225,4 +225,13 @@ export class InternalActivityDetailDto {
 
   @ApiProperty({ example: true })
   track_available!: boolean;
+
+  @ApiProperty({ nullable: true, example: 40 })
+  coins_awarded!: number | null;
+
+  @ApiProperty({ nullable: true, example: '_p~iF~ps|U_ulLnnqC' })
+  route_polyline!: string | null;
+
+  @ApiProperty({ nullable: true, example: null, format: 'date-time' })
+  deleted_at!: string | null;
 }

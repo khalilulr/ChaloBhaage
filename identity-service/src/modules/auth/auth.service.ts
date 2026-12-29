@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
@@ -5,6 +6,7 @@ import { UserRepository } from '../../repositories/user.repository';
 import { GuestRepository } from '../../repositories/guest.repository';
 import { SessionRepository } from '../../repositories/session.repository';
 import { MergeRequestRepository } from '../../repositories/merge-request.repository';
+import { PasswordResetTokenRepository } from '../../repositories/password-reset-token.repository';
 import { TokenService } from '../../domain/token/token.service';
 import { PasswordService } from '../../domain/password/password.service';
 import { OutboxService } from '../../outbox/outbox.service';
@@ -14,6 +16,7 @@ import {
   GOOGLE_VERIFIER,
   ProviderVerifier,
 } from '../../domain/providers/provider-verifier.interface';
+import { PASSWORD_RESET_SENDER, PasswordResetSender } from './password-reset-sender.interface';
 import { checkMergeEligibility } from '../../domain/merge/merge.rules';
 import { generateId } from '../../common/ids/generate-id';
 import { AppException } from '../../common/errors/app.exception';
@@ -31,19 +34,27 @@ export interface AuthResult {
   user_id: string;
   access_token: string;
   refresh_token: string;
+  account_status: 'active' | 'pending_deletion';
+  scheduled_for: string | null;
   merge?: string;
 }
 
 @Injectable()
 export class AuthService {
   private readonly refreshTokenTtlDays: number;
+  private readonly passwordResetTtlMinutes: number;
+  private readonly passwordResetRateLimitMax: number;
+  private readonly passwordResetRateLimitWindowMs: number;
+  private readonly passwordResetUrlBase: string;
   private readonly rateLimits = new Map<string, RateLimitEntry>();
+  private readonly forgotPasswordLimits = new Map<string, RateLimitEntry>();
 
   constructor(
     private readonly userRepo: UserRepository,
     private readonly guestRepo: GuestRepository,
     private readonly sessionRepo: SessionRepository,
     private readonly mergeRequestRepo: MergeRequestRepository,
+    private readonly resetTokenRepo: PasswordResetTokenRepository,
     private readonly tokenService: TokenService,
     private readonly passwordService: PasswordService,
     private readonly outboxService: OutboxService,
@@ -51,8 +62,17 @@ export class AuthService {
     private readonly config: ConfigService,
     @Inject(GOOGLE_VERIFIER) private readonly googleVerifier: ProviderVerifier,
     @Inject(APPLE_VERIFIER) private readonly appleVerifier: ProviderVerifier,
+    @Inject(PASSWORD_RESET_SENDER) private readonly passwordResetSender: PasswordResetSender,
   ) {
     this.refreshTokenTtlDays = this.config.get<number>('app.jwt.refreshTokenTtlDays', 30);
+    this.passwordResetTtlMinutes = this.config.get<number>('app.passwordReset.ttlMinutes', 30);
+    this.passwordResetRateLimitMax = this.config.get<number>('app.passwordReset.rateLimitMax', 5);
+    this.passwordResetRateLimitWindowMs =
+      this.config.get<number>('app.passwordReset.rateLimitWindowMinutes', 15) * 60 * 1000;
+    this.passwordResetUrlBase = this.config.get<string>(
+      'app.passwordReset.resetUrlBase',
+      'http://localhost:3000/reset-password',
+    );
   }
 
   /**
@@ -261,6 +281,8 @@ export class AuthService {
       user_id: userId,
       access_token: accessToken,
       refresh_token: refreshToken,
+      account_status: 'active',
+      scheduled_for: null,
       ...(mergeQueued ? { merge: 'queued' } : {}),
     };
 
@@ -419,6 +441,8 @@ export class AuthService {
       user_id: user.id,
       access_token: accessToken,
       refresh_token: refreshToken,
+      account_status: user.deletionScheduledFor ? 'pending_deletion' : 'active',
+      scheduled_for: user.deletionScheduledFor ? user.deletionScheduledFor.toISOString() : null,
       ...(mergeQueued ? { merge: 'queued' } : {}),
     };
   }
@@ -507,6 +531,113 @@ export class AuthService {
     if (session) {
       await this.sessionRepo.revokeFamily(session.familyId);
     }
+  }
+
+  /**
+   * Issues a single-use password reset token if an email user exists, always returning { sent: true }
+   * to prevent account enumeration. Rate limited per normalized email address.
+   */
+  async forgotPassword(email: string): Promise<{ sent: true }> {
+    const normalizedEmail = email.trim().toLowerCase();
+    this.enforceForgotPasswordRateLimit(normalizedEmail);
+
+    const user = await this.userRepo.findByEmail(normalizedEmail);
+    if (user && user.authProvider === 'email') {
+      const rawToken = crypto.randomBytes(32).toString('base64url');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + this.passwordResetTtlMinutes * 60 * 1000);
+
+      await this.prisma.$transaction(async (tx) => {
+        await this.resetTokenRepo.invalidateUnusedForUser(user.id, now, tx);
+        await this.resetTokenRepo.create(
+          {
+            id: generateId.passwordReset(),
+            userId: user.id,
+            tokenHash,
+            expiresAt,
+          },
+          tx,
+        );
+      });
+
+      const separator = this.passwordResetUrlBase.includes('?') ? '&' : '?';
+      const resetUrl = `${this.passwordResetUrlBase}${separator}token=${encodeURIComponent(rawToken)}`;
+      await this.passwordResetSender.sendResetEmail({
+        email: normalizedEmail,
+        userId: user.id,
+        resetUrl,
+        expiresAt,
+      });
+    }
+
+    return { sent: true };
+  }
+
+  /**
+   * Consumes a valid single-use reset token, updates password hash, and revokes all user sessions.
+   */
+  async resetPassword(token: string, newPassword: string): Promise<{ reset: true }> {
+    const policy = this.passwordService.validatePolicy(newPassword);
+    if (!policy.valid) {
+      throw new AppException(ErrorCode.VALIDATION_FAILED, policy.errors.join('; '));
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const now = new Date();
+    const record = await this.resetTokenRepo.findByTokenHash(tokenHash);
+    if (!record || record.usedAt !== null || record.expiresAt.getTime() <= now.getTime()) {
+      throw new AppException(
+        ErrorCode.INVALID_RESET_TOKEN,
+        'Password reset token is invalid or expired',
+      );
+    }
+
+    const user = await this.userRepo.findById(record.userId);
+    if (!user) {
+      throw new AppException(
+        ErrorCode.INVALID_RESET_TOKEN,
+        'Password reset token is invalid or expired',
+      );
+    }
+
+    const newHash = await this.passwordService.hash(newPassword);
+
+    await this.prisma.$transaction(async (tx) => {
+      const consumed = await this.resetTokenRepo.consumeValidToken(record.id, now, tx);
+      if (!consumed) {
+        throw new AppException(
+          ErrorCode.INVALID_RESET_TOKEN,
+          'Password reset token has already been used or expired',
+        );
+      }
+      await this.resetTokenRepo.invalidateUnusedForUser(user.id, now, tx);
+      await this.userRepo.updatePasswordHash(user.id, newHash, tx);
+      await this.sessionRepo.revokeBySubject(user.id, tx);
+    });
+
+    return { reset: true };
+  }
+
+  private enforceForgotPasswordRateLimit(normalizedEmail: string): void {
+    const now = Date.now();
+    const entry = this.forgotPasswordLimits.get(normalizedEmail);
+    if (!entry || now > entry.resetAt) {
+      this.forgotPasswordLimits.set(normalizedEmail, {
+        failures: 1,
+        resetAt: now + this.passwordResetRateLimitWindowMs,
+      });
+      return;
+    }
+
+    if (entry.failures >= this.passwordResetRateLimitMax) {
+      throw new AppException(
+        ErrorCode.RATE_LIMITED,
+        'Too many password reset requests. Please try again later.',
+      );
+    }
+
+    entry.failures += 1;
   }
 
   // ── In-memory rate limiting helpers ──────────────────────────────────────────
