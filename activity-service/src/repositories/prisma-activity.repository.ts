@@ -423,4 +423,47 @@ export class PrismaActivityRepository implements ActivityRepository {
       LIMIT ${limit}
     `;
   }
+
+  async updateMetadata(
+    id: string,
+    ownerId: string,
+    data: { title: string; note: string | null },
+    tx?: Prisma.TransactionClient,
+  ): Promise<ActivityWithDetails | null> {
+    const db = this.client(tx);
+    const updated = await db.activity.updateMany({
+      where: { id, owner_id: ownerId, deleted_at: null },
+      data: {
+        title: data.title,
+        note: data.note,
+      },
+    });
+    if (updated.count === 0) {
+      return null;
+    }
+    return db.activity.findFirst({
+      where: { id, owner_id: ownerId, deleted_at: null },
+      include: { splits: { orderBy: { km_index: 'asc' } }, outcome: true },
+    });
+  }
+
+  async sumTreadmillCoinsForDay(
+    ownerId: string,
+    dayStart: Date,
+    dayEnd: Date,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    const db = this.client(tx);
+    const agg = await db.activity.aggregate({
+      where: {
+        owner_id: ownerId,
+        activity_type: 'treadmill',
+        deleted_at: null,
+        status: { not: 'rejected' },
+        started_at: { gte: dayStart, lt: dayEnd },
+      },
+      _sum: { estimated_coins: true },
+    });
+    return Number(agg._sum.estimated_coins ?? 0);
+  }
 }

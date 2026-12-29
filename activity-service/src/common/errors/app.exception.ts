@@ -35,6 +35,42 @@ export class AppException extends HttpException {
     );
   }
 
+  static paceOutOfRange(message: string, details?: unknown): AppException {
+    return new AppException(
+      ErrorCode.PACE_OUT_OF_RANGE,
+      message,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      details,
+    );
+  }
+
+  static distanceTooLong(message: string, details?: unknown): AppException {
+    return new AppException(
+      ErrorCode.DISTANCE_TOO_LONG,
+      message,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      details,
+    );
+  }
+
+  static durationTooLong(message: string, details?: unknown): AppException {
+    return new AppException(
+      ErrorCode.DURATION_TOO_LONG,
+      message,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      details,
+    );
+  }
+
+  static dailyCapReached(message: string, details?: unknown): AppException {
+    return new AppException(
+      ErrorCode.DAILY_CAP_REACHED,
+      message,
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      details,
+    );
+  }
+
   static unauthorized(message = 'Unauthorized'): AppException {
     return new AppException(ErrorCode.UNAUTHORIZED, message, HttpStatus.UNAUTHORIZED);
   }

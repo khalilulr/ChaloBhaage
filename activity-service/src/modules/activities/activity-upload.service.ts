@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import { AppConfig } from '../../common/config/app.config';
 import { CurrentSubject } from '../../common/decorators/current-subject.decorator';
 import { AppException, ValidationErrorDetail } from '../../common/errors/app.exception';
@@ -14,6 +14,7 @@ import {
   ActivityRepository,
 } from '../../repositories/activity.repository.interface';
 import { StorageUnavailableError } from '../tracks/track-storage.interface';
+import { ActivityConfigService, DEFAULT_ACTIVITY_TRACKING_CONFIG } from './activity-config.service';
 import { ActivityPersistenceService } from './activity-persistence.service';
 import { COIN_ESTIMATOR, CoinEstimator } from './coin-estimator';
 import { SubmitActivityResponseDto } from './dto/submit-activity.dto';
@@ -40,6 +41,7 @@ export class ActivityUploadService {
     private readonly persistenceService: ActivityPersistenceService,
     @Inject(COIN_ESTIMATOR) private readonly coinEstimator: CoinEstimator,
     @Inject(APP_LOGGER) private readonly logger: AppLogger,
+    @Optional() private readonly activityConfigService?: ActivityConfigService,
   ) {}
 
   async submit(params: SubmitUploadParams): Promise<SubmitUploadResult> {
@@ -49,7 +51,12 @@ export class ActivityUploadService {
 
     let activityId: string | null = null;
     let outcomeResult = 'error';
-    const activityTypeLog = typeof raw.activity_type === 'string' ? raw.activity_type : 'unknown';
+    const activityTypeLog =
+      typeof raw.activity_type === 'string'
+        ? raw.activity_type
+        : typeof raw.type === 'string'
+          ? raw.type
+          : 'unknown';
     const pointCountLog = Array.isArray(raw.track) ? raw.track.length : 0;
 
     try {
@@ -76,6 +83,10 @@ export class ActivityUploadService {
         ]);
       }
 
+      const trackingConfig = this.activityConfigService
+        ? await this.activityConfigService.getConfig()
+        : DEFAULT_ACTIVITY_TRACKING_CONFIG;
+
       // Explicitly strip unknown fields and reject non-string timestamps/metadata
       const startedAtStr = requireIsoString(raw.started_at, 'started_at');
       const endedAtStr = requireIsoString(raw.ended_at, 'ended_at');
@@ -84,12 +95,36 @@ export class ActivityUploadService {
       const appVersion = optionalStringOrNull(raw.app_version, 'app_version');
       const mockLocation = optionalBooleanDefaultFalse(raw.mock_location, 'mock_location');
 
+      const resolvedActivityType =
+        typeof raw.activity_type === 'string'
+          ? raw.activity_type
+          : typeof raw.type === 'string'
+            ? raw.type
+            : '';
+
       if (raw.source !== undefined && raw.source !== null && typeof raw.source !== 'string') {
         throw validationDetail('source', 'INVALID_SOURCE', 'source must be a string.');
       }
+      if (
+        raw.distance_source !== undefined &&
+        raw.distance_source !== null &&
+        typeof raw.distance_source !== 'string'
+      ) {
+        throw validationDetail(
+          'distance_source',
+          'INVALID_SOURCE',
+          'distance_source must be a string.',
+        );
+      }
+      const resolvedSource =
+        typeof raw.source === 'string' && raw.source.trim().length > 0
+          ? raw.source.trim()
+          : typeof raw.distance_source === 'string' && raw.distance_source.trim().length > 0
+            ? raw.distance_source.trim()
+            : null;
 
       const validated = this.runDomainValidation({
-        activity_type: typeof raw.activity_type === 'string' ? raw.activity_type : '',
+        activity_type: resolvedActivityType,
         client_run_id: typeof raw.client_run_id === 'string' ? raw.client_run_id : '',
         started_at: startedAtStr,
         ended_at: endedAtStr,
@@ -97,14 +132,75 @@ export class ActivityUploadService {
         reported_distance_m: raw.reported_distance_m as number | null | undefined,
         distance_m: raw.distance_m as number | null | undefined,
         steps: raw.steps as number | null | undefined,
-        source: (raw.source as string | null | undefined) ?? null,
+        source: resolvedSource,
         room_id: roomId,
         track: raw.track,
       });
 
-      // Check existing submission before enforcing pending cap so idempotent retries succeed
+      // Check existing submission before enforcing pending/daily caps so idempotent retries succeed
       const existing = await this.activityRepo.findByClientRunId(validated.client_run_id);
       if (!existing) {
+        if (validated.activity_type === 'treadmill') {
+          const tmCfg = trackingConfig.treadmill;
+          const distM =
+            typeof raw.distance_m === 'number'
+              ? raw.distance_m
+              : typeof raw.reported_distance_m === 'number'
+                ? raw.reported_distance_m
+                : 0;
+          const maxDistM = tmCfg.max_distance_km * 1000;
+          if (distM > maxDistM) {
+            outcomeResult = 'distance_too_long';
+            throw AppException.distanceTooLong(
+              `Treadmill distance exceeds maximum of ${tmCfg.max_distance_km} km.`,
+              { distance_m: distM, max_distance_m: maxDistM },
+            );
+          }
+          if (validated.duration_s > tmCfg.max_duration_s) {
+            outcomeResult = 'duration_too_long';
+            throw AppException.durationTooLong(
+              `Treadmill duration exceeds maximum of ${tmCfg.max_duration_s} seconds.`,
+              { duration_s: validated.duration_s, max_duration_s: tmCfg.max_duration_s },
+            );
+          }
+          if (distM > 0 && validated.duration_s > 0) {
+            const paceSPerKm = validated.duration_s / (distM / 1000);
+            if (paceSPerKm < tmCfg.min_pace_s_per_km || paceSPerKm > tmCfg.max_pace_s_per_km) {
+              outcomeResult = 'pace_out_of_range';
+              throw AppException.paceOutOfRange(
+                `Treadmill pace must be between ${tmCfg.min_pace_s_per_km} and ${tmCfg.max_pace_s_per_km} s/km.`,
+                {
+                  pace_s_per_km: Math.round(paceSPerKm * 10) / 10,
+                  min_pace_s_per_km: tmCfg.min_pace_s_per_km,
+                  max_pace_s_per_km: tmCfg.max_pace_s_per_km,
+                },
+              );
+            }
+          }
+          if (this.activityRepo.sumTreadmillCoinsForDay && tmCfg.daily_coin_cap > 0) {
+            const dayStart = new Date(
+              Date.UTC(
+                validated.started_at.getUTCFullYear(),
+                validated.started_at.getUTCMonth(),
+                validated.started_at.getUTCDate(),
+              ),
+            );
+            const dayEnd = new Date(dayStart.getTime() + 86_400_000);
+            const usedToday = await this.activityRepo.sumTreadmillCoinsForDay(
+              params.subject.sub,
+              dayStart,
+              dayEnd,
+            );
+            if (usedToday >= tmCfg.daily_coin_cap) {
+              outcomeResult = 'daily_cap_reached';
+              throw AppException.dailyCapReached(
+                `Daily treadmill coin cap (${tmCfg.daily_coin_cap}) reached.`,
+                { used_today: usedToday, daily_coin_cap: tmCfg.daily_coin_cap },
+              );
+            }
+          }
+        }
+
         const pendingCount = await this.activityRepo.countPendingByOwner(params.subject.sub);
         if (pendingCount >= this.config.maxPendingPerOwner) {
           outcomeResult = 'rate_limited';
@@ -128,7 +224,7 @@ export class ActivityUploadService {
             typeof raw.reported_distance_m === 'number' ? raw.reported_distance_m : null,
           distance_m: typeof raw.distance_m === 'number' ? raw.distance_m : null,
           steps: typeof raw.steps === 'number' ? raw.steps : null,
-          source: typeof raw.source === 'string' ? raw.source.trim() : null,
+          source: resolvedSource,
           room_id: roomId,
           device_model: deviceModel,
           app_version: appVersion,
@@ -168,12 +264,22 @@ export class ActivityUploadService {
             })
           : saved.activity.estimated_coins;
 
+      const modeCfg =
+        saved.activity.activity_type === 'treadmill'
+          ? trackingConfig.treadmill
+          : saved.activity.activity_type === 'walk'
+            ? trackingConfig.walk
+            : trackingConfig.run;
+
       return {
         httpStatus: saved.status === 'replayed' ? HttpStatus.OK : HttpStatus.ACCEPTED,
         data: {
           activity_id: saved.activity.id,
           status: saved.status === 'created' ? 'pending' : saved.activity.status,
           estimated_coins: estimatedCoins,
+          counts_for_streak: modeCfg.counts_for_streak,
+          counts_for_levels: modeCfg.counts_for_levels,
+          counts_for_rank: modeCfg.counts_for_rank,
         },
       };
     } catch (err) {

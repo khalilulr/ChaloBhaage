@@ -111,6 +111,16 @@
           "seconds": {
             "type": "number",
             "example": 295
+          },
+          "pace_s": {
+            "type": "number",
+            "example": 295,
+            "description": "Pace in seconds per km"
+          },
+          "relative_pct": {
+            "type": "number",
+            "example": 100,
+            "description": "Relative pace percentage vs fastest split"
           }
         },
         "required": [
@@ -134,6 +144,94 @@
         "required": [
           "cleared",
           "new_level"
+        ]
+      },
+      "ActivityRoutePreviewDto": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "example": [
+              [
+                0.12,
+                0.84
+              ],
+              [
+                0.51,
+                0.42
+              ],
+              [
+                0.89,
+                0.16
+              ]
+            ]
+          }
+        },
+        "required": [
+          "points"
+        ]
+      },
+      "ActivityCoinsDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "example": 40
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "held",
+              "released",
+              "none"
+            ],
+            "example": "released"
+          }
+        },
+        "required": [
+          "amount",
+          "status"
+        ]
+      },
+      "ActivityLevelClearedDto": {
+        "type": "object",
+        "properties": {
+          "level_order": {
+            "type": "number",
+            "example": 3
+          },
+          "next_level_order": {
+            "type": "object",
+            "example": 4,
+            "nullable": true
+          },
+          "bonus_coins": {
+            "type": "number",
+            "example": 0
+          }
+        },
+        "required": [
+          "level_order",
+          "next_level_order",
+          "bonus_coins"
+        ]
+      },
+      "ActivityAppealSummaryDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "pending"
+          }
+        },
+        "required": [
+          "status"
         ]
       },
       "ActivityDetailDto": {
@@ -210,6 +308,74 @@
             "example": "http://localhost:9000/chalobhaage-tracks/tracks/2026/12/a_...json.gz?...",
             "nullable": true,
             "description": "Signed GET URL for raw gzipped track (runs only when track_ref exists)"
+          },
+          "title": {
+            "type": "object",
+            "example": "Morning Run",
+            "nullable": true
+          },
+          "note": {
+            "type": "object",
+            "example": "Easy recovery pace",
+            "nullable": true
+          },
+          "best_km_pace": {
+            "type": "object",
+            "example": 280,
+            "nullable": true
+          },
+          "steps": {
+            "type": "object",
+            "example": 3400,
+            "nullable": true
+          },
+          "route_preview": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRoutePreviewDto"
+              }
+            ]
+          },
+          "coins": {
+            "$ref": "#/components/schemas/ActivityCoinsDto"
+          },
+          "level_cleared": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLevelClearedDto"
+              }
+            ]
+          },
+          "can_share": {
+            "type": "boolean",
+            "example": true
+          },
+          "share_disabled_reason": {
+            "type": "object",
+            "example": null,
+            "nullable": true
+          },
+          "can_appeal": {
+            "type": "boolean",
+            "example": false
+          },
+          "appeal": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityAppealSummaryDto"
+              }
+            ]
+          },
+          "can_delete": {
+            "type": "boolean",
+            "example": true
+          },
+          "can_edit": {
+            "type": "boolean",
+            "example": true
           }
         },
         "required": [
@@ -270,6 +436,85 @@
           "coins_held": {
             "type": "boolean",
             "example": true
+          },
+          "title": {
+            "type": "object",
+            "example": "Morning Run",
+            "nullable": true
+          },
+          "note": {
+            "type": "object",
+            "example": null,
+            "nullable": true
+          },
+          "avg_pace_s_per_km": {
+            "type": "object",
+            "example": 293,
+            "nullable": true
+          },
+          "best_km_pace": {
+            "type": "object",
+            "example": null,
+            "nullable": true
+          },
+          "steps": {
+            "type": "object",
+            "example": 3400,
+            "nullable": true
+          },
+          "splits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivitySplitDto"
+            }
+          },
+          "route_preview": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRoutePreviewDto"
+              }
+            ]
+          },
+          "coins": {
+            "$ref": "#/components/schemas/ActivityCoinsDto"
+          },
+          "level_cleared": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLevelClearedDto"
+              }
+            ]
+          },
+          "can_share": {
+            "type": "boolean",
+            "example": false
+          },
+          "share_disabled_reason": {
+            "type": "object",
+            "example": "pending_review",
+            "nullable": true
+          },
+          "can_appeal": {
+            "type": "boolean",
+            "example": true
+          },
+          "appeal": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityAppealSummaryDto"
+              }
+            ]
+          },
+          "can_delete": {
+            "type": "boolean",
+            "example": true
+          },
+          "can_edit": {
+            "type": "boolean",
+            "example": true
           }
         },
         "required": [
@@ -328,6 +573,26 @@
             "maxLength": 64,
             "pattern": "^[A-Za-z0-9-]{8,64}$",
             "description": "Client-generated idempotency ID (must equal Idempotency-Key header)"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "run",
+              "walk",
+              "treadmill"
+            ],
+            "example": "run",
+            "description": "Alias for activity_type (backward compatible)"
+          },
+          "distance_source": {
+            "type": "string",
+            "enum": [
+              "sensor",
+              "console",
+              "manual"
+            ],
+            "example": "sensor",
+            "description": "Alias for source on treadmill submissions"
           },
           "activity_type": {
             "type": "string",
@@ -436,12 +701,107 @@
           "estimated_coins": {
             "type": "number",
             "example": 40
+          },
+          "counts_for_streak": {
+            "type": "boolean",
+            "example": true
+          },
+          "counts_for_levels": {
+            "type": "boolean",
+            "example": false
+          },
+          "counts_for_rank": {
+            "type": "boolean",
+            "example": false
           }
         },
         "required": [
           "activity_id",
           "status",
           "estimated_coins"
+        ]
+      },
+      "ActivityConfigResponseDto": {
+        "type": "object",
+        "properties": {
+          "walk": {
+            "type": "object",
+            "example": {
+              "max_speed_kmh": 9,
+              "min_distance_m": 100,
+              "auto_pause": {
+                "enabled": true,
+                "speed_threshold_mps": 0.5,
+                "seconds": 10
+              },
+              "counts_for_levels": false,
+              "counts_for_rank": true,
+              "counts_for_streak": true,
+              "rank_scope": "walk_only"
+            }
+          },
+          "run": {
+            "type": "object",
+            "example": {
+              "max_speed_kmh": 43.2,
+              "min_distance_m": 100,
+              "auto_pause": {
+                "enabled": true,
+                "speed_threshold_mps": 0.8,
+                "seconds": 10
+              },
+              "counts_for_levels": true,
+              "counts_for_rank": true,
+              "counts_for_streak": true,
+              "rank_scope": "run"
+            }
+          },
+          "treadmill": {
+            "type": "object",
+            "example": {
+              "min_pace_s_per_km": 90,
+              "max_pace_s_per_km": 1800,
+              "step_length_m": 0.78,
+              "max_distance_km": 25,
+              "max_duration_s": 14400,
+              "daily_coin_cap": 100,
+              "flat_coins_per_km": 4,
+              "counts_for_levels": false,
+              "counts_for_rank": false,
+              "counts_for_streak": true
+            }
+          },
+          "gps": {
+            "type": "object",
+            "example": {
+              "good_max_accuracy_m": 15,
+              "weak_max_accuracy_m": 50,
+              "lost_after_s": 15
+            }
+          },
+          "battery": {
+            "type": "object",
+            "example": {
+              "warn_below_pct": 15
+            }
+          },
+          "countdown_s": {
+            "type": "number",
+            "example": 3
+          },
+          "unlock_hold_ms": {
+            "type": "number",
+            "example": 1500
+          }
+        },
+        "required": [
+          "walk",
+          "run",
+          "treadmill",
+          "gps",
+          "battery",
+          "countdown_s",
+          "unlock_hold_ms"
         ]
       },
       "ActivitySummaryDto": {
@@ -559,6 +919,26 @@
           "items",
           "next_cursor",
           "has_more"
+        ]
+      },
+      "UpdateActivityDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Morning Tempo Run",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "note": {
+            "type": "object",
+            "example": "Felt strong on the final km.",
+            "maxLength": 280,
+            "nullable": true
+          }
+        },
+        "required": [
+          "title"
         ]
       },
       "InternalDeviceDto": {

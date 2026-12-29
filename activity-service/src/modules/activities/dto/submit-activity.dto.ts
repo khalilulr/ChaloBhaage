@@ -30,6 +30,20 @@ export class SubmitActivityDto {
   })
   client_run_id!: string;
 
+  @ApiPropertyOptional({
+    enum: ['run', 'walk', 'treadmill'],
+    example: 'run',
+    description: 'Alias for activity_type (backward compatible)',
+  })
+  type?: 'run' | 'walk' | 'treadmill';
+
+  @ApiPropertyOptional({
+    enum: ['sensor', 'console', 'manual'],
+    example: 'sensor',
+    description: 'Alias for source on treadmill submissions',
+  })
+  distance_source?: 'sensor' | 'console' | 'manual';
+
   @ApiProperty({ enum: ['run', 'walk', 'treadmill'], example: 'run' })
   activity_type!: 'run' | 'walk' | 'treadmill';
 
@@ -115,4 +129,13 @@ export class SubmitActivityResponseDto {
 
   @ApiProperty({ example: 40 })
   estimated_coins!: number;
+
+  @ApiPropertyOptional({ example: true })
+  counts_for_streak?: boolean;
+
+  @ApiPropertyOptional({ example: false })
+  counts_for_levels?: boolean;
+
+  @ApiPropertyOptional({ example: false })
+  counts_for_rank?: boolean;
 }
