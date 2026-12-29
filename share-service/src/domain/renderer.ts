@@ -1,13 +1,16 @@
 import sharp from 'sharp';
 import { decodePolyline } from './polyline';
+import { sanitizePublicTitle } from './route-privacy';
 import {
   LatLngPoint,
+  NormalizedPoint,
   PodiumEntry,
   RenderCardInput,
   SHARE_INCLUDE_OPTIONS,
   SHARE_THEMES,
   ShareIncludeOption,
   ShareTheme,
+  ShareThemeColors,
 } from './types';
 
 export const CARD_WIDTH = 1080;
@@ -22,6 +25,39 @@ export const CARD_COLORS = {
   accent: '#FF5B1F',
   routeLine: '#000000',
 } as const;
+
+export const DEFAULT_THEME_COLORS: ShareThemeColors = {
+  background: CARD_COLORS.background,
+  surface: CARD_COLORS.surface,
+  border: CARD_COLORS.border,
+  text: CARD_COLORS.text,
+  muted_text: CARD_COLORS.mutedText,
+  accent: CARD_COLORS.accent,
+  route_stroke: CARD_COLORS.routeLine,
+};
+
+interface ResolvedPalette {
+  background: string;
+  surface: string;
+  border: string;
+  text: string;
+  mutedText: string;
+  accent: string;
+  routeLine: string;
+}
+
+function resolvePalette(themeColors?: ShareThemeColors): ResolvedPalette {
+  const c = themeColors ?? DEFAULT_THEME_COLORS;
+  return {
+    background: c.background,
+    surface: c.surface,
+    border: c.border,
+    text: c.text,
+    mutedText: c.muted_text,
+    accent: c.accent,
+    routeLine: c.route_stroke,
+  };
+}
 
 const ALLOWED_INCLUDES = new Set<string>(SHARE_INCLUDE_OPTIONS);
 const ALLOWED_THEMES = new Set<string>(SHARE_THEMES);
@@ -240,35 +276,74 @@ export function projectRouteToBox(
   };
 }
 
-function buildRouteSection(polyline?: string | null): string {
+function projectNormalizedToBox(
+  normalizedPoints: readonly NormalizedPoint[],
+  box: { x: number; y: number; width: number; height: number; padding: number },
+): ProjectedRoute {
+  if (normalizedPoints.length === 0) {
+    return { pathData: null, startPoint: null, endPoint: null };
+  }
+
+  const innerX = box.x + box.padding;
+  const innerY = box.y + box.padding;
+  const innerW = Math.max(1, box.width - box.padding * 2);
+  const innerH = Math.max(1, box.height - box.padding * 2);
+
+  const canvasPoints = normalizedPoints.map(([nx, ny]) => ({
+    x: Number((innerX + nx * innerW).toFixed(1)),
+    y: Number((innerY + ny * innerH).toFixed(1)),
+  }));
+
+  if (canvasPoints.length === 1) {
+    return { pathData: null, startPoint: canvasPoints[0], endPoint: canvasPoints[0] };
+  }
+
+  const pathData = canvasPoints
+    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`)
+    .join(' ');
+
+  return {
+    pathData,
+    startPoint: canvasPoints[0],
+    endPoint: canvasPoints[canvasPoints.length - 1],
+  };
+}
+
+function buildRouteSection(
+  palette: ResolvedPalette,
+  polyline?: string | null,
+  normalizedPoints?: readonly NormalizedPoint[] | null,
+): string {
   const box = { x: 72, y: 420, width: 936, height: 460, padding: 52 };
-  const points = polyline ? decodePolyline(polyline) : [];
-  const projected = projectRouteToBox(points, box);
+  const projected =
+    normalizedPoints && normalizedPoints.length > 0
+      ? projectNormalizedToBox(normalizedPoints, box)
+      : projectRouteToBox(polyline ? decodePolyline(polyline) : [], box);
 
   const parts: string[] = [
-    `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="24" fill="${CARD_COLORS.surface}" stroke="${CARD_COLORS.border}" stroke-width="2"/>`,
+    `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="24" fill="${palette.surface}" stroke="${palette.border}" stroke-width="2"/>`,
   ];
 
   if (projected.pathData && projected.startPoint && projected.endPoint) {
     parts.push(
-      `<path d="${projected.pathData}" fill="none" stroke="${CARD_COLORS.routeLine}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>`,
+      `<path d="${projected.pathData}" fill="none" stroke="${palette.routeLine}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>`,
     );
     parts.push(
-      `<circle cx="${projected.startPoint.x}" cy="${projected.startPoint.y}" r="11" fill="${CARD_COLORS.accent}"/>`,
+      `<circle cx="${projected.startPoint.x}" cy="${projected.startPoint.y}" r="11" fill="${palette.accent}"/>`,
     );
     parts.push(
-      `<circle cx="${projected.endPoint.x}" cy="${projected.endPoint.y}" r="11" fill="${CARD_COLORS.routeLine}"/>`,
+      `<circle cx="${projected.endPoint.x}" cy="${projected.endPoint.y}" r="11" fill="${palette.routeLine}"/>`,
     );
   } else if (projected.startPoint) {
     parts.push(
-      `<circle cx="${projected.startPoint.x}" cy="${projected.startPoint.y}" r="14" fill="${CARD_COLORS.routeLine}"/>`,
+      `<circle cx="${projected.startPoint.x}" cy="${projected.startPoint.y}" r="14" fill="${palette.routeLine}"/>`,
     );
     parts.push(
-      `<circle cx="${projected.startPoint.x}" cy="${projected.startPoint.y}" r="6" fill="${CARD_COLORS.accent}"/>`,
+      `<circle cx="${projected.startPoint.x}" cy="${projected.startPoint.y}" r="6" fill="${palette.accent}"/>`,
     );
   } else {
     parts.push(
-      `<text x="540" y="${box.y + box.height / 2 + 10}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="3" fill="${CARD_COLORS.mutedText}">NO ROUTE DATA</text>`,
+      `<text x="540" y="${box.y + box.height / 2 + 10}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="700" letter-spacing="3" fill="${palette.mutedText}">NO ROUTE DATA</text>`,
     );
   }
 
@@ -276,6 +351,7 @@ function buildRouteSection(polyline?: string | null): string {
 }
 
 function buildMetricCards(
+  palette: ResolvedPalette,
   includes: Set<ShareIncludeOption>,
   input: RenderCardInput,
   topY: number,
@@ -293,48 +369,52 @@ function buildMetricCards(
     const cardW = 452;
     parts.push(
       renderSingleMetricBox(
+        palette,
         72,
         topY,
         cardW,
         cardH,
         'PACE',
         formatPace(input.avg_pace_s_per_km),
-        CARD_COLORS.text,
+        palette.text,
       ),
     );
     parts.push(
       renderSingleMetricBox(
+        palette,
         556,
         topY,
         cardW,
         cardH,
         'COINS',
         `+${Math.max(0, Math.round(input.coins_awarded ?? 0))}`,
-        CARD_COLORS.accent,
+        palette.accent,
       ),
     );
   } else if (hasPace) {
     parts.push(
       renderSingleMetricBox(
+        palette,
         72,
         topY,
         936,
         cardH,
         'PACE',
         formatPace(input.avg_pace_s_per_km),
-        CARD_COLORS.text,
+        palette.text,
       ),
     );
   } else {
     parts.push(
       renderSingleMetricBox(
+        palette,
         72,
         topY,
         936,
         cardH,
         'COINS',
         `+${Math.max(0, Math.round(input.coins_awarded ?? 0))}`,
-        CARD_COLORS.accent,
+        palette.accent,
       ),
     );
   }
@@ -343,6 +423,7 @@ function buildMetricCards(
 }
 
 function renderSingleMetricBox(
+  palette: ResolvedPalette,
   x: number,
   y: number,
   width: number,
@@ -352,8 +433,8 @@ function renderSingleMetricBox(
   valueColor: string,
 ): string {
   return [
-    `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="20" fill="${CARD_COLORS.surface}" stroke="${CARD_COLORS.border}" stroke-width="2"/>`,
-    `<text x="${x + 32}" y="${y + 48}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="3" fill="${CARD_COLORS.mutedText}">${escapeXml(label)}</text>`,
+    `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="20" fill="${palette.surface}" stroke="${palette.border}" stroke-width="2"/>`,
+    `<text x="${x + 32}" y="${y + 48}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="3" fill="${palette.mutedText}">${escapeXml(label)}</text>`,
     `<text x="${x + 32}" y="${y + 112}" font-family="DejaVu Sans, Arial, sans-serif" font-size="52" font-weight="800" fill="${valueColor}">${escapeXml(value)}</text>`,
   ].join('\n  ');
 }
@@ -372,38 +453,44 @@ function formatPodiumMetric(entry: PodiumEntry): string {
   return 'FINISHED';
 }
 
-function buildPodiumSection(podium: readonly PodiumEntry[] | undefined, topY: number): string {
-  const entries = (podium ?? []).slice(0, 3);
-  const boxH = Math.max(160, 76 + entries.length * 56);
+function buildPodiumSection(
+  palette: ResolvedPalette,
+  podium: readonly PodiumEntry[] | undefined,
+  topY: number,
+): string {
+  const ownerEntry = podium && podium.length > 0 ? podium[0] : null;
+  const boxH = 160;
   const parts: string[] = [
-    `<rect x="72" y="${topY}" width="936" height="${boxH}" rx="20" fill="${CARD_COLORS.surface}" stroke="${CARD_COLORS.border}" stroke-width="2"/>`,
-    `<text x="104" y="${topY + 48}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="3" fill="${CARD_COLORS.mutedText}">PODIUM</text>`,
+    `<rect x="72" y="${topY}" width="936" height="${boxH}" rx="20" fill="${palette.surface}" stroke="${palette.border}" stroke-width="2"/>`,
+    `<text x="104" y="${topY + 48}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="3" fill="${palette.mutedText}">PODIUM</text>`,
   ];
 
-  if (entries.length === 0) {
+  if (!ownerEntry) {
     parts.push(
-      `<text x="104" y="${topY + 110}" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="700" fill="${CARD_COLORS.text}">NO FINISHERS</text>`,
+      `<text x="104" y="${topY + 110}" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="700" fill="${palette.text}">NO FINISHERS</text>`,
     );
     return parts.join('\n  ');
   }
 
-  entries.forEach((entry, idx) => {
-    const rowY = topY + 102 + idx * 54;
-    const rankColor = entry.rank === 1 ? CARD_COLORS.accent : CARD_COLORS.text;
-    const displayName = escapeXml(truncateLabel(entry.name || 'Runner', 18));
-    const metric = escapeXml(formatPodiumMetric(entry));
-    const rankLabel = `#${entry.rank}${entry.tied ? 'T' : ''}`;
+  const rowY = topY + 112;
+  const rankColor = ownerEntry.rank === 1 ? palette.accent : palette.text;
+  const fieldSize =
+    ownerEntry.field_size && Number.isInteger(ownerEntry.field_size) && ownerEntry.field_size > 0
+      ? ownerEntry.field_size
+      : null;
+  const positionLabel = escapeXml(
+    fieldSize
+      ? `#${ownerEntry.rank}${ownerEntry.tied ? 'T' : ''} of ${fieldSize}`
+      : `#${ownerEntry.rank}${ownerEntry.tied ? 'T' : ''}`,
+  );
+  const metric = escapeXml(formatPodiumMetric(ownerEntry));
 
-    parts.push(
-      `<text x="104" y="${rowY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="800" fill="${rankColor}">${rankLabel}</text>`,
-    );
-    parts.push(
-      `<text x="196" y="${rowY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="700" fill="${CARD_COLORS.text}">${displayName}</text>`,
-    );
-    parts.push(
-      `<text x="976" y="${rowY}" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="700" fill="${CARD_COLORS.mutedText}">${metric}</text>`,
-    );
-  });
+  parts.push(
+    `<text x="104" y="${rowY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="42" font-weight="800" fill="${rankColor}">${positionLabel}</text>`,
+  );
+  parts.push(
+    `<text x="976" y="${rowY}" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="32" font-weight="700" fill="${palette.mutedText}">${metric}</text>`,
+  );
 
   return parts.join('\n  ');
 }
@@ -414,10 +501,15 @@ function buildPodiumSection(podium: readonly PodiumEntry[] | undefined, topY: nu
  */
 export function buildCardSvg(input: RenderCardInput): string {
   const validIncludes = validateIncludeOptions(input.include);
-  validateTheme(input.theme);
+  if (!input.theme_colors) {
+    validateTheme(input.theme);
+  }
+  const palette = resolvePalette(input.theme_colors);
 
   const includeSet = new Set<ShareIncludeOption>(validIncludes);
-  const safeTitle = escapeXml(truncateLabel(input.title || 'ChaloBhaage', 24));
+  const safeTitle = escapeXml(
+    truncateLabel(sanitizePublicTitle(input.title || 'ChaloBhaage', 'ChaloBhaage'), 24),
+  );
   const kindBadge = input.kind === 'race' ? 'RACE' : 'RUN';
   const dateLabel = escapeXml(formatDateLabel(input.date_iso));
   const distanceLabel = escapeXml(formatDistanceKm(input.distance_m));
@@ -425,44 +517,44 @@ export function buildCardSvg(input: RenderCardInput): string {
 
   const sections: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}">`,
-    `  <rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="${CARD_COLORS.background}"/>`,
-    `  <rect x="0" y="0" width="${CARD_WIDTH}" height="16" fill="${CARD_COLORS.accent}"/>`,
-    `  <text x="72" y="102" font-family="DejaVu Sans, Arial, sans-serif" font-size="32" font-weight="900" letter-spacing="4" fill="${CARD_COLORS.text}">CHALOBHAAGE</text>`,
-    `  <rect x="858" y="64" width="150" height="52" rx="26" fill="${CARD_COLORS.accent}"/>`,
-    `  <text x="933" y="99" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="800" letter-spacing="2" fill="${CARD_COLORS.background}">${kindBadge}</text>`,
-    `  <text x="72" y="206" font-family="DejaVu Sans, Arial, sans-serif" font-size="56" font-weight="800" fill="${CARD_COLORS.text}">${safeTitle}</text>`,
+    `  <rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="${palette.background}"/>`,
+    `  <rect x="0" y="0" width="${CARD_WIDTH}" height="16" fill="${palette.accent}"/>`,
+    `  <text x="72" y="102" font-family="DejaVu Sans, Arial, sans-serif" font-size="32" font-weight="900" letter-spacing="4" fill="${palette.text}">CHALOBHAAGE</text>`,
+    `  <rect x="858" y="64" width="150" height="52" rx="26" fill="${palette.accent}"/>`,
+    `  <text x="933" y="99" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="800" letter-spacing="2" fill="${palette.background}">${kindBadge}</text>`,
+    `  <text x="72" y="206" font-family="DejaVu Sans, Arial, sans-serif" font-size="56" font-weight="800" fill="${palette.text}">${safeTitle}</text>`,
   ];
 
   if (dateLabel) {
     sections.push(
-      `  <text x="72" y="252" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="2" fill="${CARD_COLORS.mutedText}">${dateLabel}</text>`,
+      `  <text x="72" y="252" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="2" fill="${palette.mutedText}">${dateLabel}</text>`,
     );
   }
 
   sections.push(
-    `  <text x="72" y="346" font-family="DejaVu Sans, Arial, sans-serif" font-size="76" font-weight="900" fill="${CARD_COLORS.text}">${distanceLabel}</text>`,
-    `  <text x="1008" y="346" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="54" font-weight="700" fill="${CARD_COLORS.mutedText}">${durationLabel}</text>`,
+    `  <text x="72" y="346" font-family="DejaVu Sans, Arial, sans-serif" font-size="76" font-weight="900" fill="${palette.text}">${distanceLabel}</text>`,
+    `  <text x="1008" y="346" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="54" font-weight="700" fill="${palette.mutedText}">${durationLabel}</text>`,
   );
 
   let cursorY = 420;
   if (includeSet.has('route')) {
-    sections.push(`  ${buildRouteSection(input.route_polyline)}`);
+    sections.push(`  ${buildRouteSection(palette, input.route_polyline, input.normalized_points)}`);
     cursorY = 910;
   }
 
-  const metrics = buildMetricCards(includeSet, input, cursorY);
+  const metrics = buildMetricCards(palette, includeSet, input, cursorY);
   if (metrics.svg) {
     sections.push(`  ${metrics.svg}`);
     cursorY = metrics.nextY;
   }
 
   if (includeSet.has('podium')) {
-    sections.push(`  ${buildPodiumSection(input.podium, cursorY)}`);
+    sections.push(`  ${buildPodiumSection(palette, input.podium, cursorY)}`);
   }
 
   sections.push(
-    `  <circle cx="82" cy="1288" r="7" fill="${CARD_COLORS.accent}"/>`,
-    `  <text x="102" y="1296" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="2" fill="${CARD_COLORS.mutedText}">CHALOBHAAGE.IN</text>`,
+    `  <circle cx="82" cy="1288" r="7" fill="${palette.accent}"/>`,
+    `  <text x="102" y="1296" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="2" fill="${palette.mutedText}">CHALOBHAAGE.IN</text>`,
     `</svg>`,
   );
 

@@ -222,6 +222,9 @@ export class ActivityQueryService {
       room_id: activity.room_id,
       source:
         activity.source?.trim() || (activity.activity_type === 'treadmill' ? 'manual' : 'gps'),
+      coins_awarded: activity.outcome?.coins_awarded ?? null,
+      route_polyline: activity.route_polyline ?? null,
+      deleted_at: activity.deleted_at ? activity.deleted_at.toISOString() : null,
     };
   }
 

@@ -3,7 +3,7 @@ import { AppConfig } from '../../common/config/app.config';
 
 export class UpstreamUnavailableError extends Error {
   constructor(
-    public readonly service: 'activity' | 'room',
+    public readonly service: 'activity' | 'room' | 'wallet',
     message: string,
     public readonly causeError?: unknown,
   ) {

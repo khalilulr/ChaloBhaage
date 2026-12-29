@@ -489,4 +489,18 @@ describe('ShopService & ShopController', () => {
       remaining_quantity: 2,
     });
   });
+
+  it('lists internal shop items filtered by category for peer services', async () => {
+    const { prisma, service } = setup();
+    (prisma.shopItem.findMany as jest.Mock).mockResolvedValueOnce([dbShopItems[0]]);
+
+    const res = await service.listInternalShopItems('card_theme');
+    expect(prisma.shopItem.findMany).toHaveBeenCalledWith({
+      where: { category: 'card_theme' },
+      orderBy: [{ sort_order: 'asc' }, { id: 'asc' }],
+    });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].id).toBe('theme_dusk');
+    expect(res.items[0].price).toBe(150);
+  });
 });

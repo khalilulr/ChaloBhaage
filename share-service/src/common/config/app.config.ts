@@ -20,6 +20,11 @@ const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
   ['JWKS_COOLDOWN_MS', 30000, 1000, 300000],
   ['UPSTREAM_TIMEOUT_MS', 5000, 500, 30000],
   ['S3_TIMEOUT_MS', 5000, 500, 30000],
+  ['CREATE_RATE_LIMIT_MAX', 20, 1, 1000],
+  ['CREATE_RATE_LIMIT_WINDOW_MS', 60000, 1000, 3600000],
+  ['PUBLIC_RATE_LIMIT_MAX', 120, 1, 10000],
+  ['PUBLIC_RATE_LIMIT_WINDOW_MS', 60000, 1000, 3600000],
+  ['EXPIRY_JOB_INTERVAL_MS', 300000, 1000, 86400000],
 ];
 
 export function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
@@ -38,12 +43,14 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
     const publicBase = String(config.PUBLIC_BASE_URL ?? '').trim();
     const activityUrl = String(config.ACTIVITY_URL).trim();
     const roomUrl = String(config.ROOM_URL).trim();
+    const walletUrl = String(config.WALLET_URL ?? '').trim();
 
     for (const [name, url] of [
       ['IDENTITY_JWKS_URL', jwks],
       ['PUBLIC_BASE_URL', publicBase],
       ['ACTIVITY_URL', activityUrl],
       ['ROOM_URL', roomUrl],
+      ...(walletUrl ? [['WALLET_URL', walletUrl] as const] : []),
     ]) {
       if (!url.startsWith('http://') && !url.startsWith('https://')) {
         throw new Error(`${name} must be a valid HTTP(S) URL in production.`);
@@ -76,6 +83,9 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
 
   if (!config.PUBLIC_BASE_URL || String(config.PUBLIC_BASE_URL).trim().length === 0) {
     config.PUBLIC_BASE_URL = 'http://localhost:3007';
+  }
+  if (!config.WALLET_URL || String(config.WALLET_URL).trim().length === 0) {
+    config.WALLET_URL = 'http://wallet-service:3004';
   }
   if (!config.S3_BUCKET || String(config.S3_BUCKET).trim().length === 0) {
     config.S3_BUCKET = 'chalobhaage-cards';
@@ -135,6 +145,15 @@ export class AppConfig {
     return this.config.getOrThrow<string>('ROOM_URL').replace(/\/+$/, '');
   }
 
+  get walletUrl(): string {
+    return this.config.get<string>('WALLET_URL', 'http://wallet-service:3004').replace(/\/+$/, '');
+  }
+
+  get walletInternalToken(): string {
+    const specific = this.config.get<string>('WALLET_INTERNAL_TOKEN');
+    return specific && specific.trim().length > 0 ? specific.trim() : this.internalApiToken;
+  }
+
   get publicBaseUrl(): string {
     return this.config.get<string>('PUBLIC_BASE_URL', 'http://localhost:3007').replace(/\/+$/, '');
   }
@@ -182,6 +201,22 @@ export class AppConfig {
 
   get purgeBatchSize(): number {
     return Number(this.config.get<string>('PURGE_BATCH_SIZE', '100'));
+  }
+
+  get createRateLimitMax(): number {
+    return Number(this.config.get<string>('CREATE_RATE_LIMIT_MAX', '20'));
+  }
+
+  get createRateLimitWindowMs(): number {
+    return Number(this.config.get<string>('CREATE_RATE_LIMIT_WINDOW_MS', '60000'));
+  }
+
+  get publicRateLimitMax(): number {
+    return Number(this.config.get<string>('PUBLIC_RATE_LIMIT_MAX', '120'));
+  }
+
+  get publicRateLimitWindowMs(): number {
+    return Number(this.config.get<string>('PUBLIC_RATE_LIMIT_WINDOW_MS', '60000'));
   }
 
   get retryDelaysMs(): number[] {

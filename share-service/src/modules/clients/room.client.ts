@@ -58,6 +58,15 @@ export class RoomClient {
       return null;
     }
 
+    if (res.status === 409) {
+      return {
+        room_id: roomId,
+        mode: 'distance',
+        status: 'running',
+        results: [],
+      };
+    }
+
     if (!res.ok) {
       throw new UpstreamUnavailableError('room', `Room results lookup returned HTTP ${res.status}`);
     }

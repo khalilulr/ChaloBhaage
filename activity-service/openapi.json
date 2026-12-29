@@ -1012,14 +1012,12 @@
             "example": 1500
           },
           "computed_distance_m": {
-            "type": "object",
-            "example": 5120.4,
-            "nullable": true
+            "type": "number",
+            "example": 5120.4
           },
           "reported_distance_m": {
-            "type": "object",
-            "example": 5200,
-            "nullable": true
+            "type": "number",
+            "example": 5200
           },
           "point_count": {
             "type": "number",
@@ -1049,9 +1047,13 @@
             "example": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
           },
           "splits": {
+            "example": [
+              290,
+              295
+            ],
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ActivitySplitDto"
+              "type": "number"
             }
           },
           "device": {
@@ -1068,9 +1070,28 @@
             "example": "room_weekly_5k"
           },
           "source": {
+            "type": "string",
+            "example": "gps"
+          },
+          "track_available": {
+            "type": "boolean",
+            "example": true
+          },
+          "coins_awarded": {
             "type": "object",
             "nullable": true,
-            "example": "manual"
+            "example": 40
+          },
+          "route_polyline": {
+            "type": "object",
+            "nullable": true,
+            "example": "_p~iF~ps|U_ulLnnqC"
+          },
+          "deleted_at": {
+            "type": "object",
+            "nullable": true,
+            "example": null,
+            "format": "date-time"
           }
         },
         "required": [
@@ -1094,7 +1115,11 @@
           "device",
           "track_ref",
           "room_id",
-          "source"
+          "source",
+          "track_available",
+          "coins_awarded",
+          "route_polyline",
+          "deleted_at"
         ]
       }
     }
