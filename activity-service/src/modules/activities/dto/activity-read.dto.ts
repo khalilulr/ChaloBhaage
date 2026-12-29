@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsOptional, IsString } from 'class-validator';
 
 export class ActivitySplitDto {
   @ApiProperty({ example: 1 })
@@ -66,14 +66,12 @@ export class UpdateActivityDto {
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MaxLength(80)
   title!: string;
 
   @ApiPropertyOptional({ example: 'Felt strong on the final km.', maxLength: 280, nullable: true })
   @IsOptional()
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MaxLength(280)
   note?: string | null;
 }
 
@@ -115,7 +113,7 @@ export class ActivityConfigResponseDto {
       flat_coins_per_km: 4,
       counts_for_levels: false,
       counts_for_rank: false,
-      counts_for_streak: true,
+      counts_for_streak: false,
     },
   })
   treadmill!: Record<string, unknown>;

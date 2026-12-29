@@ -197,7 +197,7 @@ describe('Activity tracking config, treadmill rules, detail, PATCH, and DELETE',
       max_pace_s_per_km: 1800,
       counts_for_levels: false,
       counts_for_rank: false,
-      counts_for_streak: true,
+      counts_for_streak: false,
     });
     expect(cfg.countdown_s).toBe(3);
     expect(cfg.unlock_hold_ms).toBe(1500);
@@ -311,7 +311,7 @@ describe('Activity tracking config, treadmill rules, detail, PATCH, and DELETE',
     expect(res.data).toMatchObject({
       counts_for_levels: false,
       counts_for_rank: false,
-      counts_for_streak: true,
+      counts_for_streak: false,
     });
   });
 
@@ -486,17 +486,19 @@ describe('Activity tracking config, treadmill rules, detail, PATCH, and DELETE',
       expect(emptyRes.status).toBe(422);
       expect(emptyRes.body.error.code).toBe(ErrorCode.VALIDATION_FAILED);
 
-      // Too long title (> 80 chars) -> rejected by ValidationPipe @MaxLength(80)
+      // Too long title (> 80 chars) -> 422 VALIDATION_FAILED
       const longTitleRes = await request(app.getHttpServer())
         .patch('/v1/activities/a_ok')
         .send({ title: 'x'.repeat(81) });
-      expect(longTitleRes.status).toBe(400);
+      expect(longTitleRes.status).toBe(422);
+      expect(longTitleRes.body.error.code).toBe(ErrorCode.VALIDATION_FAILED);
 
-      // Too long note (> 280 chars) -> rejected by ValidationPipe @MaxLength(280)
+      // Too long note (> 280 chars) -> 422 VALIDATION_FAILED
       const longNoteRes = await request(app.getHttpServer())
         .patch('/v1/activities/a_ok')
         .send({ title: 'Valid Title', note: 'n'.repeat(281) });
-      expect(longNoteRes.status).toBe(400);
+      expect(longNoteRes.status).toBe(422);
+      expect(longNoteRes.body.error.code).toBe(ErrorCode.VALIDATION_FAILED);
 
       // Rejected activity -> 422 VALIDATION_FAILED
       const rejRes = await request(app.getHttpServer())

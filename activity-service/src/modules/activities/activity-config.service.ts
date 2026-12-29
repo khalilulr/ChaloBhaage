@@ -75,7 +75,7 @@ export const DEFAULT_ACTIVITY_TRACKING_CONFIG: ActivityTrackingConfig = {
     flat_coins_per_km: 4,
     counts_for_levels: false,
     counts_for_rank: false,
-    counts_for_streak: true,
+    counts_for_streak: false,
   },
   gps: {
     good_max_accuracy_m: 15,
