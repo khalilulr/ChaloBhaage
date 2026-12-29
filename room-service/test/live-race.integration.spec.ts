@@ -556,14 +556,21 @@ describe('Live Race & Results Server-Driven Integration', () => {
       .expect(200);
     expect(finSavingReplay.body.data).toMatchObject({ status: 'saving', results_ready: false });
 
-    // Attach verified activity_id for Pro
+    // Wait > 1s and attach verified activity_id for Pro: original finish_s must be preserved
+    await new Promise((r) => setTimeout(r, 1100));
     activityStatusMap.set('a_pro_verified_1', 'verified');
-    await request(app.getHttpServer())
+    const finAttach = await request(app.getHttpServer())
       .post(`/v1/rooms/${roomId}/finish`)
       .set('Authorization', `Bearer ${proJwt}`)
       .set('Idempotency-Key', 'fin-key-pro-2')
       .send({ activity_id: 'a_pro_verified_1', distance_m: 5000, duration_s: 1200 })
       .expect(200);
+    expect(finAttach.body.data).toMatchObject({
+      status: 'finished',
+      activity_id: 'a_pro_verified_1',
+      finish_s: finSaving.body.data.finish_s,
+      results_ready: false,
+    });
 
     // Runner 2 finishes with unverified activity -> race ends & emits race.ended { reason: 'all_finished' }
     activityStatusMap.set('a_std_pending_2', 'pending');
@@ -798,6 +805,33 @@ describe('Live Race & Results Server-Driven Integration', () => {
       beforeStatus: 'live',
       afterStatus: 'finished',
       closedReason: 'timeout',
+    });
+
+    // Runner who never pressed finish before timeout can upload & attach activity_id post-timeout
+    activityStatusMap.set('a_timeout_host_verified', 'verified');
+    const postTimeoutFinish = await request(app.getHttpServer())
+      .post(`/v1/rooms/${dRoomId}/finish`)
+      .set('Authorization', `Bearer ${host2Jwt}`)
+      .set('Idempotency-Key', 'fin-timeout-attach-1')
+      .send({ activity_id: 'a_timeout_host_verified', distance_m: 4200, duration_s: 120 })
+      .expect(200);
+    expect(postTimeoutFinish.body.data).toMatchObject({
+      status: 'finished',
+      activity_id: 'a_timeout_host_verified',
+      results_ready: true,
+      finish_s: null,
+    });
+
+    const postTimeoutResults = await request(app.getHttpServer())
+      .get(`/v1/rooms/${dRoomId}/results`)
+      .set('Authorization', `Bearer ${host2Jwt}`)
+      .expect(200);
+    expect(postTimeoutResults.body.data).toMatchObject({
+      status: 'ready',
+      me: {
+        activity_id: 'a_timeout_host_verified',
+        can_share: true,
+      },
     });
   });
 });
