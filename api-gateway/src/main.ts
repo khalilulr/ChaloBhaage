@@ -5,6 +5,7 @@ import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AppLoggerService } from './common/logger/logger.service';
 import { AppConfig } from './config/app.config';
+import { setupGatewaySwagger } from './swagger/swagger.setup';
 
 async function bootstrap() {
   const logger = new AppLoggerService();
@@ -22,6 +23,8 @@ async function bootstrap() {
 
   app.use(helmet());
   app.useGlobalFilters(new AllExceptionsFilter());
+
+  setupGatewaySwagger(app);
 
   await app.listen(config.port, '0.0.0.0');
   logger.log(`API gateway listening on port ${config.port}`, 'Bootstrap');

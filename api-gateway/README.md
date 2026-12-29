@@ -1,6 +1,6 @@
 # ChaloBhaage – api-gateway
 
-Stateless NestJS + `http-proxy` streaming API gateway for ChaloBhaage microservices (no database; OpenAPI intentionally omitted).
+Stateless NestJS + `http-proxy` streaming API gateway for ChaloBhaage microservices (no database; serves a unified OpenAPI / Swagger UI at `/docs` and `/docs-json`).
 
 ## Quick start
 
@@ -57,6 +57,24 @@ Unlisted routes return `404 NOT_FOUND`.
 - `GET /health/live` — liveness probe (`200`).
 - `GET /health/ready` — verifies JWKS reachability and Redis (`PING` when `REDIS_URL` is set, or `in-memory` mode).
 - `GET /health/services` — requires `X-Internal-Token` matching `INTERNAL_API_TOKEN`; calls `/health/ready` on every upstream service.
+
+## Unified Swagger / OpenAPI docs
+
+`api-gateway` serves a single merged OpenAPI 3.0 specification covering all public gateway routes across the 10 proxied upstream services plus the gateway's own health probes:
+
+- **Swagger UI:** `GET /docs` (`http://localhost:3000/docs`)
+- **Raw OpenAPI JSON:** `GET /docs-json` (`http://localhost:3000/docs-json`)
+- **Admin Service note:** `admin-service` (`3011`) is **not** exposed through `api-gateway` (`/admin-api/*` returns `404` on port `3000`), so it is omitted from the gateway Swagger UI. Its static OpenAPI specification lives at [`admin-service/openapi.json`](../admin-service/openapi.json).
+
+The gateway loads the pre-merged [`openapi.json`](./openapi.json) at startup (with `servers` configured dynamically from `GATEWAY_PUBLIC_URL`, `PUBLIC_BASE_URL`, or `http://localhost:<PORT>`), before the catch-all streaming proxy middleware, so proxied routes continue to stream untouched with `bodyParser: false`.
+
+To regenerate and validate `api-gateway/openapi.json` after updating any upstream service spec:
+
+```bash
+npm run openapi:build           # merge static service specs (falls back to live /docs-json if a file is missing)
+npm run openapi:build -- --live # prefer live /docs-json from running services when available
+npm run openapi:check           # deterministic CI check: fails non-zero if api-gateway/openapi.json is stale
+```
 
 ## Environment variables
 
