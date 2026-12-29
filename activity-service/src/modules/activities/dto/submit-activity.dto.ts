@@ -1,22 +1,49 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsIn,
+  IsISO8601,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 
 export class TrackPointDto {
   @ApiProperty({ example: 28.6139, description: 'WGS84 latitude in [-90, 90]' })
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
   lat!: number;
 
   @ApiProperty({ example: 77.209, description: 'WGS84 longitude in [-180, 180]' })
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
   lng!: number;
 
   @ApiProperty({
     example: 0,
     description: 'Elapsed seconds from activity start (>= 0, strictly increasing)',
   })
+  @IsNumber()
+  @Min(0)
   t!: number;
 
   @ApiPropertyOptional({ example: 8.5, description: 'Horizontal accuracy in metres [0, 1000]' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
   acc?: number;
 
   @ApiPropertyOptional({ example: 215.2, description: 'Altitude in metres' })
+  @IsOptional()
+  @IsNumber()
   alt?: number;
 }
 
@@ -119,33 +146,55 @@ export class SubmitActivityResponseDto {
 
 export class SaveRoomPartialActivityDto {
   @ApiProperty({ example: 'u_01JDP9...' })
+  @IsString()
+  @IsNotEmpty()
   owner_id!: string;
 
   @ApiPropertyOptional({ enum: ['guest', 'user'], example: 'user' })
+  @IsOptional()
+  @IsString()
+  @IsIn(['guest', 'user'])
   owner_type?: 'guest' | 'user';
 
   @ApiProperty({ example: 'room-leave-r_01-m_01' })
+  @IsString()
+  @IsNotEmpty()
   client_run_id!: string;
 
   @ApiProperty({ example: 'r_01J...' })
+  @IsString()
+  @IsNotEmpty()
   room_id!: string;
 
   @ApiPropertyOptional({ enum: ['run', 'walk'], example: 'run' })
+  @IsOptional()
+  @IsString()
+  @IsIn(['run', 'walk'])
   activity_type?: 'run' | 'walk';
 
   @ApiProperty({ example: '2026-12-02T05:00:00.000Z', format: 'date-time' })
+  @IsISO8601({ strict: true })
   started_at!: string;
 
   @ApiProperty({ example: '2026-12-02T05:10:00.000Z', format: 'date-time' })
+  @IsISO8601({ strict: true })
   ended_at!: string;
 
   @ApiProperty({ example: 600, minimum: 0 })
+  @IsNumber()
+  @Min(0)
   duration_s!: number;
 
   @ApiProperty({ example: 1850.5, minimum: 0 })
+  @IsNumber()
+  @Min(0)
   distance_m!: number;
 
   @ApiPropertyOptional({ type: [TrackPointDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TrackPointDto)
   track?: TrackPointDto[];
 }
 

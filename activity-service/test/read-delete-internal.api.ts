@@ -596,5 +596,74 @@ describe('Step 5 Read, Delete & Internal API (Supertest + Testcontainers)', () =
       expect(decoded).toHaveLength(pts.length);
       expect(decoded[0].lat).toBeCloseTo(pts[0].lat, 6);
     });
+
+    it('validates and persists POST /internal/activities/room-partial through real ValidationPipe', async () => {
+      const startedAt = '2026-12-03T09:00:00.000Z';
+      const endedAt = '2026-12-03T09:07:00.000Z';
+      const payload = {
+        owner_id: 'u_partial_pipe_1',
+        owner_type: 'user',
+        client_run_id: 'room-leave-rm_pipe_1-m_1',
+        room_id: 'rm_pipe_1',
+        activity_type: 'run',
+        started_at: startedAt,
+        ended_at: endedAt,
+        duration_s: 420,
+        distance_m: 1450,
+        track: [
+          { lat: 28.6139, lng: 77.209, t: 0 },
+          { lat: 28.618, lng: 77.211, t: 210 },
+        ],
+      };
+
+      const first = await request(app.getHttpServer())
+        .post('/internal/activities/room-partial')
+        .set('X-Internal-Token', internalToken)
+        .send(payload)
+        .expect(200);
+      expect(first.body.data).toMatchObject({
+        status: 'left',
+        distance_m: 1450,
+        duration_s: 420,
+        replayed: false,
+      });
+      expect(first.body.data.activity_id).toMatch(/^a_[0-9A-Za-z]+$/);
+
+      const dbRow = await prisma.activity.findUnique({
+        where: { id: first.body.data.activity_id as string },
+      });
+      expect(dbRow).toMatchObject({
+        owner_id: 'u_partial_pipe_1',
+        status: 'left',
+        source: 'room_leave',
+        room_id: 'rm_pipe_1',
+      });
+
+      const replay = await request(app.getHttpServer())
+        .post('/internal/activities/room-partial')
+        .set('X-Internal-Token', internalToken)
+        .send(payload)
+        .expect(200);
+      expect(replay.body.data).toMatchObject({
+        activity_id: first.body.data.activity_id,
+        replayed: true,
+      });
+
+      await request(app.getHttpServer())
+        .post('/internal/activities/room-partial')
+        .set('X-Internal-Token', internalToken)
+        .send({ ...payload, client_run_id: 'room-leave-bad-1', distance_m: -5 })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post('/internal/activities/room-partial')
+        .set('X-Internal-Token', internalToken)
+        .send({
+          ...payload,
+          client_run_id: 'room-leave-bad-2',
+          track: [{ lat: 999, lng: 77.209, t: 0 }],
+        })
+        .expect(400);
+    });
   });
 });
