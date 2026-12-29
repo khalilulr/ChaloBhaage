@@ -152,13 +152,14 @@ export class AreaRanksService {
     const modes: RatingType[] = ['run', 'walk'];
 
     for (const mode of modes) {
+      const ratingRow = ratings.find((r) => r.type === mode);
       const verifiedCount = mode === 'run' ? (stats?.runs ?? 0) : (stats?.walks ?? 0);
-      if (verifiedCount <= 0) {
+      const hasRaceRank = mode === 'run' && (stats?.races_finished ?? 0) > 0 && Boolean(ratingRow);
+      if (verifiedCount <= 0 && !hasRaceRank) {
         await tx.leaderboardRanking.deleteMany({ where: { user_id: userId, mode } });
         continue;
       }
 
-      const ratingRow = ratings.find((r) => r.type === mode);
       const elo = ratingRow?.rating ?? snapshot.rating.start_rating;
       const tier =
         ratingRow?.tier ??

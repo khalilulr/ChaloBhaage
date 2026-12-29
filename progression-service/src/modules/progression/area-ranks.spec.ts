@@ -959,4 +959,43 @@ describe('Multi-scope Area Ranks, Profile & Extended Leaderboard', () => {
     expect(optOutCity.body.data.items).toEqual([]);
     expect(optOutCity.body.data.me.rank).toBeNull();
   });
+
+  it('keeps race-only users (0 verified solo runs, races_finished > 0, rating present) on the run leaderboard', async () => {
+    const tNow = new Date('2026-12-20T06:00:00.000Z');
+    fakeDb.state.userStats.set('u_race_only', {
+      user_id: 'u_race_only',
+      total_km: 0,
+      runs: 0,
+      walks: 0,
+      longest_run_m: 0,
+      best_km_s: null,
+      best_km_activity_id: null,
+      best_10k_s: null,
+      best_10k_achieved_at: null,
+      best_10k_activity_id: null,
+      best_10k_walk_s: null,
+      best_10k_walk_achieved_at: null,
+      races_finished: 1,
+      race_wins: 1,
+    });
+    fakeDb.state.ratings.set('u_race_only:run', {
+      user_id: 'u_race_only',
+      type: 'run',
+      rating: 1216,
+      tier: 'specialist',
+      achieved_at: tNow,
+      updated_at: tNow,
+    });
+
+    await areaRanksService.syncUserRankings('u_race_only', tNow);
+
+    const jwt = await signJwt('u_race_only', 'user');
+    const lb = await request(app.getHttpServer())
+      .get('/v1/leaderboard?mode=run&scope=global')
+      .set('Authorization', `Bearer ${jwt}`)
+      .expect(200);
+    expect(lb.body.data.items.some((i: { userId: string }) => i.userId === 'u_race_only')).toBe(
+      true,
+    );
+  });
 });
