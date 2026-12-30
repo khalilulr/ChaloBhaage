@@ -35,7 +35,11 @@ import {
   InternalActivityRecord,
   UpstreamUnavailableError,
 } from '../clients/activity.client';
-import { InternalRoomResultsRecord, RoomClient } from '../clients/room.client';
+import {
+  InternalRoomResultEntry,
+  InternalRoomResultsRecord,
+  RoomClient,
+} from '../clients/room.client';
 import {
   buildCardImageKey,
   CARD_STORAGE,
@@ -348,19 +352,30 @@ export class SharesService {
 
     const targetRoomId = roomId!;
     let room: InternalRoomResultsRecord | null;
+    let evaluated: Awaited<ReturnType<SharesService['evaluateRaceShareEligibility']>>;
     try {
       room = await this.roomClient.getRoomResults(targetRoomId);
+      if (!room) {
+        return {
+          eligible: false,
+          reason: 'not_found' as const,
+          type: 'race' as const,
+          preview: null,
+          available_toggles: { route: false, pace: false, coins: false, podium: false },
+          existing_card_id: null,
+        };
+      }
+      evaluated = await this.evaluateRaceShareEligibility(subject.sub, room);
     } catch (err) {
       if (err instanceof UpstreamUnavailableError) {
         throw AppException.serviceUnavailable(err.message);
       }
       throw err;
     }
-
-    if (!room) {
+    if (!evaluated.eligible) {
       return {
         eligible: false,
-        reason: 'not_found' as const,
+        reason: evaluated.reason,
         type: 'race' as const,
         preview: null,
         available_toggles: { route: false, pace: false, coins: false, podium: false },
@@ -368,56 +383,7 @@ export class SharesService {
       };
     }
 
-    if (room.status && room.status !== 'finished') {
-      return {
-        eligible: false,
-        reason: 'not_verified' as const,
-        type: 'race' as const,
-        preview: null,
-        available_toggles: { route: false, pace: false, coins: false, podium: false },
-        existing_card_id: null,
-      };
-    }
-
-    const callerResult = room.results.find((r) => r.subject_id === subject.sub);
-    if (!callerResult) {
-      return {
-        eligible: false,
-        reason: 'not_owner' as const,
-        type: 'race' as const,
-        preview: null,
-        available_toggles: { route: false, pace: false, coins: false, podium: false },
-        existing_card_id: null,
-      };
-    }
-
-    const didNotFinish =
-      callerResult.left_early === true ||
-      callerResult.finished === false ||
-      (room.mode === 'distance' &&
-        callerResult.finish_s === null &&
-        callerResult.finished !== true);
-
-    if (didNotFinish) {
-      return {
-        eligible: false,
-        reason: 'not_verified' as const,
-        type: 'race' as const,
-        preview: null,
-        available_toggles: { route: false, pace: false, coins: false, podium: false },
-        existing_card_id: null,
-      };
-    }
-
-    const durationS =
-      callerResult.finish_s ??
-      room.duration_s ??
-      (room.mode === 'timed' ? (room.target_value ?? null) : null);
-    const computedPace =
-      callerResult.avg_pace_s_per_km ??
-      (durationS !== null && callerResult.distance_m > 0
-        ? durationS / (callerResult.distance_m / 1000)
-        : null);
+    const { callerResult, computedPace, hasPodium, fieldSize } = evaluated;
     const polyline = callerResult.route_polyline ?? room.route_polyline ?? null;
     const routePreview = buildPrivacySafeRoutePreview(polyline, {
       trimMeters: runtime.route_trim_m,
@@ -427,8 +393,6 @@ export class SharesService {
     });
     const hasCoins =
       typeof callerResult.coins_awarded === 'number' && callerResult.coins_awarded > 0;
-    const hasPodium = Number.isInteger(callerResult.rank) && callerResult.rank >= 1;
-    const fieldSize = room.results.length;
     const podiumLabel = hasPodium
       ? `#${callerResult.rank}${callerResult.tied ? 'T' : ''} of ${fieldSize}`
       : null;
@@ -585,8 +549,13 @@ export class SharesService {
       };
     } else {
       let room: InternalRoomResultsRecord | null;
+      let evaluated: Awaited<ReturnType<SharesService['evaluateRaceShareEligibility']>>;
       try {
         room = await this.roomClient.getRoomResults(refId);
+        if (!room) {
+          throw AppException.activityNotFound('Race room not found.');
+        }
+        evaluated = await this.evaluateRaceShareEligibility(subject.sub, room);
       } catch (err) {
         if (err instanceof UpstreamUnavailableError) {
           throw AppException.serviceUnavailable(err.message);
@@ -594,42 +563,19 @@ export class SharesService {
         throw err;
       }
 
-      if (!room) {
-        throw AppException.activityNotFound('Race room not found.');
-      }
-      const callerResult = room.results.find((r) => r.subject_id === subject.sub);
-      if (!callerResult) {
-        throw AppException.notOwner('You were not a participant in this race.');
-      }
-      if (room.status && room.status !== 'finished') {
-        throw AppException.activityNotVerified('Race has not finished yet.');
+      if (!evaluated.eligible) {
+        if (evaluated.reason === 'not_owner') {
+          throw AppException.notOwner(evaluated.message);
+        }
+        throw AppException.activityNotVerified(evaluated.message);
       }
 
-      const didNotFinish =
-        callerResult.left_early === true ||
-        callerResult.finished === false ||
-        (room.mode === 'distance' &&
-          callerResult.finish_s === null &&
-          callerResult.finished !== true);
-      if (didNotFinish) {
-        throw AppException.activityNotVerified('Only finished race members can share a card.');
-      }
-
-      const durationS =
-        callerResult.finish_s ??
-        room.duration_s ??
-        (room.mode === 'timed' ? (room.target_value ?? null) : null);
-      const computedPace =
-        callerResult.avg_pace_s_per_km ??
-        (durationS !== null && callerResult.distance_m > 0
-          ? durationS / (callerResult.distance_m / 1000)
-          : null);
-      const hasPodium = Number.isInteger(callerResult.rank) && callerResult.rank >= 1;
+      const { callerResult, durationS, computedPace, hasPodium, fieldSize } = evaluated;
       const podiumEntries: PodiumEntry[] = hasPodium
         ? [
             {
-              rank: callerResult.rank,
-              field_size: room.results.length,
+              rank: callerResult.rank!,
+              field_size: fieldSize,
               finish_s: callerResult.finish_s,
               distance_m: callerResult.distance_m,
               tied: callerResult.tied,
@@ -1325,8 +1271,13 @@ export class SharesService {
     theme: 'default' | 'chalk',
   ): Promise<RenderCardInput> {
     let room;
+    let evaluated: Awaited<ReturnType<SharesService['evaluateRaceShareEligibility']>>;
     try {
       room = await this.roomClient.getRoomResults(roomId);
+      if (!room) {
+        throw AppException.notFound('Room');
+      }
+      evaluated = await this.evaluateRaceShareEligibility(callerId, room);
     } catch (err) {
       if (err instanceof UpstreamUnavailableError) {
         throw AppException.upstreamUnavailable(err.message);
@@ -1334,46 +1285,19 @@ export class SharesService {
       throw err;
     }
 
-    if (!room) {
-      throw AppException.notFound('Room');
+    if (!evaluated.eligible) {
+      if (evaluated.reason === 'not_owner') {
+        throw AppException.notFound('Room');
+      }
+      throw AppException.notShareable(evaluated.message);
     }
 
-    const callerResult = room.results.find((r) => r.subject_id === callerId);
-    if (!callerResult) {
-      throw AppException.notFound('Room');
-    }
-
-    if (room.status && room.status !== 'finished') {
-      throw AppException.notShareable('Race has not finished yet.');
-    }
-
-    const didNotFinish =
-      callerResult.left_early === true ||
-      callerResult.finished === false ||
-      (room.mode === 'distance' &&
-        callerResult.finish_s === null &&
-        callerResult.finished !== true);
-    if (didNotFinish) {
-      throw AppException.notShareable('Only finished race members can create a share card.');
-    }
-
-    const durationS =
-      callerResult.finish_s ??
-      room.duration_s ??
-      (room.mode === 'timed' ? (room.target_value ?? null) : null);
-
-    const computedPace =
-      callerResult.avg_pace_s_per_km ??
-      (durationS !== null && callerResult.distance_m > 0
-        ? durationS / (callerResult.distance_m / 1000)
-        : null);
-
-    const hasPodium = Number.isInteger(callerResult.rank) && callerResult.rank >= 1;
+    const { callerResult, durationS, computedPace, hasPodium, fieldSize } = evaluated;
     const podium: PodiumEntry[] = hasPodium
       ? [
           {
-            rank: callerResult.rank,
-            field_size: room.results.length,
+            rank: callerResult.rank!,
+            field_size: fieldSize,
             finish_s: callerResult.finish_s,
             distance_m: callerResult.distance_m,
             tied: callerResult.tied,
@@ -1393,6 +1317,176 @@ export class SharesService {
       route_polyline: callerResult.route_polyline ?? room.route_polyline ?? null,
       podium,
       date_iso: room.finished_at ?? null,
+    };
+  }
+
+  /**
+   * Shared gate for race card eligibility & creation: verifies finished race membership,
+   * requires the caller's race activity to be verified (never disqualified/review/deleted),
+   * and computes adjusted field size excluding disqualified/non-finishing runners.
+   */
+  private async evaluateRaceShareEligibility(
+    callerId: string,
+    room: InternalRoomResultsRecord,
+  ): Promise<
+    | {
+        eligible: false;
+        reason: 'not_owner' | 'not_verified' | 'pending_review' | 'rejected';
+        message: string;
+      }
+    | {
+        eligible: true;
+        callerResult: InternalRoomResultEntry;
+        durationS: number | null;
+        computedPace: number | null;
+        hasPodium: boolean;
+        fieldSize: number;
+      }
+  > {
+    if (room.status && room.status !== 'finished') {
+      return {
+        eligible: false,
+        reason: 'not_verified',
+        message: 'Race has not finished yet.',
+      };
+    }
+
+    const callerResult = room.results.find((r) => r.subject_id === callerId);
+    if (!callerResult) {
+      return {
+        eligible: false,
+        reason: 'not_owner',
+        message: 'You were not a participant in this race.',
+      };
+    }
+
+    const didNotFinish =
+      callerResult.left_early === true ||
+      callerResult.finished === false ||
+      callerResult.verification_state === 'left' ||
+      callerResult.verification_state === 'dnf' ||
+      (room.mode === 'distance' &&
+        callerResult.finish_s === null &&
+        callerResult.finished !== true);
+    if (didNotFinish) {
+      return {
+        eligible: false,
+        reason: 'not_verified',
+        message: 'Only finished race members can share a card.',
+      };
+    }
+
+    if (
+      callerResult.verification_state === 'disqualified' ||
+      callerResult.activity_status === 'rejected' ||
+      callerResult.activity_status === 'deleted'
+    ) {
+      return {
+        eligible: false,
+        reason: 'rejected',
+        message: 'Disqualified or rejected race activities cannot be shared.',
+      };
+    }
+
+    if (
+      callerResult.verification_state === 'under_review' ||
+      callerResult.activity_status === 'needs_review'
+    ) {
+      return {
+        eligible: false,
+        reason: 'pending_review',
+        message: 'Race activity is under verification review and cannot be shared yet.',
+      };
+    }
+
+    let isVerified =
+      callerResult.verification_state === 'verified' || callerResult.activity_status === 'verified';
+
+    if (callerResult.activity_id) {
+      let activity: InternalActivityRecord | null;
+      try {
+        activity = await this.activityClient.getActivity(callerResult.activity_id);
+      } catch (err) {
+        if (err instanceof UpstreamUnavailableError) {
+          throw err;
+        }
+        throw err;
+      }
+
+      if (!activity || activity.deleted_at != null || activity.status === 'rejected') {
+        return {
+          eligible: false,
+          reason: 'rejected',
+          message: 'Only verified, non-deleted race activities can be shared.',
+        };
+      }
+      if (activity.status === 'needs_review') {
+        return {
+          eligible: false,
+          reason: 'pending_review',
+          message: 'Race activity is under verification review and cannot be shared yet.',
+        };
+      }
+      if (activity.status !== 'verified') {
+        return {
+          eligible: false,
+          reason: 'not_verified',
+          message: 'Only verified race activities can be shared.',
+        };
+      }
+      isVerified = true;
+    }
+
+    if (!isVerified) {
+      return {
+        eligible: false,
+        reason: 'not_verified',
+        message: 'Only verified race activities can be shared.',
+      };
+    }
+
+    const eligibleRankedCount = room.results.filter((r) => {
+      if (
+        r.verification_state === 'disqualified' ||
+        r.verification_state === 'left' ||
+        r.verification_state === 'dnf' ||
+        r.activity_status === 'rejected' ||
+        r.activity_status === 'deleted' ||
+        r.left_early === true
+      ) {
+        return false;
+      }
+      return Number.isInteger(r.rank) && (r.rank as number) >= 1;
+    }).length;
+    const fieldSize =
+      eligibleRankedCount > 0
+        ? eligibleRankedCount
+        : room.results.filter(
+            (r) =>
+              r.verification_state !== 'disqualified' &&
+              r.activity_status !== 'rejected' &&
+              r.activity_status !== 'deleted',
+          ).length;
+
+    const durationS =
+      callerResult.finish_s ??
+      room.duration_s ??
+      (room.mode === 'timed' ? (room.target_value ?? null) : null);
+    const computedPace =
+      callerResult.avg_pace_s_per_km ??
+      (durationS !== null && callerResult.distance_m > 0
+        ? durationS / (callerResult.distance_m / 1000)
+        : null);
+    const hasPodium =
+      callerResult.rank !== null && Number.isInteger(callerResult.rank) && callerResult.rank >= 1;
+
+    return {
+      eligible: true,
+      callerResult,
+      durationS,
+      computedPace,
+      hasPodium,
+      fieldSize,
     };
   }
 
