@@ -12,7 +12,9 @@
       "required": [
         "activity.verified",
         "activity.flagged",
+        "activity.rejected",
         "appeal.resolved",
+        "room.results_updated",
         "level.cleared",
         "rank.changed",
         "badge.awarded",
@@ -22,7 +24,9 @@
       "properties": {
         "activity.verified": { "$ref": "#/definitions/templateEntry" },
         "activity.flagged": { "$ref": "#/definitions/templateEntry" },
+        "activity.rejected": { "$ref": "#/definitions/templateEntry" },
         "appeal.resolved": { "$ref": "#/definitions/templateEntry" },
+        "room.results_updated": { "$ref": "#/definitions/templateEntry" },
         "level.cleared": { "$ref": "#/definitions/templateEntry" },
         "rank.changed": { "$ref": "#/definitions/templateEntry" },
         "badge.awarded": { "$ref": "#/definitions/templateEntry" },
