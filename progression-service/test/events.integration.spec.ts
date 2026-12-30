@@ -96,8 +96,8 @@ describe('Step 1 Progression Events Integration (PostgreSQL + RabbitMQ)', () => 
     await new Promise<void>((r) => verificationServer.listen(0, '127.0.0.1', r));
 
     [pgContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
+      new PostgreSqlContainer('postgres:16-alpine').withStartupTimeout(120_000).start(),
+      new RabbitMQContainer('rabbitmq:3.13-management-alpine').withStartupTimeout(120_000).start(),
     ]);
 
     const baseUri = pgContainer.getConnectionUri();

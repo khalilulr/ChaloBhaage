@@ -11,6 +11,7 @@ import {
 import {
   ActivityType,
   addCalendarDays,
+  clamp,
   computeActivityRatingDelta,
   computeHighestClearedLevel,
   computeLevelProgress,
@@ -312,6 +313,58 @@ export class ProgressionService {
       return;
     }
 
+    if (tx.raceParticipation?.findMany && tx.raceParticipation?.create) {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtext(${`race_room:${input.room_id}`}))
+      `;
+      const existingParts = await tx.raceParticipation.findMany({
+        where: { room_id: input.room_id },
+      });
+
+      if (existingParts.length === 0) {
+        const preStates = tx.raceActivityState?.findMany
+          ? await tx.raceActivityState.findMany({ where: { room_id: input.room_id } })
+          : [];
+        const preStateByUser = new Map(preStates.map((s) => [s.user_id, s]));
+
+        for (const member of signedIn) {
+          const userId = member.subject_id;
+          await this.ensureAndLockUserStats(tx, userId);
+          const levelsClearedCount = await tx.levelRecord.count({
+            where: { user_id: userId, state: 'cleared' },
+          });
+          const ratingRow = await this.ensureAndLockRating(tx, userId, 'run', levelsClearedCount);
+          const pre = preStateByUser.get(userId);
+          const initialStatus =
+            pre && (pre.status === 'rejected' || pre.status === 'deleted')
+              ? 'disqualified'
+              : 'valid';
+
+          await tx.raceParticipation.create({
+            data: {
+              room_id: input.room_id,
+              user_id: userId,
+              member_id: member.member_id,
+              activity_id: pre?.activity_id ?? null,
+              mode: input.mode,
+              rank: member.rank,
+              tied: member.tied,
+              pre_rating: ratingRow.rating,
+              applied_delta: 0,
+              applied_finished: false,
+              applied_win: false,
+              status: initialStatus,
+              last_event_at: pre?.last_event_at ?? null,
+              updated_at: now,
+            },
+          });
+        }
+      }
+
+      await this.recomputeRaceRoomEffectsInTx(tx, input.room_id, now, input.trace_id);
+      return;
+    }
+
     const snapshot = this.configCache.getSnapshot();
     const minR = snapshot.rating.min_rating ?? DEFAULT_MIN_RATING;
     const maxR = snapshot.rating.max_rating ?? DEFAULT_MAX_RATING;
@@ -434,6 +487,440 @@ export class ProgressionService {
       await this.areaRanksService?.syncUserRankingsInTx(tx, userId, now);
     }
     this.rankCache?.invalidatePrefix('areaRanks:');
+  }
+
+  /**
+   * Single unified, idempotent recompute path for a race room's Elo deltas, races_finished,
+   * race_wins, tier changes, leaderboard_rankings, and rank cache invalidation.
+   */
+  async recomputeRaceRoomEffectsInTx(
+    tx: Prisma.TransactionClient,
+    roomId: string,
+    now = new Date(),
+    traceId = '',
+  ): Promise<{ updatedUsers: string[] }> {
+    if (!tx.raceParticipation?.findMany) {
+      return { updatedUsers: [] };
+    }
+
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtext(${`race_room:${roomId}`}))
+    `;
+
+    const allParts = await tx.raceParticipation.findMany({
+      where: { room_id: roomId },
+      orderBy: [{ user_id: 'asc' }],
+    });
+    if (allParts.length === 0) {
+      return { updatedUsers: [] };
+    }
+
+    const validSorted = allParts
+      .filter((p) => p.status === 'valid')
+      .sort((a, b) => {
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        return a.member_id.localeCompare(b.member_id);
+      });
+
+    const adjustedRankByUser = new Map<string, number>();
+    if (validSorted.length > 0) {
+      let currentRank = 1;
+      for (let i = 0; i < validSorted.length; i++) {
+        if (i > 0 && validSorted[i].rank !== validSorted[i - 1].rank) {
+          currentRank = i + 1;
+        }
+        adjustedRankByUser.set(validSorted[i].user_id, currentRank);
+      }
+    }
+
+    const adjustedCountByRank = new Map<number, number>();
+    for (const rankVal of adjustedRankByUser.values()) {
+      adjustedCountByRank.set(rankVal, (adjustedCountByRank.get(rankVal) ?? 0) + 1);
+    }
+
+    const snapshot = this.configCache.getSnapshot();
+    const minR = snapshot.rating.min_rating ?? DEFAULT_MIN_RATING;
+    const maxR = snapshot.rating.max_rating ?? DEFAULT_MAX_RATING;
+
+    const eloResults = computeRaceEloDeltas(
+      validSorted.map((p) => {
+        const adjRank = adjustedRankByUser.get(p.user_id) ?? p.rank;
+        return {
+          userId: p.user_id,
+          rank: adjRank,
+          tied: (adjustedCountByRank.get(adjRank) ?? 0) > 1,
+          rating: p.pre_rating,
+        };
+      }),
+      snapshot.rating.race_k,
+      minR,
+      maxR,
+    );
+    const eloByUser = new Map(eloResults.map((e) => [e.userId, e]));
+
+    const updatedUsers: string[] = [];
+    for (const part of allParts) {
+      const userId = part.user_id;
+      const expectedFinished = part.status === 'valid';
+      const expectedWin = expectedFinished && adjustedRankByUser.get(userId) === 1;
+      const expectedElo = expectedFinished ? eloByUser.get(userId) : undefined;
+      const expectedDelta = expectedElo ? expectedElo.delta : 0;
+
+      const deltaDiff = expectedDelta - part.applied_delta;
+      const finishedDiff = (expectedFinished ? 1 : 0) - (part.applied_finished ? 1 : 0);
+      const winsDiff = (expectedWin ? 1 : 0) - (part.applied_win ? 1 : 0);
+
+      if (deltaDiff === 0 && finishedDiff === 0 && winsDiff === 0) {
+        continue;
+      }
+
+      await this.ensureAndLockUserStats(tx, userId);
+      const currentStats = await tx.userStats.findUniqueOrThrow({ where: { user_id: userId } });
+      await tx.userStats.update({
+        where: { user_id: userId },
+        data: {
+          races_finished: Math.max(0, currentStats.races_finished + finishedDiff),
+          race_wins: Math.max(0, currentStats.race_wins + winsDiff),
+          updated_at: now,
+        },
+      });
+
+      const levelsClearedCount = await tx.levelRecord.count({
+        where: { user_id: userId, state: 'cleared' },
+      });
+      const ratingRow = await this.ensureAndLockRating(tx, userId, 'run', levelsClearedCount);
+      const nextRating = clamp(ratingRow.rating + deltaDiff, Math.min(100, minR), maxR);
+      const newTier = computeTier({
+        rating: nextRating,
+        levelsClearedCount,
+        type: 'run',
+        config: snapshot,
+      });
+
+      await tx.rating.update({
+        where: { user_id_type: { user_id: userId, type: 'run' } },
+        data: {
+          rating: nextRating,
+          tier: newTier,
+          config_version: snapshot.version,
+          ...(nextRating !== ratingRow.rating ? { achieved_at: now } : {}),
+          updated_at: now,
+        },
+      });
+
+      if (expectedFinished) {
+        await tx.ratingEvent.upsert({
+          where: {
+            user_id_type_source_ref_id: {
+              user_id: userId,
+              type: 'run',
+              source: 'race',
+              ref_id: roomId,
+            },
+          },
+          create: {
+            id: generateRatingEventId(),
+            user_id: userId,
+            type: 'run',
+            source: 'race',
+            ref_id: roomId,
+            delta: expectedDelta,
+            rating_before: part.pre_rating,
+            rating_after: part.pre_rating + expectedDelta,
+            config_version: snapshot.version,
+            created_at: now,
+          },
+          update: {
+            delta: expectedDelta,
+            rating_before: part.pre_rating,
+            rating_after: part.pre_rating + expectedDelta,
+            config_version: snapshot.version,
+          },
+        });
+      } else if (typeof tx.ratingEvent?.deleteMany === 'function') {
+        await tx.ratingEvent.deleteMany({
+          where: {
+            user_id: userId,
+            type: 'run',
+            source: 'race',
+            ref_id: roomId,
+          },
+        });
+      }
+
+      if (newTier !== ratingRow.tier) {
+        await this.enqueueRankChanged(tx, userId, 'run', newTier, traceId, now);
+      }
+
+      await tx.raceParticipation.update({
+        where: { room_id_user_id: { room_id: roomId, user_id: userId } },
+        data: {
+          applied_delta: expectedDelta,
+          applied_finished: expectedFinished,
+          applied_win: expectedWin,
+          updated_at: now,
+        },
+      });
+
+      if (expectedFinished) {
+        await this.evaluateAndAwardBadgesInTx(tx, userId, {
+          traceId,
+          levelsClearedCount,
+          now,
+        });
+      }
+
+      await this.areaRanksService?.syncUserRankingsInTx(tx, userId, now);
+      this.rankCache?.invalidateUser(userId);
+      updatedUsers.push(userId);
+    }
+
+    if (updatedUsers.length > 0) {
+      this.rankCache?.invalidatePrefix('areaRanks:');
+    }
+    return { updatedUsers };
+  }
+
+  async linkVerifiedRaceActivityInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      activity_id: string;
+      user_id: string;
+      room_id?: string | null;
+      occurred_at: Date;
+      trace_id?: string;
+    },
+    now = new Date(),
+  ): Promise<void> {
+    if (!tx.raceActivityState?.findUnique && !tx.raceParticipation?.findFirst) {
+      return;
+    }
+
+    const existingState = tx.raceActivityState?.findUnique
+      ? await tx.raceActivityState.findUnique({ where: { activity_id: input.activity_id } })
+      : null;
+    if (existingState?.status === 'deleted') {
+      return;
+    }
+    if (
+      existingState?.last_event_at &&
+      input.occurred_at.getTime() <= existingState.last_event_at.getTime()
+    ) {
+      return;
+    }
+
+    let targetPart = tx.raceParticipation?.findFirst
+      ? await tx.raceParticipation.findFirst({ where: { activity_id: input.activity_id } })
+      : null;
+    if (!targetPart && input.room_id && tx.raceParticipation?.findUnique) {
+      targetPart = await tx.raceParticipation.findUnique({
+        where: { room_id_user_id: { room_id: input.room_id, user_id: input.user_id } },
+      });
+    }
+
+    const effectiveRoomId = input.room_id ?? targetPart?.room_id ?? existingState?.room_id ?? null;
+    if (effectiveRoomId && tx.raceActivityState?.upsert) {
+      await tx.raceActivityState.upsert({
+        where: { activity_id: input.activity_id },
+        create: {
+          activity_id: input.activity_id,
+          room_id: effectiveRoomId,
+          user_id: input.user_id,
+          status: 'verified',
+          last_event_at: input.occurred_at,
+          updated_at: now,
+        },
+        update: {
+          room_id: effectiveRoomId,
+          status: 'verified',
+          last_event_at: input.occurred_at,
+          updated_at: now,
+        },
+      });
+    }
+
+    if (!targetPart || !tx.raceParticipation?.update) {
+      return;
+    }
+    if (
+      targetPart.last_event_at &&
+      input.occurred_at.getTime() <= targetPart.last_event_at.getTime()
+    ) {
+      return;
+    }
+
+    const wasDisqualified = targetPart.status === 'disqualified';
+    await tx.raceParticipation.update({
+      where: { room_id_user_id: { room_id: targetPart.room_id, user_id: targetPart.user_id } },
+      data: {
+        activity_id: input.activity_id,
+        status: 'valid',
+        last_event_at: input.occurred_at,
+        updated_at: now,
+      },
+    });
+    if (wasDisqualified) {
+      await this.recomputeRaceRoomEffectsInTx(tx, targetPart.room_id, now, input.trace_id ?? '');
+    }
+  }
+
+  async restoreActivityFromAppealInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      activity_id: string;
+      user_id: string;
+      occurred_at?: Date;
+      trace_id?: string;
+    },
+    now = new Date(),
+  ): Promise<void> {
+    const occurredAt = input.occurred_at ?? now;
+
+    // 1. Restore streak day if it was previously revoked by an upheld/rejected state
+    if (tx.activityDaySource?.findUnique) {
+      const source = await tx.activityDaySource.findUnique({
+        where: { activity_id: input.activity_id },
+      });
+      if (source && source.user_id === input.user_id && source.status === 'rejected') {
+        await this.ensureAndLockStreak(tx, source.user_id);
+        await tx.activityDaySource.update({
+          where: { activity_id: source.activity_id },
+          data: { status: 'verified', updated_at: now },
+        });
+        await tx.$executeRaw`
+          INSERT INTO "user_activity_days" ("user_id", "day")
+          VALUES (${source.user_id}, ${source.local_day})
+          ON CONFLICT ("user_id", "day") DO NOTHING
+        `;
+        await this.recomputeAndSaveStreakInTx(tx, source.user_id, now, true);
+      }
+    }
+
+    // 2. Restore race participation if not permanently deleted and event is newer
+    if (tx.raceActivityState?.findUnique) {
+      const existingState = await tx.raceActivityState.findUnique({
+        where: { activity_id: input.activity_id },
+      });
+      if (existingState?.status === 'deleted') {
+        return;
+      }
+      if (
+        existingState?.last_event_at &&
+        occurredAt.getTime() <= existingState.last_event_at.getTime()
+      ) {
+        return;
+      }
+      if (existingState && tx.raceActivityState.update) {
+        await tx.raceActivityState.update({
+          where: { activity_id: input.activity_id },
+          data: { status: 'verified', last_event_at: occurredAt, updated_at: now },
+        });
+      }
+    }
+
+    if (tx.raceParticipation?.findFirst && tx.raceParticipation?.update) {
+      const part = await tx.raceParticipation.findFirst({
+        where: { activity_id: input.activity_id, user_id: input.user_id },
+      });
+      if (!part) {
+        return;
+      }
+      if (part.last_event_at && occurredAt.getTime() <= part.last_event_at.getTime()) {
+        return;
+      }
+      if (part.status !== 'valid') {
+        await tx.raceParticipation.update({
+          where: { room_id_user_id: { room_id: part.room_id, user_id: part.user_id } },
+          data: {
+            status: 'valid',
+            last_event_at: occurredAt,
+            updated_at: now,
+          },
+        });
+        await this.recomputeRaceRoomEffectsInTx(tx, part.room_id, now, input.trace_id ?? '');
+      }
+    }
+  }
+
+  async handleRoomResultsUpdatedInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      room_id: string;
+      trigger_activity_id?: string | null;
+      trigger_subject_id?: string | null;
+      affected_members: Array<{
+        subject_id: string;
+        subject_type: string;
+        disqualified: boolean;
+        restored: boolean;
+      }>;
+      occurred_at: Date;
+      trace_id?: string;
+    },
+    now = new Date(),
+  ): Promise<void> {
+    if (!tx.raceParticipation?.findMany || !tx.raceParticipation?.update) {
+      return;
+    }
+
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtext(${`race_room:${input.room_id}`}))
+    `;
+
+    const parts = await tx.raceParticipation.findMany({
+      where: { room_id: input.room_id },
+    });
+    if (parts.length === 0) {
+      return;
+    }
+
+    if (input.trigger_activity_id && input.trigger_subject_id) {
+      const trigPart = parts.find((p) => p.user_id === input.trigger_subject_id);
+      if (trigPart && !trigPart.activity_id) {
+        await tx.raceParticipation.update({
+          where: { room_id_user_id: { room_id: input.room_id, user_id: trigPart.user_id } },
+          data: { activity_id: input.trigger_activity_id, updated_at: now },
+        });
+        trigPart.activity_id = input.trigger_activity_id;
+      }
+    }
+
+    let anyStatusChanged = false;
+    for (const affected of input.affected_members) {
+      if (affected.subject_type !== 'user') continue;
+      if (!affected.disqualified && !affected.restored) continue;
+      const part = parts.find((p) => p.user_id === affected.subject_id);
+      if (!part) continue;
+
+      if (part.activity_id && tx.raceActivityState?.findUnique) {
+        const actState = await tx.raceActivityState.findUnique({
+          where: { activity_id: part.activity_id },
+        });
+        if (actState?.status === 'deleted' && affected.restored) {
+          continue;
+        }
+      }
+      if (part.last_event_at && input.occurred_at.getTime() <= part.last_event_at.getTime()) {
+        continue;
+      }
+
+      const nextStatus = affected.disqualified ? 'disqualified' : 'valid';
+      if (part.status !== nextStatus) {
+        await tx.raceParticipation.update({
+          where: { room_id_user_id: { room_id: input.room_id, user_id: part.user_id } },
+          data: {
+            status: nextStatus,
+            last_event_at: input.occurred_at,
+            updated_at: now,
+          },
+        });
+        anyStatusChanged = true;
+      }
+    }
+
+    if (anyStatusChanged) {
+      await this.recomputeRaceRoomEffectsInTx(tx, input.room_id, now, input.trace_id ?? '');
+    }
   }
 
   async addStreakFreezeInTx(
@@ -659,6 +1146,10 @@ export class ProgressionService {
       user_id: string;
       type: ActivityType;
       distance_m?: number;
+      room_id?: string | null;
+      occurred_at?: Date;
+      mark_deleted?: boolean;
+      trace_id?: string;
     },
     now = new Date(),
   ): Promise<{
@@ -666,96 +1157,185 @@ export class ProgressionService {
     rating_after: number | null;
     mode_count_after: number | null;
   }> {
-    if (input.type !== 'run' && input.type !== 'walk') {
-      return { reverted: false, rating_after: null, mode_count_after: null };
-    }
-    if (!tx.ratingEvent?.findUnique || !tx.userStats?.findUnique) {
-      return { reverted: false, rating_after: null, mode_count_after: null };
-    }
+    let soloReverted = false;
+    let soloRatingAfter: number | null = null;
+    let modeCountAfter: number | null = null;
 
-    const originalEvent = await tx.ratingEvent.findUnique({
-      where: {
-        user_id_type_source_ref_id: {
-          user_id: input.user_id,
-          type: input.type,
-          source: 'activity',
-          ref_id: input.activity_id,
+    if (
+      (input.type === 'run' || input.type === 'walk') &&
+      typeof tx.ratingEvent?.findUnique === 'function' &&
+      typeof tx.userStats?.findUnique === 'function'
+    ) {
+      const originalEvent = await tx.ratingEvent.findUnique({
+        where: {
+          user_id_type_source_ref_id: {
+            user_id: input.user_id,
+            type: input.type,
+            source: 'activity',
+            ref_id: input.activity_id,
+          },
         },
-      },
-    });
-    if (!originalEvent) {
-      return { reverted: false, rating_after: null, mode_count_after: null };
+      });
+
+      if (originalEvent) {
+        const snapshot = this.configCache.getSnapshot();
+        const userId = input.user_id;
+        const mode: RatingType = input.type;
+
+        // 1. Update user_stats (decrement mode count & distance; clear records owned by this activity)
+        await this.ensureAndLockUserStats(tx, userId);
+        const currentStats = await tx.userStats.findUniqueOrThrow({ where: { user_id: userId } });
+        const nextRuns = mode === 'run' ? Math.max(0, currentStats.runs - 1) : currentStats.runs;
+        const nextWalks =
+          mode === 'walk' ? Math.max(0, currentStats.walks - 1) : currentStats.walks;
+        modeCountAfter = mode === 'run' ? nextRuns : nextWalks;
+        const distKm =
+          typeof input.distance_m === 'number' &&
+          Number.isFinite(input.distance_m) &&
+          input.distance_m > 0
+            ? input.distance_m / 1000
+            : 0;
+        const nextTotalKm =
+          nextRuns === 0 && nextWalks === 0 ? 0 : Math.max(0, currentStats.total_km - distKm);
+
+        await tx.userStats.update({
+          where: { user_id: userId },
+          data: {
+            runs: nextRuns,
+            walks: nextWalks,
+            total_km: nextTotalKm,
+            ...(nextRuns === 0 ? { longest_run_m: 0 } : {}),
+            ...(currentStats.best_km_activity_id === input.activity_id
+              ? { best_km_s: null, best_km_activity_id: null }
+              : {}),
+            ...(currentStats.best_10k_activity_id === input.activity_id
+              ? { best_10k_s: null, best_10k_achieved_at: null, best_10k_activity_id: null }
+              : {}),
+            updated_at: now,
+          },
+        });
+
+        // 2. Revert Elo rating (reset to start_rating when no verified activities remain for this mode)
+        const levelsClearedCount = await tx.levelRecord.count({
+          where: { user_id: userId, state: 'cleared' },
+        });
+        const lockedRating = await this.ensureAndLockRating(tx, userId, mode, levelsClearedCount);
+        const nextRating =
+          modeCountAfter === 0
+            ? snapshot.rating.start_rating
+            : Math.max(100, lockedRating.rating - originalEvent.delta);
+
+        const newTier = computeTier({
+          rating: nextRating,
+          levelsClearedCount,
+          type: mode,
+          config: snapshot,
+        });
+
+        await tx.rating.update({
+          where: { user_id_type: { user_id: userId, type: mode } },
+          data: {
+            rating: nextRating,
+            tier: newTier,
+            config_version: snapshot.version,
+            updated_at: now,
+          },
+        });
+
+        // Delete original rating event so rating_events_source_check is respected and replays are no-ops
+        if (typeof tx.ratingEvent?.delete === 'function') {
+          await tx.ratingEvent.delete({ where: { id: originalEvent.id } });
+        }
+        soloReverted = true;
+        soloRatingAfter = nextRating;
+      }
     }
 
-    const snapshot = this.configCache.getSnapshot();
-    const userId = input.user_id;
-    const mode: RatingType = input.type;
+    // 3. Also reverse any 'race' participation effects via the unified room recompute mechanism
+    let raceReverted = false;
+    let raceRatingAfter: number | null = null;
+    if (tx.raceParticipation?.findFirst || tx.raceActivityState?.findUnique) {
+      const occurredAt = input.occurred_at ?? now;
+      const existingState = tx.raceActivityState?.findUnique
+        ? await tx.raceActivityState.findUnique({ where: { activity_id: input.activity_id } })
+        : null;
 
-    // 1. Update user_stats (decrement mode count & distance; clear records owned by this activity)
-    await this.ensureAndLockUserStats(tx, userId);
-    const currentStats = await tx.userStats.findUniqueOrThrow({ where: { user_id: userId } });
-    const nextRuns = mode === 'run' ? Math.max(0, currentStats.runs - 1) : currentStats.runs;
-    const nextWalks = mode === 'walk' ? Math.max(0, currentStats.walks - 1) : currentStats.walks;
-    const modeCountAfter = mode === 'run' ? nextRuns : nextWalks;
-    const distKm =
-      typeof input.distance_m === 'number' &&
-      Number.isFinite(input.distance_m) &&
-      input.distance_m > 0
-        ? input.distance_m / 1000
-        : 0;
-    const nextTotalKm =
-      nextRuns === 0 && nextWalks === 0 ? 0 : Math.max(0, currentStats.total_km - distKm);
+      let part = tx.raceParticipation?.findFirst
+        ? await tx.raceParticipation.findFirst({ where: { activity_id: input.activity_id } })
+        : null;
+      if (!part && input.room_id && tx.raceParticipation?.findUnique) {
+        part = await tx.raceParticipation.findUnique({
+          where: { room_id_user_id: { room_id: input.room_id, user_id: input.user_id } },
+        });
+      }
 
-    await tx.userStats.update({
-      where: { user_id: userId },
-      data: {
-        runs: nextRuns,
-        walks: nextWalks,
-        total_km: nextTotalKm,
-        ...(nextRuns === 0 ? { longest_run_m: 0 } : {}),
-        ...(currentStats.best_km_activity_id === input.activity_id
-          ? { best_km_s: null, best_km_activity_id: null }
-          : {}),
-        ...(currentStats.best_10k_activity_id === input.activity_id
-          ? { best_10k_s: null, best_10k_achieved_at: null, best_10k_activity_id: null }
-          : {}),
-        updated_at: now,
-      },
-    });
+      const effectiveRoomId = input.room_id ?? part?.room_id ?? existingState?.room_id ?? null;
+      const targetStateStatus = input.mark_deleted ? 'deleted' : 'rejected';
+      const stateNotStale =
+        !existingState?.last_event_at ||
+        occurredAt.getTime() > existingState.last_event_at.getTime();
+      const shouldUpdateState =
+        effectiveRoomId !== null &&
+        typeof tx.raceActivityState?.upsert === 'function' &&
+        existingState?.status !== 'deleted' &&
+        stateNotStale;
 
-    // 2. Revert Elo rating (reset to start_rating when no verified activities remain for this mode)
-    const levelsClearedCount = await tx.levelRecord.count({
-      where: { user_id: userId, state: 'cleared' },
-    });
-    const lockedRating = await this.ensureAndLockRating(tx, userId, mode, levelsClearedCount);
-    const nextRating =
-      modeCountAfter === 0
-        ? snapshot.rating.start_rating
-        : Math.max(100, lockedRating.rating - originalEvent.delta);
+      if (shouldUpdateState && effectiveRoomId) {
+        await tx.raceActivityState!.upsert({
+          where: { activity_id: input.activity_id },
+          create: {
+            activity_id: input.activity_id,
+            room_id: effectiveRoomId,
+            user_id: input.user_id,
+            status: targetStateStatus,
+            last_event_at: occurredAt,
+            updated_at: now,
+          },
+          update: {
+            room_id: effectiveRoomId,
+            status: targetStateStatus,
+            last_event_at: occurredAt,
+            updated_at: now,
+          },
+        });
+      }
 
-    const newTier = computeTier({
-      rating: nextRating,
-      levelsClearedCount,
-      type: mode,
-      config: snapshot,
-    });
+      if (part && tx.raceParticipation?.update) {
+        const partNotStale =
+          !part.last_event_at ||
+          occurredAt.getTime() > part.last_event_at.getTime() ||
+          (input.mark_deleted && part.status !== 'disqualified');
 
-    await tx.rating.update({
-      where: { user_id_type: { user_id: userId, type: mode } },
-      data: {
-        rating: nextRating,
-        tier: newTier,
-        config_version: snapshot.version,
-        updated_at: now,
-      },
-    });
-
-    // Delete original rating event so rating_events_source_check is respected and replays are no-ops
-    await tx.ratingEvent.delete({ where: { id: originalEvent.id } });
+        if (partNotStale && part.status !== 'disqualified') {
+          await tx.raceParticipation.update({
+            where: { room_id_user_id: { room_id: part.room_id, user_id: part.user_id } },
+            data: {
+              activity_id: part.activity_id ?? input.activity_id,
+              status: 'disqualified',
+              last_event_at: occurredAt,
+              updated_at: now,
+            },
+          });
+          const recomputed = await this.recomputeRaceRoomEffectsInTx(
+            tx,
+            part.room_id,
+            now,
+            input.trace_id ?? '',
+          );
+          if (recomputed.updatedUsers.includes(input.user_id)) {
+            raceReverted = true;
+            const latestRating = await tx.rating.findUnique({
+              where: { user_id_type: { user_id: input.user_id, type: 'run' } },
+            });
+            raceRatingAfter = latestRating?.rating ?? null;
+          }
+        }
+      }
+    }
 
     return {
-      reverted: true,
-      rating_after: nextRating,
+      reverted: soloReverted || raceReverted,
+      rating_after: raceRatingAfter ?? soloRatingAfter,
       mode_count_after: modeCountAfter,
     };
   }
