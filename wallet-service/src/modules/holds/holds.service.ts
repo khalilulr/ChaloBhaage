@@ -316,12 +316,43 @@ export class HoldsService {
       trace_id?: string;
     },
   ): Promise<{ action: 'forfeited_hold' | 'reversed_credit' | 'noop'; reversed_amount: number }> {
+    return this.reverseOrForfeitActivityInTx(tx, {
+      ...input,
+      resolution: 'activity_deleted',
+    });
+  }
+
+  async handleActivityRejectedInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      activity_id: string;
+      owner_id: string;
+      owner_type: OwnerType;
+      trace_id?: string;
+    },
+  ): Promise<{ action: 'forfeited_hold' | 'reversed_credit' | 'noop'; reversed_amount: number }> {
+    return this.reverseOrForfeitActivityInTx(tx, {
+      ...input,
+      resolution: 'activity_rejected',
+    });
+  }
+
+  private async reverseOrForfeitActivityInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      activity_id: string;
+      owner_id: string;
+      owner_type: OwnerType;
+      resolution: 'activity_deleted' | 'activity_rejected';
+      trace_id?: string;
+    },
+  ): Promise<{ action: 'forfeited_hold' | 'reversed_credit' | 'noop'; reversed_amount: number }> {
     await this.lockActivity(tx, input.activity_id);
     const { existingHold, activityLedgerKey } = await this.loadActivityState(tx, input.activity_id);
 
     // 1. If a hold is currently active, forfeit the hold and mark its held ledger entry reversed.
     if (existingHold && existingHold.state === 'held') {
-      await this.applyHoldForfeit(tx, existingHold, 'activity_deleted');
+      await this.applyHoldForfeit(tx, existingHold, input.resolution);
       return { action: 'forfeited_hold', reversed_amount: existingHold.amount };
     }
 
@@ -331,16 +362,21 @@ export class HoldsService {
       : await tx.ledger.findUnique({ where: { idempotency_key: activityLedgerKey } });
 
     if (!creditedRow || creditedRow.delta <= 0) {
-      // Safe no-op for activities deleted while pending or with 0 awarded coins.
       return { action: 'noop', reversed_amount: 0 };
     }
 
-    const revKey = `activity_deleted_rev:${input.activity_id}`;
-    const existingRev = await tx.ledger.findUnique({
-      where: { idempotency_key: revKey },
-      select: { id: true, delta: true },
-    });
-    if (existingRev) {
+    const revKey = `${input.resolution}_rev:${input.activity_id}`;
+    const [existingDelRev, existingRejRev] = await Promise.all([
+      tx.ledger.findUnique({
+        where: { idempotency_key: `activity_deleted_rev:${input.activity_id}` },
+        select: { id: true, delta: true },
+      }),
+      tx.ledger.findUnique({
+        where: { idempotency_key: `activity_rejected_rev:${input.activity_id}` },
+        select: { id: true, delta: true },
+      }),
+    ]);
+    if (existingDelRev || existingRejRev) {
       return { action: 'noop', reversed_amount: 0 };
     }
 
@@ -357,7 +393,7 @@ export class HoldsService {
         meta: {
           activity_id: input.activity_id,
           reversed_ledger_id: creditedRow.id,
-          resolution: 'activity_deleted',
+          resolution: input.resolution,
         },
         trace_id: input.trace_id,
         internal: true,
@@ -368,7 +404,7 @@ export class HoldsService {
       tx,
       creditedRow.id,
       'reversed',
-      'activity_deleted',
+      input.resolution,
     );
     return { action: 'reversed_credit', reversed_amount: debitAmount };
   }
