@@ -115,6 +115,7 @@ export class ProgressionEventsHandler {
             owner_id: string;
             owner_type: OwnerType;
             type: ActivityType;
+            started_at: string;
             distance_m: number;
             room_id: string | null;
           }>,
@@ -298,6 +299,7 @@ export class ProgressionEventsHandler {
       owner_id: string;
       owner_type: OwnerType;
       type: ActivityType;
+      started_at: string;
       distance_m: number;
       room_id: string | null;
     }>,
@@ -309,6 +311,8 @@ export class ProgressionEventsHandler {
       await this.progressionService.revokeActivityStreakDayInTx(tx, {
         activity_id: envelope.payload.activity_id,
         user_id: envelope.payload.owner_id,
+        type: envelope.payload.type,
+        started_at: envelope.payload.started_at,
       });
       await this.progressionService.revokeActivityStatsAndRatingInTx?.(tx, {
         activity_id: envelope.payload.activity_id,
@@ -361,6 +365,10 @@ export class ProgressionEventsHandler {
           occurred_at: new Date(envelope.occurred_at),
           trace_id: envelope.trace_id,
         });
+        await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.user_id);
+        if (this.rankCache?.invalidateUser) {
+          await this.rankCache.invalidateUser(envelope.payload.user_id);
+        }
       }
     });
   }

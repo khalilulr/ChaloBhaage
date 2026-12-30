@@ -773,7 +773,7 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
           owner_id: u1,
           owner_type: 'user',
           type: 'run',
-          started_at: '2026-12-10T08:30:00Z',
+          started_at: new Date().toISOString(),
           distance_m: 5000,
           duration_s: 1000,
           avg_pace_s_per_km: 200,
@@ -859,8 +859,8 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
       await prisma.leaderboardRanking.findMany({ where: { user_id: u1, scope: 'global' } }),
     ).toHaveLength(0);
 
-    // 2. Appeal overturned restores u1 rank/Elo/wins and recomputes u2/u3 back to original
-    publishEvent('appeal.resolved', {
+    // 2. Appeal overturned restores u1 rank/Elo/wins/streak and recomputes u2/u3 back to original (idempotent on duplicates)
+    const appealOverturnedEv = {
       ...makeEnvelope(
         'appeal.resolved',
         'verification-service',
@@ -873,12 +873,21 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
         'ev_rv_appeal_ov_1',
       ),
       occurred_at: '2026-12-10T09:10:00Z',
-    });
+    };
+    publishEvent('appeal.resolved', appealOverturnedEv);
 
     await waitFor(async () => {
       const s1 = await prisma.userStats.findUnique({ where: { user_id: u1 } });
       return s1?.races_finished === 1 && s1?.race_wins === 1;
     });
+
+    // Duplicate delivery (same and new event_id) must be idempotent and never double-apply
+    publishEvent('appeal.resolved', appealOverturnedEv);
+    publishEvent('appeal.resolved', {
+      ...appealOverturnedEv,
+      event_id: 'ev_rv_appeal_ov_1_dup',
+    });
+    await new Promise((r) => setTimeout(r, 400));
 
     const r1Rest = await prisma.rating.findUniqueOrThrow({
       where: { user_id_type: { user_id: u1, type: 'run' } },
@@ -886,10 +895,18 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
     const r2Rest = await prisma.rating.findUniqueOrThrow({
       where: { user_id_type: { user_id: u2, type: 'run' } },
     });
+    const s1Rest = await prisma.userStats.findUniqueOrThrow({ where: { user_id: u1 } });
     const s2Rest = await prisma.userStats.findUniqueOrThrow({ where: { user_id: u2 } });
+    const u1StreakRest = await prisma.streak.findUnique({ where: { user_id: u1 } });
+    const u1DaysRest = await prisma.userActivityDay.findMany({ where: { user_id: u1 } });
+    expect(s1Rest.races_finished).toBe(1);
+    expect(s1Rest.race_wins).toBe(1);
     expect(r1Rest.rating).toBe(r1Init.rating);
     expect(r2Rest.rating).toBe(1200);
     expect(s2Rest.race_wins).toBe(0);
+    expect(u1StreakRest?.current_days).toBe(1);
+    expect(u1StreakRest?.longest_days).toBe(1);
+    expect(u1DaysRest).toHaveLength(1);
     expect(
       await prisma.leaderboardRanking.findMany({ where: { user_id: u1, scope: 'global' } }),
     ).toHaveLength(1);
@@ -905,7 +922,7 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
           owner_type: 'user',
           type: 'run',
           previous_status: 'verified',
-          started_at: '2026-12-10T08:30:00Z',
+          started_at: new Date().toISOString(),
           deleted_at: '2026-12-10T09:15:00Z',
         },
         'ev_rv_del_1',

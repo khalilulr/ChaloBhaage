@@ -796,21 +796,23 @@ export class ProgressionService {
       }
     }
 
+    const existingState = tx.raceActivityState?.findUnique
+      ? await tx.raceActivityState.findUnique({ where: { activity_id: input.activity_id } })
+      : null;
+    const existingRoomIdFromState = existingState?.room_id ?? null;
+
     // 2. Restore race participation if not permanently deleted and event is newer
-    if (tx.raceActivityState?.findUnique) {
-      const existingState = await tx.raceActivityState.findUnique({
-        where: { activity_id: input.activity_id },
-      });
-      if (existingState?.status === 'deleted') {
+    if (existingState) {
+      if (existingState.status === 'deleted') {
         return;
       }
       if (
-        existingState?.last_event_at &&
+        existingState.last_event_at &&
         occurredAt.getTime() <= existingState.last_event_at.getTime()
       ) {
         return;
       }
-      if (existingState && tx.raceActivityState.update) {
+      if (typeof tx.raceActivityState?.update === 'function') {
         await tx.raceActivityState.update({
           where: { activity_id: input.activity_id },
           data: { status: 'verified', last_event_at: occurredAt, updated_at: now },
@@ -819,9 +821,16 @@ export class ProgressionService {
     }
 
     if (tx.raceParticipation?.findFirst && tx.raceParticipation?.update) {
-      const part = await tx.raceParticipation.findFirst({
+      let part = await tx.raceParticipation.findFirst({
         where: { activity_id: input.activity_id, user_id: input.user_id },
       });
+      if (!part && existingRoomIdFromState && tx.raceParticipation?.findUnique) {
+        part = await tx.raceParticipation.findUnique({
+          where: {
+            room_id_user_id: { room_id: existingRoomIdFromState, user_id: input.user_id },
+          },
+        });
+      }
       if (!part) {
         return;
       }
@@ -832,6 +841,7 @@ export class ProgressionService {
         await tx.raceParticipation.update({
           where: { room_id_user_id: { room_id: part.room_id, user_id: part.user_id } },
           data: {
+            activity_id: part.activity_id ?? input.activity_id,
             status: 'valid',
             last_event_at: occurredAt,
             updated_at: now,
@@ -1086,7 +1096,7 @@ export class ProgressionService {
 
   async revokeActivityStreakDayInTx(
     tx: Prisma.TransactionClient,
-    input: { activity_id: string; user_id?: string },
+    input: { activity_id: string; user_id?: string; type?: ActivityType; started_at?: string },
     now = new Date(),
   ): Promise<{
     revoked: boolean;
@@ -1099,7 +1109,41 @@ export class ProgressionService {
     const source = await tx.activityDaySource.findUnique({
       where: { activity_id: input.activity_id },
     });
-    if (!source || source.status === 'rejected') {
+    if (!source) {
+      if (
+        input.user_id &&
+        input.started_at &&
+        (input.type === 'run' || input.type === 'walk') &&
+        typeof tx.activityDaySource?.upsert === 'function' &&
+        typeof tx.streak?.findUnique === 'function'
+      ) {
+        await this.ensureAndLockStreak(tx, input.user_id);
+        const streakRow = await tx.streak.findUnique({ where: { user_id: input.user_id } });
+        const tz = normalizeTimeZone(streakRow?.timezone);
+        const startedAtDate = new Date(input.started_at);
+        if (!Number.isNaN(startedAtDate.getTime())) {
+          const utcDay = toUtcDateString(startedAtDate);
+          const localDay = toZonedDateString(startedAtDate, tz);
+          await tx.activityDaySource.upsert({
+            where: { activity_id: input.activity_id },
+            create: {
+              activity_id: input.activity_id,
+              user_id: input.user_id,
+              activity_type: input.type,
+              started_at: startedAtDate,
+              utc_day: utcDay,
+              local_day: localDay,
+              timezone: tz,
+              status: 'rejected',
+              updated_at: now,
+            },
+            update: { status: 'rejected', updated_at: now },
+          });
+        }
+      }
+      return { revoked: false, current_streak_days: null, longest_streak_days: null };
+    }
+    if (source.status === 'rejected') {
       return { revoked: false, current_streak_days: null, longest_streak_days: null };
     }
     if (input.user_id && source.user_id !== input.user_id) {
