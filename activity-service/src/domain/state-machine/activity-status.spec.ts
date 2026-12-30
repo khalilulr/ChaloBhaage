@@ -102,4 +102,26 @@ describe('Activity Status State Machine', () => {
       }),
     ).toEqual({ applied: false, reason: 'invalid_transition', status: 'pending' });
   });
+
+  it('allows rejected -> verified only when allowAppealOverride is set and event is newer', () => {
+    expect(
+      applyVerificationEvent({
+        currentStatus: 'rejected',
+        lastEventAt: t1,
+        nextStatus: 'verified',
+        occurredAt: t2,
+        allowAppealOverride: true,
+      }),
+    ).toEqual({ applied: true, status: 'verified', lastEventAt: t2 });
+
+    expect(
+      applyVerificationEvent({
+        currentStatus: 'rejected',
+        lastEventAt: t2,
+        nextStatus: 'verified',
+        occurredAt: t1,
+        allowAppealOverride: true,
+      }),
+    ).toEqual({ applied: false, reason: 'stale_event', status: 'rejected' });
+  });
 });

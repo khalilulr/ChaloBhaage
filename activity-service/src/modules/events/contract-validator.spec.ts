@@ -181,6 +181,33 @@ describe('ContractValidatorService (Event JSON Schemas)', () => {
         { ...baseEnvelope, type: 'activity.flagged', payload: { risk_level: 'high' } },
       ],
       [
+        'activity.rejected',
+        {
+          ...baseEnvelope,
+          type: 'activity.rejected',
+          payload: {
+            activity_id: 'a_1',
+            owner_id: 'u_1',
+            owner_type: 'user',
+            type: 'run',
+            started_at: '2026-12-03T09:00:00.000Z',
+            distance_m: 5000,
+            duration_s: 900,
+            avg_pace_s_per_km: 180,
+            room_id: 'rm_1',
+            risk_level: 'high',
+            config_version: 1,
+            review_id: 'rev_1',
+            source: 'review',
+          },
+        },
+        {
+          ...baseEnvelope,
+          type: 'activity.rejected',
+          payload: { activity_id: 'a_1', owner_id: 'u_1' },
+        },
+      ],
+      [
         'appeal.resolved',
         {
           ...baseEnvelope,
