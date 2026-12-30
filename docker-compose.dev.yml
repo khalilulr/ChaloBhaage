@@ -546,6 +546,7 @@ services:
       NODE_ENV: ${NODE_ENV}
       LOG_LEVEL: ${LOG_LEVEL}
       TRUST_PROXY: "false"
+      SUBSCRIPTIONS_ENABLED: ${SUBSCRIPTIONS_ENABLED:-false}
       IDENTITY_JWKS_URL: http://identity-service:3001/.well-known/jwks.json
       JWKS_CACHE_MAX_AGE_MS: "900000"
       JWKS_COOLDOWN_MS: "5000"

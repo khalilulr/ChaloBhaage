@@ -35,6 +35,11 @@ export class AppConfig {
     return this.config.get<string>('TRUST_PROXY', 'false') === 'true';
   }
 
+  get subscriptionsEnabled(): boolean {
+    const raw = this.config.get<string>('SUBSCRIPTIONS_ENABLED', 'false');
+    return String(raw).trim().toLowerCase() === 'true';
+  }
+
   get publicUrl(): string {
     const explicit =
       this.config.get<string>('GATEWAY_PUBLIC_URL') ??

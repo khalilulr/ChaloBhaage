@@ -22,7 +22,7 @@ Default listen port: **`3000`**.
 - **Zero-buffer streaming & byte caps**: NestJS body parsing is disabled (`bodyParser: false`). Bodies stream byte-for-byte (e.g. 5 MB gzip uploads) through a byte-counting `Transform` stream:
   - `6 MB` (`6,291,456` bytes) on `POST /v1/activities`
   - `64 KB` (`65,536` bytes) on all other routes (`413 PAYLOAD_TOO_LARGE`)
-- **Blocked paths**: `/internal*`, `/admin*`, `/metrics*`, and path traversal are never proxied (`404 NOT_FOUND`). Only the exact path `/webhooks/google` is allowed to `subscription`.
+- **Blocked paths**: `/internal*`, `/admin*`, `/metrics*`, and path traversal are never proxied (`404 NOT_FOUND`). Subscription and store-purchase routes (`/v1/subscription*` and `/webhooks/google`) are gated behind `SUBSCRIPTIONS_ENABLED` (default `false`, returning `404 NOT_FOUND` at the gateway in v1). When `SUBSCRIPTIONS_ENABLED=true`, only the exact path `/webhooks/google` is allowed to `subscription`.
 - **Rate limiting**: uses Redis (`REDIS_URL`) when configured (atomic Lua fixed-window), otherwise in-memory. Returns `429 RATE_LIMITED` with `Retry-After`. Set `TRUST_PROXY=true` behind a reverse proxy to derive per-IP rate-limit keys from the first value of `X-Forwarded-For` (default `false`, using socket remote address).
 - **Timeouts & circuit breaker**: upstream timeout is `15 s` (`60 s` on `POST /v1/activities`, returning `504 UPSTREAM_TIMEOUT`). Per-upstream circuit breaker opens after `5` consecutive failures (`502 UPSTREAM_UNAVAILABLE`) and retries after `10 s`.
 - **WebSocket proxy**: upgrades `/rooms/*` to `room` (`3006`), validating `?token=` RS256 JWT and applying header hygiene, rate limiting, and circuit breaking.
@@ -78,9 +78,10 @@ npm run openapi:check           # deterministic CI check: fails non-zero if api-
 
 ## Environment variables
 
-See [`.env.example`](.env.example). Key proxy setting:
+See [`.env.example`](.env.example). Key proxy settings:
 
 - `TRUST_PROXY` (default `false`): when `true`, per-IP rate limits use the first IP in `X-Forwarded-For` instead of the direct socket address.
+- `SUBSCRIPTIONS_ENABLED` (default `false`): when `false`, blocks `/v1/subscription*` (`GET /v1/subscription`, `POST /v1/subscription/verify`, `POST /v1/subscription/restore`) and `/webhooks/google` at the gateway with `404 NOT_FOUND`. Set to `true` to enable subscription routes.
 
 ## Checks & tests
 

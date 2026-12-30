@@ -88,13 +88,14 @@ describe('ROUTE_TABLE', () => {
   });
 
   it.each(ROUTE_TABLE.map((entry): [string, RouteEntry] => [entry.id, entry]))(
-    'matches row %s (%s)',
+    'matches row %s (%s) when subscriptionsEnabled is true',
     (id, expected) => {
       const sample = SAMPLE_REQUEST_FOR_ROUTE[id];
       const matched = matchRoute(
         sample.method,
         sample.path,
         sample.protocol ?? 'http',
+        { subscriptionsEnabled: true },
       );
       expect(matched).not.toBeNull();
       expect(matched?.id).toBe(expected.id);
@@ -106,6 +107,58 @@ describe('ROUTE_TABLE', () => {
       expect(matched?.timeoutMs).toBe(expected.timeoutMs);
     },
   );
+
+  describe('SUBSCRIPTIONS_ENABLED flag (off by default)', () => {
+    it.each([
+      ['GET', '/v1/subscription'],
+      ['POST', '/v1/subscription/verify'],
+      ['POST', '/v1/subscription/restore'],
+      ['GET', '/v1/subscription/status'],
+      ['POST', '/webhooks/google'],
+    ])(
+      'blocks %s %s by default when subscriptionsEnabled is omitted or false',
+      (method, path) => {
+        expect(matchRoute(method, path, 'http')).toBeNull();
+        expect(
+          matchRoute(method, path, 'http', { subscriptionsEnabled: false }),
+        ).toBeNull();
+      },
+    );
+
+    it.each([
+      ['GET', '/v1/subscription', 'subscription-api'],
+      ['POST', '/v1/subscription/verify', 'subscription-api'],
+      ['POST', '/v1/subscription/restore', 'subscription-api'],
+      ['POST', '/webhooks/google', 'subscription-webhook-google'],
+    ])(
+      'allows %s %s -> %s when subscriptionsEnabled is true',
+      (method, path, expectedId) => {
+        const matched = matchRoute(method, path, 'http', {
+          subscriptionsEnabled: true,
+        });
+        expect(matched?.id).toBe(expectedId);
+        expect(matched?.upstream).toBe('subscription');
+      },
+    );
+
+    it('keeps non-subscription and shop routes open when subscriptionsEnabled is false', () => {
+      expect(
+        matchRoute('POST', '/v1/shop/purchase', 'http', {
+          subscriptionsEnabled: false,
+        })?.upstream,
+      ).toBe('wallet');
+      expect(
+        matchRoute('GET', '/v1/rooms/rm_1/paths', 'http', {
+          subscriptionsEnabled: false,
+        })?.upstream,
+      ).toBe('room');
+      expect(
+        matchRoute('GET', '/v1/levels', 'http', {
+          subscriptionsEnabled: false,
+        })?.upstream,
+      ).toBe('progression');
+    });
+  });
 
   describe('first-match-wins precedence & specificity', () => {
     it('routes GET /v1/streak and rate-limited POST /v1/streak/freeze to progression (3005)', () => {

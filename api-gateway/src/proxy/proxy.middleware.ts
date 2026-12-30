@@ -79,7 +79,9 @@ export class ProxyMiddleware implements NestMiddleware {
     res.on('finish', writeLog);
 
     try {
-      const route = matchRoute(req.method, req.originalUrl || req.url, 'http');
+      const route = matchRoute(req.method, req.originalUrl || req.url, 'http', {
+        subscriptionsEnabled: this.config.subscriptionsEnabled,
+      });
       if (!route) {
         sendHttpErrorEnvelope(
           res,

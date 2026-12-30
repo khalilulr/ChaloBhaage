@@ -115,9 +115,9 @@ Both return `data.access_token` and `data.refresh_token`. Rotate tokens via `POS
 | `Share` | `GET /v1/shares` | User Only | List active share cards |
 | `Share` | `POST /v1/shares` | User Only | Create and render a share card |
 | `Share` | `DELETE /v1/shares/{id}` | User Only | Revoke share card and delete PNG |
-| `Subscription` | `GET /v1/subscription` | User Only | Get subscription and premium status |
-| `Subscription` | `POST /v1/subscription/verify` | User Only | Verify store receipt token |
-| `Subscription` | `POST /v1/subscription/restore` | User Only | Restore caller's store purchases |
+| `Subscription` | `GET /v1/subscription` | User Only (`SUBSCRIPTIONS_ENABLED=true`) | Get subscription and premium status (`404` when flag is off in v1) |
+| `Subscription` | `POST /v1/subscription/verify` | User Only (`SUBSCRIPTIONS_ENABLED=true`) | Verify store receipt token (`404` when flag is off in v1) |
+| `Subscription` | `POST /v1/subscription/restore` | User Only (`SUBSCRIPTIONS_ENABLED=true`) | Restore caller's store purchases (`404` when flag is off in v1) |
 | `Config` | `GET /v1/config` | Public | Get active published gameplay & shop config |
 | `Notification` | `POST /v1/devices` | Guest or User | Register or reassign push device token |
 | `Notification` | `DELETE /v1/devices/{token}` | Guest or User | Remove device token |

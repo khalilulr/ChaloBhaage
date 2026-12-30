@@ -99,10 +99,15 @@ export function isBlockedPath(pathname: string): boolean {
   );
 }
 
+export interface MatchRouteOptions {
+  subscriptionsEnabled?: boolean;
+}
+
 export function matchRoute(
   method: string,
   rawUrl: string,
   protocol: RouteProtocol = 'http',
+  options: MatchRouteOptions = {},
 ): RouteEntry | null {
   const pathname = extractSafePathname(rawUrl);
   if (!pathname) {
@@ -114,6 +119,7 @@ export function matchRoute(
   }
 
   const upperMethod = method.toUpperCase() as HttpMethod;
+  const subscriptionsEnabled = options.subscriptionsEnabled ?? false;
 
   for (const compiled of COMPILED_ROUTES) {
     const { entry, regex } = compiled;
@@ -124,6 +130,9 @@ export function matchRoute(
       continue;
     }
     if (regex.test(pathname)) {
+      if (entry.upstream === 'subscription' && !subscriptionsEnabled) {
+        return null;
+      }
       return entry;
     }
   }
