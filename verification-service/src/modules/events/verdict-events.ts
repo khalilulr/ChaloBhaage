@@ -77,6 +77,52 @@ export function buildReviewVerifiedEnvelope(params: {
   };
 }
 
+export function buildReviewRejectedEnvelope(params: {
+  assessment: Assessment;
+  reviewId: string;
+  occurredAt: Date;
+  traceId?: string;
+}): { eventId: string; topic: 'activity.rejected'; envelope: Record<string, unknown> } {
+  const { assessment, reviewId, occurredAt, traceId } = params;
+  const eventId = `ev_${assessment.activityId}_rejected`;
+  const fallbackPace =
+    assessment.distanceM > 0 && assessment.durationS > 0
+      ? Math.round(assessment.durationS / (assessment.distanceM / 1000))
+      : 0;
+  const avgPace =
+    assessment.avgPaceSPerKm !== null && assessment.avgPaceSPerKm >= 0
+      ? assessment.avgPaceSPerKm
+      : fallbackPace;
+
+  return {
+    eventId,
+    topic: 'activity.rejected',
+    envelope: {
+      event_id: eventId,
+      type: 'activity.rejected',
+      version: 1,
+      occurred_at: occurredAt.toISOString(),
+      producer: 'verification-service',
+      trace_id: traceId ?? '',
+      payload: {
+        activity_id: assessment.activityId,
+        owner_id: assessment.ownerId,
+        owner_type: assessment.ownerType,
+        type: assessment.activityType,
+        started_at: assessment.startedAt.toISOString(),
+        distance_m: assessment.distanceM,
+        duration_s: assessment.durationS,
+        avg_pace_s_per_km: avgPace,
+        room_id: assessment.roomId,
+        risk_level: assessment.riskLevel,
+        config_version: assessment.configVersion,
+        review_id: reviewId,
+        source: 'review',
+      },
+    },
+  };
+}
+
 export function assertValidContractEvent(
   contracts: ContractValidatorService,
   topic: string,

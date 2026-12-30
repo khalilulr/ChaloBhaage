@@ -14,6 +14,7 @@ import { OutboxRepository } from '../events/outbox.repository';
 import {
   assertValidContractEvent,
   buildAppealResolvedEnvelope,
+  buildReviewRejectedEnvelope,
   buildReviewVerifiedEnvelope,
 } from '../events/verdict-events';
 
@@ -23,7 +24,7 @@ export interface DecideReviewResult {
   review: Review;
   assessment: Assessment;
   appeal: Appeal | null;
-  publishedEventType: 'activity.verified' | 'appeal.resolved' | null;
+  publishedEventType: 'activity.verified' | 'activity.rejected' | 'appeal.resolved' | null;
 }
 
 @Injectable()
@@ -340,11 +341,23 @@ export class ReviewsService {
         );
       }
 
+      const rejected = buildReviewRejectedEnvelope({
+        assessment: updatedAssessment,
+        reviewId: review.id,
+        occurredAt: now,
+        traceId: params.traceId,
+      });
+      assertValidContractEvent(this.contracts, rejected.topic, rejected.envelope);
+      await this.outboxRepo.insertIdempotent(
+        { id: rejected.eventId, topic: rejected.topic, payload: rejected.envelope },
+        tx,
+      );
+
       return {
         review,
         assessment: updatedAssessment,
         appeal: null,
-        publishedEventType: null,
+        publishedEventType: 'activity.rejected',
       };
     });
   }

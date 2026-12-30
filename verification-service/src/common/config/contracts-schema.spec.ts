@@ -11,6 +11,7 @@ describe('Contract JSON Schemas', () => {
     'subject.deleted.v1.json',
     'activity.verified.v1.json',
     'activity.flagged.v1.json',
+    'activity.rejected.v1.json',
     'appeal.resolved.v1.json',
     'user.levels_blocked.changed.v1.json',
     'account.merge.acked.v1.json',

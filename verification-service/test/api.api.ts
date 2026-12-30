@@ -32,8 +32,9 @@ describe('Step 3 API: Public, Internal, Admin Endpoints, Role Matrix, IDOR & Red
         .withDatabase('verification_db')
         .withUsername('verification')
         .withPassword('verification_pass')
+        .withStartupTimeout(120_000)
         .start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
+      new RabbitMQContainer('rabbitmq:3.13-management-alpine').withStartupTimeout(120_000).start(),
     ]);
 
     pgContainer = pg;
