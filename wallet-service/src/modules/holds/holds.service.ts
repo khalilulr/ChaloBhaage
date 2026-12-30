@@ -226,7 +226,10 @@ export class HoldsService {
     input: AppealResolvedInput,
   ): Promise<HoldTransitionResult> {
     await this.lockActivity(tx, input.activity_id);
-    const { existingHold, alreadyCredited } = await this.loadActivityState(tx, input.activity_id);
+    const { existingHold, alreadyCredited, activityLedgerKey } = await this.loadActivityState(
+      tx,
+      input.activity_id,
+    );
 
     const trigger =
       input.outcome === 'overturned'
@@ -252,6 +255,49 @@ export class HoldsService {
     if (decision.action === 'forfeit_hold' && existingHold) {
       const updated = await this.applyHoldForfeit(tx, existingHold, decision.resolution);
       return { decision, hold: toHoldSnapshot(updated) };
+    }
+
+    // If a directly-credited activity was rejected via reversal debit before an overturned appeal,
+    // restore those reversed coins once without double-crediting.
+    if (input.outcome === 'overturned' && existingHold === null && alreadyCredited) {
+      const revRow = await tx.ledger.findUnique({
+        where: { idempotency_key: `activity_rejected_rev:${input.activity_id}` },
+      });
+      if (revRow && revRow.delta < 0) {
+        const restoreKey = `appeal_overturned_restore:${input.activity_id}`;
+        const existingRestore = await tx.ledger.findUnique({
+          where: { idempotency_key: restoreKey },
+        });
+        if (!existingRestore) {
+          const origRow = await tx.ledger.findUnique({
+            where: { idempotency_key: activityLedgerKey },
+          });
+          if (origRow) {
+            await this.ledgerService.appendStatusHistoryInTx(
+              tx,
+              origRow.id,
+              'released',
+              'appeal_overturned',
+            );
+          }
+          const ledgerResult = await this.ledgerService.creditInTx(tx, {
+            owner_id: revRow.owner_id,
+            owner_type: (revRow.owner_type as OwnerType) ?? 'user',
+            amount: Math.abs(revRow.delta),
+            reason: 'adjustment',
+            ref_id: input.activity_id,
+            idempotency_key: restoreKey,
+            meta: {
+              activity_id: input.activity_id,
+              appeal_id: input.appeal_id,
+              restored_reversal_id: revRow.id,
+              resolution: 'appeal_overturned',
+            },
+            trace_id: input.trace_id,
+          });
+          return { decision, hold: null, ledgerResult };
+        }
+      }
     }
 
     return { decision, hold: existingHold ? toHoldSnapshot(existingHold) : null };
@@ -349,6 +395,16 @@ export class HoldsService {
   ): Promise<{ action: 'forfeited_hold' | 'reversed_credit' | 'noop'; reversed_amount: number }> {
     await this.lockActivity(tx, input.activity_id);
     const { existingHold, activityLedgerKey } = await this.loadActivityState(tx, input.activity_id);
+
+    // Do not re-reject coins that were already cleared and restored by an overturned appeal.
+    if (
+      input.resolution === 'activity_rejected' &&
+      existingHold &&
+      existingHold.state === 'released' &&
+      existingHold.resolution === 'appeal_overturned'
+    ) {
+      return { action: 'noop', reversed_amount: 0 };
+    }
 
     // 1. If a hold is currently active, forfeit the hold and mark its held ledger entry reversed.
     if (existingHold && existingHold.state === 'held') {

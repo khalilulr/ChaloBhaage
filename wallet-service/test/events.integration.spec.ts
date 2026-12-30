@@ -986,6 +986,37 @@ describe('Wallet Events & Outbox Integration (PostgreSQL + RabbitMQ)', () => {
     expect(heldAgg._sum.amount ?? 0).toBe(0);
     expect(await ledgerService.getBalance('u_race_wallet_1')).toBe(0);
 
+    // Case A2: Appeal overturned after activity.rejected -> restores forfeited coins ONCE
+    const overturnEv = makeEnvelope(
+      'appeal.resolved',
+      'verification-service',
+      {
+        appeal_id: 'ap_race_rej_1',
+        activity_id: 'a_race_held_rej',
+        user_id: 'u_race_wallet_1',
+        outcome: 'overturned',
+      },
+      'ev_race_overturn_wallet_1',
+    );
+    await eventsHandler.handleEnvelope('appeal.resolved', overturnEv);
+    // Duplicate delivery (same and different event_id) and late activity.rejected replay must be no-ops
+    await eventsHandler.handleEnvelope('appeal.resolved', overturnEv);
+    await eventsHandler.handleEnvelope('appeal.resolved', {
+      ...overturnEv,
+      event_id: 'ev_race_overturn_wallet_1_dup',
+    });
+    await eventsHandler.handleEnvelope('activity.rejected', {
+      ...rejRace,
+      event_id: 'ev_race_rej_after_overturn_1',
+    });
+
+    const holdOverturned = await prisma.hold.findUnique({
+      where: { activity_id: 'a_race_held_rej' },
+    });
+    expect(holdOverturned?.state).toBe('released');
+    expect(holdOverturned?.resolution).toBe('appeal_overturned');
+    expect(await ledgerService.getBalance('u_race_wallet_1')).toBe(holdMid?.amount);
+
     // Case B: Verified race run credited -> later deleted -> coins reversed exactly once
     await eventsHandler.handleEnvelope(
       'activity.verified',
