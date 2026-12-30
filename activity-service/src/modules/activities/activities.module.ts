@@ -5,6 +5,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RepositoriesModule } from '../../repositories/repositories.module';
 import { TracksModule } from '../tracks/tracks.module';
 import { ActivitiesController } from './activities.controller';
+import { ActivityConfigService } from './activity-config.service';
 import { ActivityPersistenceService } from './activity-persistence.service';
 import { ActivityQueryService } from './activity-query.service';
 import { ActivityUploadService } from './activity-upload.service';
@@ -23,10 +24,16 @@ import { UploadBodyInterceptor } from './upload-body.interceptor';
       provide: COIN_ESTIMATOR,
       useClass: StubCoinEstimator,
     },
+    ActivityConfigService,
     ActivityPersistenceService,
     ActivityUploadService,
     ActivityQueryService,
   ],
-  exports: [ActivityPersistenceService, ActivityQueryService, COIN_ESTIMATOR],
+  exports: [
+    ActivityConfigService,
+    ActivityPersistenceService,
+    ActivityQueryService,
+    COIN_ESTIMATOR,
+  ],
 })
 export class ActivitiesModule {}

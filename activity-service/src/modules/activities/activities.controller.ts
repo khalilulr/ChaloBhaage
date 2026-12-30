@@ -1,10 +1,12 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -30,10 +32,12 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ActivityQueryService } from './activity-query.service';
 import { ActivityUploadService } from './activity-upload.service';
 import {
+  ActivityConfigResponseDto,
   ActivityDetailDto,
   ActivityListResponseDto,
   ActivityNeedsReviewDto,
   ActivitySummaryDto,
+  UpdateActivityDto,
 } from './dto/activity-read.dto';
 import { SubmitActivityDto, SubmitActivityResponseDto } from './dto/submit-activity.dto';
 import { UploadBodyInterceptor, UploadRequest } from './upload-body.interceptor';
@@ -144,7 +148,11 @@ export class ActivitiesController {
     status: 415,
     description: 'UNSUPPORTED_MEDIA: Invalid Content-Type or Content-Encoding',
   })
-  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED: Payload or domain rule failure' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'VALIDATION_FAILED | PACE_OUT_OF_RANGE | DISTANCE_TOO_LONG | DURATION_TOO_LONG | DAILY_CAP_REACHED',
+  })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: Pending activity cap exceeded' })
   @ApiResponse({
     status: 503,
@@ -170,6 +178,19 @@ export class ActivitiesController {
     });
     res.status(result.httpStatus);
     return result.data;
+  }
+
+  // Must remain registered before @Get(':id') so "config" is never captured as an activity id
+  @Get('config')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'Get server-driven activity tracking config (walk, run, treadmill limits, GPS, battery, countdown)',
+  })
+  @ApiResponse({ status: 200, type: ActivityConfigResponseDto })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED' })
+  async getConfig(): Promise<ActivityConfigResponseDto> {
+    return this.queryService.getConfig();
   }
 
   // Must remain registered before @Get(':id') so "summary" is never captured as an activity id
@@ -245,6 +266,34 @@ export class ActivitiesController {
     @CurrentSubject() subject: CurrentSubject,
   ): Promise<ActivityDetailDto | ActivityNeedsReviewDto> {
     return this.queryService.getById(id, subject);
+  }
+
+  @Patch(':id')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Update activity title and note (owner only, users only; blocked for rejected)',
+  })
+  @ApiParam({ name: 'id', example: 'a_01JDP9X8T3M4K7V6Q2W5N1Z8YR' })
+  @ApiBody({ type: UpdateActivityDto })
+  @ApiResponse({
+    status: 200,
+    schema: {
+      oneOf: [
+        { $ref: getSchemaPath(ActivityDetailDto) },
+        { $ref: getSchemaPath(ActivityNeedsReviewDto) },
+      ],
+    },
+  })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED' })
+  @ApiResponse({ status: 403, description: 'ACCOUNT_REQUIRED: Guest callers forbidden' })
+  @ApiResponse({ status: 404, description: 'NOT_FOUND' })
+  @ApiResponse({ status: 422, description: 'VALIDATION_FAILED: Invalid title/note or rejected' })
+  async updateActivity(
+    @Param('id') id: string,
+    @Body() dto: UpdateActivityDto,
+    @CurrentSubject() subject: CurrentSubject,
+  ): Promise<ActivityDetailDto | ActivityNeedsReviewDto> {
+    return this.queryService.updateMetadata(id, subject, dto);
   }
 
   @Delete(':id')

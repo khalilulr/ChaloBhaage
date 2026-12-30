@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/activity.deleted.v1.json",
+  "title": "activity.deleted v1",
+  "description": "Published by activity-service when an owner soft-deletes an activity.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "activity.deleted" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "activity-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": [
+        "activity_id",
+        "owner_id",
+        "owner_type",
+        "type",
+        "previous_status",
+        "started_at",
+        "deleted_at"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "activity_id": { "type": "string", "minLength": 1 },
+        "owner_id": { "type": "string", "minLength": 1 },
+        "owner_type": { "type": "string", "enum": ["guest", "user"] },
+        "type": { "type": "string", "enum": ["run", "walk", "treadmill"] },
+        "previous_status": {
+          "type": "string",
+          "enum": ["pending", "verified", "needs_review", "rejected"]
+        },
+        "started_at": { "type": "string", "format": "date-time" },
+        "deleted_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

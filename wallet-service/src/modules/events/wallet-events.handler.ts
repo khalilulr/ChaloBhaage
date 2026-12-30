@@ -25,6 +25,7 @@ export class RetryableEventError extends Error {
 export const CONSUMED_EVENT_TYPES = [
   'activity.verified',
   'activity.flagged',
+  'activity.deleted',
   'appeal.resolved',
   'level.cleared',
   'rank.changed',
@@ -101,6 +102,20 @@ export class WalletEventsHandler {
             distance_m: number;
             duration_s: number;
             avg_pace_s_per_km: number;
+          }>,
+        );
+        return;
+
+      case 'activity.deleted':
+        await this.handleActivityDeleted(
+          envelope as EventEnvelope<{
+            activity_id: string;
+            owner_id: string;
+            owner_type: OwnerType;
+            type: ActivityType;
+            previous_status: string;
+            started_at: string;
+            deleted_at: string;
           }>,
         );
         return;
@@ -203,6 +218,27 @@ export class WalletEventsHandler {
         distance_m: envelope.payload.distance_m,
         duration_s: envelope.payload.duration_s,
         avg_pace_s_per_km: envelope.payload.avg_pace_s_per_km,
+        trace_id: envelope.trace_id,
+      });
+    });
+  }
+
+  private async handleActivityDeleted(
+    envelope: EventEnvelope<{
+      activity_id: string;
+      owner_id: string;
+      owner_type: OwnerType;
+      type: ActivityType;
+      previous_status: string;
+      started_at: string;
+      deleted_at: string;
+    }>,
+  ): Promise<void> {
+    await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
+      await this.holdsService.handleActivityDeletedInTx(tx, {
+        activity_id: envelope.payload.activity_id,
+        owner_id: envelope.payload.owner_id,
+        owner_type: envelope.payload.owner_type,
         trace_id: envelope.trace_id,
       });
     });

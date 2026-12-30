@@ -65,6 +65,8 @@ model Activity {
   device_model        String?        @db.VarChar(120)
   app_version         String?        @db.VarChar(40)
   mock_location       Boolean        @default(false)
+  title               String?        @db.VarChar(80)
+  note                String?        @db.VarChar(280)
   created_at          DateTime       @default(now())
   updated_at          DateTime       @updatedAt
   deleted_at          DateTime?                               // soft-delete
@@ -140,4 +142,15 @@ model ObjectCleanup {
 
   @@index([created_at])
   @@map("object_cleanup")
+}
+
+// ── Admin-managed activity tracking config (singleton id = 1) ────────────────
+
+model ActivityConfig {
+  id         Int      @id @default(1)
+  version    Int      @default(1)
+  config     Json
+  updated_at DateTime @updatedAt
+
+  @@map("activity_configs")
 }

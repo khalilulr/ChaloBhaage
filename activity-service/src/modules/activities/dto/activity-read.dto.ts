@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsOptional, IsString } from 'class-validator';
 
 export class ActivitySplitDto {
   @ApiProperty({ example: 1 })
@@ -6,6 +8,12 @@ export class ActivitySplitDto {
 
   @ApiProperty({ example: 295 })
   seconds!: number;
+
+  @ApiPropertyOptional({ example: 295, description: 'Pace in seconds per km' })
+  pace_s?: number;
+
+  @ApiPropertyOptional({ example: 100, description: 'Relative pace percentage vs fastest split' })
+  relative_pct?: number;
 }
 
 export class LevelResultDto {
@@ -14,6 +22,115 @@ export class LevelResultDto {
 
   @ApiProperty({ example: 4, nullable: true })
   new_level!: number | null;
+}
+
+export class ActivityCoinsDto {
+  @ApiProperty({ example: 40 })
+  amount!: number;
+
+  @ApiProperty({ enum: ['held', 'released', 'none'], example: 'released' })
+  status!: 'held' | 'released' | 'none';
+}
+
+export class ActivityLevelClearedDto {
+  @ApiProperty({ example: 3 })
+  level_order!: number;
+
+  @ApiProperty({ example: 4, nullable: true })
+  next_level_order!: number | null;
+
+  @ApiProperty({ example: 0 })
+  bonus_coins!: number;
+}
+
+export class ActivityAppealSummaryDto {
+  @ApiProperty({ example: 'pending' })
+  status!: string;
+}
+
+export class ActivityRoutePreviewDto {
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'array', items: { type: 'number' } },
+    example: [
+      [0.12, 0.84],
+      [0.51, 0.42],
+      [0.89, 0.16],
+    ],
+  })
+  points!: Array<[number, number]>;
+}
+
+export class UpdateActivityDto {
+  @ApiProperty({ example: 'Morning Tempo Run', minLength: 1, maxLength: 80 })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  title!: string;
+
+  @ApiPropertyOptional({ example: 'Felt strong on the final km.', maxLength: 280, nullable: true })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  note?: string | null;
+}
+
+export class ActivityConfigResponseDto {
+  @ApiProperty({
+    example: {
+      max_speed_kmh: 9,
+      min_distance_m: 100,
+      auto_pause: { enabled: true, speed_threshold_mps: 0.5, seconds: 10 },
+      counts_for_levels: false,
+      counts_for_rank: true,
+      counts_for_streak: true,
+      rank_scope: 'walk_only',
+    },
+  })
+  walk!: Record<string, unknown>;
+
+  @ApiProperty({
+    example: {
+      max_speed_kmh: 43.2,
+      min_distance_m: 100,
+      auto_pause: { enabled: true, speed_threshold_mps: 0.8, seconds: 10 },
+      counts_for_levels: true,
+      counts_for_rank: true,
+      counts_for_streak: true,
+      rank_scope: 'run',
+    },
+  })
+  run!: Record<string, unknown>;
+
+  @ApiProperty({
+    example: {
+      min_pace_s_per_km: 90,
+      max_pace_s_per_km: 1800,
+      step_length_m: 0.78,
+      max_distance_km: 25,
+      max_duration_s: 14400,
+      daily_coin_cap: 100,
+      flat_coins_per_km: 4,
+      counts_for_levels: false,
+      counts_for_rank: false,
+      counts_for_streak: false,
+    },
+  })
+  treadmill!: Record<string, unknown>;
+
+  @ApiProperty({
+    example: { good_max_accuracy_m: 15, weak_max_accuracy_m: 50, lost_after_s: 15 },
+  })
+  gps!: Record<string, unknown>;
+
+  @ApiProperty({ example: { warn_below_pct: 15 } })
+  battery!: Record<string, unknown>;
+
+  @ApiProperty({ example: 3 })
+  countdown_s!: number;
+
+  @ApiProperty({ example: 1500 })
+  unlock_hold_ms!: number;
 }
 
 export class ActivityDetailDto {
@@ -59,6 +176,45 @@ export class ActivityDetailDto {
     description: 'Signed GET URL for raw gzipped track (runs only when track_ref exists)',
   })
   route_url!: string | null;
+
+  @ApiPropertyOptional({ example: 'Morning Run', nullable: true })
+  title?: string | null;
+
+  @ApiPropertyOptional({ example: 'Easy recovery pace', nullable: true })
+  note?: string | null;
+
+  @ApiPropertyOptional({ example: 280, nullable: true })
+  best_km_pace?: number | null;
+
+  @ApiPropertyOptional({ example: 3400, nullable: true })
+  steps?: number | null;
+
+  @ApiPropertyOptional({ type: ActivityRoutePreviewDto, nullable: true })
+  route_preview?: ActivityRoutePreviewDto | null;
+
+  @ApiPropertyOptional({ type: ActivityCoinsDto })
+  coins?: ActivityCoinsDto;
+
+  @ApiPropertyOptional({ type: ActivityLevelClearedDto, nullable: true })
+  level_cleared?: ActivityLevelClearedDto | null;
+
+  @ApiPropertyOptional({ example: true })
+  can_share?: boolean;
+
+  @ApiPropertyOptional({ example: null, nullable: true })
+  share_disabled_reason?: string | null;
+
+  @ApiPropertyOptional({ example: false })
+  can_appeal?: boolean;
+
+  @ApiPropertyOptional({ type: ActivityAppealSummaryDto, nullable: true })
+  appeal?: ActivityAppealSummaryDto | null;
+
+  @ApiPropertyOptional({ example: true })
+  can_delete?: boolean;
+
+  @ApiPropertyOptional({ example: true })
+  can_edit?: boolean;
 }
 
 export class ActivityNeedsReviewDto {
@@ -85,6 +241,51 @@ export class ActivityNeedsReviewDto {
 
   @ApiProperty({ example: true })
   coins_held!: true;
+
+  @ApiPropertyOptional({ example: 'Morning Run', nullable: true })
+  title?: string | null;
+
+  @ApiPropertyOptional({ example: null, nullable: true })
+  note?: string | null;
+
+  @ApiPropertyOptional({ example: 293.0, nullable: true })
+  avg_pace_s_per_km?: number | null;
+
+  @ApiPropertyOptional({ example: null, nullable: true })
+  best_km_pace?: number | null;
+
+  @ApiPropertyOptional({ example: 3400, nullable: true })
+  steps?: number | null;
+
+  @ApiPropertyOptional({ type: [ActivitySplitDto] })
+  splits?: ActivitySplitDto[];
+
+  @ApiPropertyOptional({ type: ActivityRoutePreviewDto, nullable: true })
+  route_preview?: ActivityRoutePreviewDto | null;
+
+  @ApiPropertyOptional({ type: ActivityCoinsDto })
+  coins?: ActivityCoinsDto;
+
+  @ApiPropertyOptional({ type: ActivityLevelClearedDto, nullable: true })
+  level_cleared?: ActivityLevelClearedDto | null;
+
+  @ApiPropertyOptional({ example: false })
+  can_share?: boolean;
+
+  @ApiPropertyOptional({ example: 'pending_review', nullable: true })
+  share_disabled_reason?: string | null;
+
+  @ApiPropertyOptional({ example: true })
+  can_appeal?: boolean;
+
+  @ApiPropertyOptional({ type: ActivityAppealSummaryDto, nullable: true })
+  appeal?: ActivityAppealSummaryDto | null;
+
+  @ApiPropertyOptional({ example: true })
+  can_delete?: boolean;
+
+  @ApiPropertyOptional({ example: true })
+  can_edit?: boolean;
 }
 
 export class ActivityListItemDto {

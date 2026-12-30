@@ -1,5 +1,5 @@
 import { Readable } from 'stream';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ActivityStatus, ActivityType } from '@prisma/client';
 import { AppConfig } from '../../common/config/app.config';
 import { CurrentSubject } from '../../common/decorators/current-subject.decorator';
@@ -14,14 +14,18 @@ import {
   OBJECT_CLEANUP_REPOSITORY,
   ObjectCleanupRepository,
 } from '../../repositories/object-cleanup.repository.interface';
+import { buildNormalizedRoutePreview } from '../../domain/polyline/route-preview';
 import { TRACK_STORAGE, TrackStorage } from '../tracks/track-storage.interface';
+import { ActivityConfigService, DEFAULT_ACTIVITY_TRACKING_CONFIG } from './activity-config.service';
 import { decodeCursor, encodeCursor } from './cursor';
 import {
+  ActivityConfigResponseDto,
   ActivityDetailDto,
   ActivityListResponseDto,
   ActivityNeedsReviewDto,
   ActivitySummaryDto,
   InternalActivityDetailDto,
+  UpdateActivityDto,
 } from './dto/activity-read.dto';
 
 export interface ListActivitiesFilterInput {
@@ -46,7 +50,93 @@ export class ActivityQueryService {
     @Inject(TRACK_STORAGE) private readonly trackStorage: TrackStorage,
     private readonly txHelper: TransactionHelper,
     private readonly config: AppConfig,
+    @Optional() private readonly activityConfigService?: ActivityConfigService,
   ) {}
+
+  async getConfig(): Promise<ActivityConfigResponseDto> {
+    const cfg = this.activityConfigService
+      ? await this.activityConfigService.getConfig()
+      : DEFAULT_ACTIVITY_TRACKING_CONFIG;
+    return {
+      walk: cfg.walk as unknown as Record<string, unknown>,
+      run: cfg.run as unknown as Record<string, unknown>,
+      treadmill: cfg.treadmill as unknown as Record<string, unknown>,
+      gps: cfg.gps as unknown as Record<string, unknown>,
+      battery: cfg.battery as unknown as Record<string, unknown>,
+      countdown_s: cfg.countdown_s,
+      unlock_hold_ms: cfg.unlock_hold_ms,
+    };
+  }
+
+  async updateMetadata(
+    id: string,
+    subject: CurrentSubject,
+    dto: UpdateActivityDto,
+  ): Promise<ActivityDetailDto | ActivityNeedsReviewDto> {
+    if (subject.sub_type !== 'user') {
+      throw AppException.accountRequired();
+    }
+
+    const existing = await this.activityRepo.findById(id, false);
+    if (!existing || existing.owner_id !== subject.sub) {
+      throw AppException.notFound('Activity');
+    }
+
+    if (existing.status === 'rejected') {
+      throw AppException.validationFailed('Rejected activities cannot be edited.', [
+        {
+          field: 'title',
+          rule: 'ACTIVITY_REJECTED',
+          message: 'Rejected activities cannot be edited.',
+        },
+      ]);
+    }
+
+    const title = typeof dto.title === 'string' ? dto.title.trim() : '';
+    if (title.length < 1 || title.length > 80) {
+      throw AppException.validationFailed('title must be between 1 and 80 characters.', [
+        {
+          field: 'title',
+          rule: 'INVALID_TITLE',
+          message: 'title must be between 1 and 80 characters.',
+        },
+      ]);
+    }
+
+    let note: string | null = null;
+    if (dto.note !== undefined && dto.note !== null) {
+      if (typeof dto.note !== 'string') {
+        throw AppException.validationFailed('note must be a string.', [
+          { field: 'note', rule: 'INVALID_NOTE', message: 'note must be a string.' },
+        ]);
+      }
+      const trimmedNote = dto.note.trim();
+      if (trimmedNote.length > 280) {
+        throw AppException.validationFailed('note must be at most 280 characters.', [
+          {
+            field: 'note',
+            rule: 'INVALID_NOTE',
+            message: 'note must be at most 280 characters.',
+          },
+        ]);
+      }
+      note = trimmedNote.length > 0 ? trimmedNote : null;
+    }
+
+    if (!this.activityRepo.updateMetadata) {
+      throw AppException.internal('Activity metadata update is not configured.');
+    }
+
+    const updated = await this.activityRepo.updateMetadata(id, subject.sub, { title, note });
+    if (!updated) {
+      throw AppException.notFound('Activity');
+    }
+
+    if (updated.status === 'needs_review') {
+      return this.mapNeedsReviewDetail(updated);
+    }
+    return this.mapPublicDetail(updated);
+  }
 
   async getById(
     id: string,
@@ -58,16 +148,7 @@ export class ActivityQueryService {
     }
 
     if (activity.status === 'needs_review') {
-      return {
-        id: activity.id,
-        type: activity.activity_type,
-        status: 'needs_review',
-        started_at: activity.started_at.toISOString(),
-        distance_m: activity.distance_m,
-        duration_s: activity.duration_s,
-        appeal_available: true,
-        coins_held: true,
-      };
+      return this.mapNeedsReviewDetail(activity);
     }
 
     return this.mapPublicDetail(activity);
@@ -178,10 +259,42 @@ export class ActivityQueryService {
       }
     }
 
+    const deletedAt = new Date();
+    const outboxEventId = `ev_${id}_deleted`;
+    const deletedEnvelope = {
+      event_id: outboxEventId,
+      type: 'activity.deleted',
+      version: 1,
+      occurred_at: deletedAt.toISOString(),
+      producer: 'activity-service',
+      trace_id: '',
+      payload: {
+        activity_id: existing.id,
+        owner_id: existing.owner_id,
+        owner_type: existing.owner_type,
+        type: existing.activity_type,
+        previous_status: existing.status,
+        started_at: existing.started_at.toISOString(),
+        deleted_at: deletedAt.toISOString(),
+      },
+    };
+
     await this.txHelper.runInTransaction(async (tx) => {
       await this.activityRepo.softDelete(id, subject.sub, tx);
       if (trackKey && storageDeleteError !== null) {
         await this.cleanupRepo.enqueue(trackKey, storageDeleteError, tx);
+      }
+      if (typeof tx?.$executeRaw === 'function') {
+        await tx.$executeRaw`
+          INSERT INTO "outbox" ("id", "event_type", "routing_key", "payload")
+          VALUES (
+            ${outboxEventId},
+            ${'activity.deleted'},
+            ${'activity.deleted'},
+            ${JSON.stringify(deletedEnvelope)}::jsonb
+          )
+          ON CONFLICT ("id") DO NOTHING
+        `;
       }
     });
   }
@@ -236,11 +349,63 @@ export class ActivityQueryService {
     return this.trackStorage.getStream(activity.track_ref);
   }
 
+  private mapNeedsReviewDetail(activity: ActivityWithDetails): ActivityNeedsReviewDto {
+    const isRun = activity.activity_type === 'run';
+    const rawSplits = isRun ? activity.splits : [];
+    const fastest =
+      rawSplits.length > 0 ? Math.min(...rawSplits.map((s) => s.split_s).filter((s) => s > 0)) : 0;
+    const splits = rawSplits.map((s) => ({
+      km: s.km_index,
+      seconds: s.split_s,
+      pace_s: s.split_s,
+      relative_pct: fastest > 0 ? Math.round((fastest / Math.max(1, s.split_s)) * 100) : 100,
+    }));
+
+    return {
+      id: activity.id,
+      type: activity.activity_type,
+      status: 'needs_review',
+      started_at: activity.started_at.toISOString(),
+      distance_m: activity.distance_m,
+      duration_s: activity.duration_s,
+      appeal_available: true,
+      coins_held: true,
+      title: activity.title ?? null,
+      note: activity.note ?? null,
+      avg_pace_s_per_km: activity.avg_pace_s_per_km,
+      best_km_pace: fastest > 0 ? fastest : null,
+      steps: activity.steps ?? null,
+      splits,
+      route_preview:
+        activity.activity_type === 'treadmill'
+          ? null
+          : buildNormalizedRoutePreview(activity.route_polyline),
+      coins: {
+        amount: Math.max(0, activity.outcome?.coins_awarded ?? activity.estimated_coins ?? 0),
+        status: 'held',
+      },
+      level_cleared: null,
+      can_share: false,
+      share_disabled_reason: 'pending_review',
+      can_appeal: true,
+      appeal: null,
+      can_delete: true,
+      can_edit: true,
+    };
+  }
+
   private async mapPublicDetail(activity: ActivityWithDetails): Promise<ActivityDetailDto> {
     const isRun = activity.activity_type === 'run';
-    const splits = isRun
-      ? activity.splits.map((s) => ({ km: s.km_index, seconds: s.split_s }))
-      : [];
+    const isTreadmill = activity.activity_type === 'treadmill';
+    const rawSplits = isRun ? activity.splits : [];
+    const fastest =
+      rawSplits.length > 0 ? Math.min(...rawSplits.map((s) => s.split_s).filter((s) => s > 0)) : 0;
+    const splits = rawSplits.map((s) => ({
+      km: s.km_index,
+      seconds: s.split_s,
+      pace_s: s.split_s,
+      relative_pct: fastest > 0 ? Math.round((fastest / Math.max(1, s.split_s)) * 100) : 100,
+    }));
 
     let bestKmS: number | null = null;
     if (isRun && splits.length > 0) {
@@ -263,6 +428,40 @@ export class ActivityQueryService {
           }
         : null;
 
+    const levelCleared =
+      activity.outcome?.level_cleared && activity.outcome.new_level !== null
+        ? {
+            level_order: activity.outcome.new_level,
+            next_level_order: activity.outcome.new_level + 1,
+            bonus_coins: 0,
+          }
+        : null;
+
+    const coinsStatus: 'held' | 'released' | 'none' =
+      activity.status === 'verified'
+        ? (activity.outcome?.coins_awarded ?? 0) > 0
+          ? 'released'
+          : 'none'
+        : activity.status === 'pending'
+          ? (activity.estimated_coins ?? 0) > 0
+            ? 'held'
+            : 'none'
+          : 'none';
+
+    const coinsAmount =
+      activity.status === 'verified'
+        ? Math.max(0, activity.outcome?.coins_awarded ?? 0)
+        : activity.status === 'pending'
+          ? Math.max(0, activity.estimated_coins ?? 0)
+          : 0;
+
+    const canShare = activity.status === 'verified';
+    const shareDisabledReason = canShare
+      ? null
+      : activity.status === 'rejected'
+        ? 'rejected'
+        : 'not_verified';
+
     return {
       id: activity.id,
       type: activity.activity_type,
@@ -276,6 +475,22 @@ export class ActivityQueryService {
       coins_awarded: activity.outcome?.coins_awarded ?? null,
       level_result: levelResult,
       route_url: routeUrl,
+      title: activity.title ?? null,
+      note: activity.note ?? null,
+      best_km_pace: bestKmS,
+      steps: activity.steps ?? null,
+      route_preview: isTreadmill ? null : buildNormalizedRoutePreview(activity.route_polyline),
+      coins: {
+        amount: coinsAmount,
+        status: coinsStatus,
+      },
+      level_cleared: levelCleared,
+      can_share: canShare,
+      share_disabled_reason: shareDisabledReason,
+      can_appeal: false,
+      appeal: null,
+      can_delete: true,
+      can_edit: activity.status !== 'rejected',
     };
   }
 }

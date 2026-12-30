@@ -646,6 +646,120 @@ export class ProgressionService {
     };
   }
 
+  /**
+   * Reverts user_stats counts/records and the rating delta applied by a deleted run or walk,
+   * removing the original `rating_events` row (`source: 'activity'`, `ref_id: activity_id`) so
+   * `rating_events_source_check` stays intact and redelivery is strictly idempotent.
+   * Level records are intentionally left unchanged, matching the appeal-upheld path.
+   */
+  async revokeActivityStatsAndRatingInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      activity_id: string;
+      user_id: string;
+      type: ActivityType;
+      distance_m?: number;
+    },
+    now = new Date(),
+  ): Promise<{
+    reverted: boolean;
+    rating_after: number | null;
+    mode_count_after: number | null;
+  }> {
+    if (input.type !== 'run' && input.type !== 'walk') {
+      return { reverted: false, rating_after: null, mode_count_after: null };
+    }
+    if (!tx.ratingEvent?.findUnique || !tx.userStats?.findUnique) {
+      return { reverted: false, rating_after: null, mode_count_after: null };
+    }
+
+    const originalEvent = await tx.ratingEvent.findUnique({
+      where: {
+        user_id_type_source_ref_id: {
+          user_id: input.user_id,
+          type: input.type,
+          source: 'activity',
+          ref_id: input.activity_id,
+        },
+      },
+    });
+    if (!originalEvent) {
+      return { reverted: false, rating_after: null, mode_count_after: null };
+    }
+
+    const snapshot = this.configCache.getSnapshot();
+    const userId = input.user_id;
+    const mode: RatingType = input.type;
+
+    // 1. Update user_stats (decrement mode count & distance; clear records owned by this activity)
+    await this.ensureAndLockUserStats(tx, userId);
+    const currentStats = await tx.userStats.findUniqueOrThrow({ where: { user_id: userId } });
+    const nextRuns = mode === 'run' ? Math.max(0, currentStats.runs - 1) : currentStats.runs;
+    const nextWalks = mode === 'walk' ? Math.max(0, currentStats.walks - 1) : currentStats.walks;
+    const modeCountAfter = mode === 'run' ? nextRuns : nextWalks;
+    const distKm =
+      typeof input.distance_m === 'number' &&
+      Number.isFinite(input.distance_m) &&
+      input.distance_m > 0
+        ? input.distance_m / 1000
+        : 0;
+    const nextTotalKm =
+      nextRuns === 0 && nextWalks === 0 ? 0 : Math.max(0, currentStats.total_km - distKm);
+
+    await tx.userStats.update({
+      where: { user_id: userId },
+      data: {
+        runs: nextRuns,
+        walks: nextWalks,
+        total_km: nextTotalKm,
+        ...(nextRuns === 0 ? { longest_run_m: 0 } : {}),
+        ...(currentStats.best_km_activity_id === input.activity_id
+          ? { best_km_s: null, best_km_activity_id: null }
+          : {}),
+        ...(currentStats.best_10k_activity_id === input.activity_id
+          ? { best_10k_s: null, best_10k_achieved_at: null, best_10k_activity_id: null }
+          : {}),
+        updated_at: now,
+      },
+    });
+
+    // 2. Revert Elo rating (reset to start_rating when no verified activities remain for this mode)
+    const levelsClearedCount = await tx.levelRecord.count({
+      where: { user_id: userId, state: 'cleared' },
+    });
+    const lockedRating = await this.ensureAndLockRating(tx, userId, mode, levelsClearedCount);
+    const nextRating =
+      modeCountAfter === 0
+        ? snapshot.rating.start_rating
+        : Math.max(100, lockedRating.rating - originalEvent.delta);
+
+    const newTier = computeTier({
+      rating: nextRating,
+      levelsClearedCount,
+      type: mode,
+      config: snapshot,
+    });
+
+    await tx.rating.update({
+      where: { user_id_type: { user_id: userId, type: mode } },
+      data: {
+        rating: nextRating,
+        tier: newTier,
+        config_version: snapshot.version,
+        updated_at: now,
+      },
+    });
+
+    // Delete original rating event so rating_events_source_check is respected and replays are no-ops
+    await tx.ratingEvent.delete({ where: { id: originalEvent.id } });
+
+    return {
+      reverted: true,
+      rating_after: nextRating,
+      mode_count_after: modeCountAfter,
+    };
+  }
+
   async applyStreakFreeze(
     userId: string,
     dateStr: string,

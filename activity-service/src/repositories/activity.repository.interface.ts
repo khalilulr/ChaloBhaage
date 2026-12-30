@@ -123,6 +123,20 @@ export interface ActivityRepository {
 
   softDelete(id: string, ownerId: string, tx?: Prisma.TransactionClient): Promise<boolean>;
 
+  updateMetadata?(
+    id: string,
+    ownerId: string,
+    data: { title: string; note: string | null },
+    tx?: Prisma.TransactionClient,
+  ): Promise<ActivityWithDetails | null>;
+
+  sumTreadmillCoinsForDay?(
+    ownerId: string,
+    dayStart: Date,
+    dayEnd: Date,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number>;
+
   applyStatusEvent(
     input: ApplyStatusEventInput,
     tx?: Prisma.TransactionClient,

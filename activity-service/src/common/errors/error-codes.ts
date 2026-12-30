@@ -19,6 +19,10 @@ export const ErrorCode = {
   UNSUPPORTED_MEDIA: 'UNSUPPORTED_MEDIA',
   // ── 422 ──────────────────────────────────────────────────────────────────
   VALIDATION_FAILED: 'VALIDATION_FAILED',
+  PACE_OUT_OF_RANGE: 'PACE_OUT_OF_RANGE',
+  DISTANCE_TOO_LONG: 'DISTANCE_TOO_LONG',
+  DURATION_TOO_LONG: 'DURATION_TOO_LONG',
+  DAILY_CAP_REACHED: 'DAILY_CAP_REACHED',
   // ── 429 ──────────────────────────────────────────────────────────────────
   RATE_LIMITED: 'RATE_LIMITED',
   // ── 500 ──────────────────────────────────────────────────────────────────
