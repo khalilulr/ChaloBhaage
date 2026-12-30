@@ -840,6 +840,22 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         },
       });
 
+      // Duplicate appeal.resolved (overturned) with same or different event_id stays verified cleanly
+      await handler.handleEnvelope('appeal.resolved', {
+        event_id: 'ev_appeal_ovt_int_1_dup',
+        type: 'appeal.resolved',
+        version: 1,
+        occurred_at: '2026-12-10T11:05:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_app_ovt_1_dup',
+        payload: {
+          appeal_id: 'ap_int_1',
+          activity_id: 'a_rej_appeal',
+          user_id: 'u_rej_appeal',
+          outcome: 'overturned',
+        },
+      });
+
       const afterAppeal = await prisma.activity.findUnique({ where: { id: 'a_rej_appeal' } });
       expect(afterAppeal?.status).toBe('verified');
     });
