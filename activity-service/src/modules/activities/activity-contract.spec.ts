@@ -118,7 +118,7 @@ describe('activity.submitted & GET /internal/activities/:id contract alignment',
     expect(result.status).toBe('created');
     expect(capturedCreate).toBeDefined();
 
-    const envelope = capturedCreate!.outbox.payload as Record<string, unknown>;
+    const envelope = capturedCreate!.outbox!.payload as Record<string, unknown>;
     const payload = envelope.payload as Record<string, unknown>;
 
     const ajv = new Ajv({ allErrors: true, strict: false });
@@ -192,7 +192,7 @@ describe('activity.submitted & GET /internal/activities/:id contract alignment',
     });
 
     expect(result.status).toBe('created');
-    const envelope = capturedCreate!.outbox.payload as Record<string, unknown>;
+    const envelope = capturedCreate!.outbox!.payload as Record<string, unknown>;
     const payload = envelope.payload as Record<string, unknown>;
 
     const ajv = new Ajv({ allErrors: true, strict: false });

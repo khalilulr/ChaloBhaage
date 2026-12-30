@@ -456,6 +456,18 @@ export const ROUTE_TABLE: readonly RouteEntry[] = [
     timeoutMs: DEFAULT_TIMEOUT_MS,
   },
   {
+    id: 'room-paths',
+    protocol: 'http',
+    methods: ['GET'],
+    pattern: '/v1/rooms/{id}/paths',
+    upstream: 'room',
+    upstreamPort: 3006,
+    auth: 'token',
+    rateLimit: defaultUserLimit('room-paths'),
+    maxBodyBytes: DEFAULT_MAX_BODY_BYTES,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  },
+  {
     id: 'room-other',
     protocol: 'http',
     methods: ['*'],

@@ -29,4 +29,52 @@ All lobby/lifecycle events include a monotonically increasing per-room integer `
 7. **`room.countdown` (and `countdown`)**: `{ type: "room.countdown", room_id, version, start_at_ms, server_now_ms, seconds, go_at, live_positions_mode }`
 8. **`room.started`**: `{ type: "room.started", room_id, version, status: "live", live_positions_mode, start_at_ms, server_now_ms }`
 9. **`room.closed`**: `{ type: "room.closed", room_id, version, reason, server_now_ms }` (`reason`: `"empty"` | `"idle_timeout"`).
-10. **Live Race Frames**: client `{ type: "progress", distance_m, t, lat?, lng?, points? }` -> server `progress_ack`, `progress_rejected` (`SPEED_JUMP`), `standings` (live mode only, no coordinates), `member_state` (`active` / `left`), `finished`.
+10. **Live Race Frames & REST Paths**:
+    - Client sends `{ "type": "progress", "distance_m": 1200, "t": 1735..., "lat"?: ..., "lng"?: ..., "points"?: [...] }`.
+    - Server replies with `progress_ack` (`{ type: "progress_ack", room_id, member_id, distance_m, accepted, server_time, version, server_now_ms }`) or `progress_rejected` (`SPEED_JUMP`).
+    - **`standings` (`live_mode = "live"` only)**: personalized per connected runner on fanout and subscribe:
+      ```json
+      {
+        "type": "standings",
+        "room_id": "rm_01J...",
+        "version": 12,
+        "server_time": "2026-12-10T10:05:00.000Z",
+        "server_now_ms": 1765361100000,
+        "race": { "type": "distance", "target": 5, "unit": "km", "status": "live" },
+        "me_runner_id": "mb_01",
+        "runners": [
+          {
+            "runner_id": "mb_02",
+            "display_name": "Meera",
+            "initial": "M",
+            "color_key": "teal",
+            "rank": 1,
+            "progress_pct": 64.2,
+            "distance_m": 3210,
+            "gap_to_me_m": 210,
+            "status": "active",
+            "finished_at_ms": null
+          },
+          {
+            "runner_id": "mb_01",
+            "display_name": "Aarav",
+            "initial": "A",
+            "color_key": "crimson",
+            "rank": 2,
+            "progress_pct": 60,
+            "distance_m": 3000,
+            "gap_to_me_m": 0,
+            "status": "active",
+            "finished_at_ms": null
+          }
+        ],
+        "standings": [{ "member_id": "mb_02", "name": "Meera", "color": "#2A9D8F", "distance_m": 3210, "fraction": 0.642, "finish_s": null, "left_early": false }]
+      }
+      ```
+      - `gap_to_me_m` is signed (`runner.distance_m - me.distance_m`): positive means ahead of `me`, negative means behind `me`, `0` for `me`.
+      - For `timed` races, `progress_pct` is elapsed-time based (`0..100`) and `rank` is ordered by `distance_m` DESC.
+      - Runner `status`: `"active" | "disconnected" | "left" | "finished"`.
+    - **`results_only` mode**: other runners' positions are never broadcast (`standings` is omitted). The server sends an enriched `progress_ack` containing only the caller's own `progress_pct`, `distance_m`, `me_runner_id`, `runners: []`, `live_positions_mode: "results_only"`, and `mode_notice`.
+    - **`member_state`**: `{ type: "member_state", room_id, member_id, state: "active" | "left", distance_m, server_time }`
+    - **`race.ended`**: `{ type: "race.ended", room_id, version, reason: "all_finished" | "all_left" | "timeout", finished_at, server_now_ms }` emitted before `finished` when the race closes.
+    - **Pro Live Map REST & WS**: `GET /v1/rooms/{id}/paths` (proxied through `api-gateway`, rate-limited, downsampled per runner to `paths_max_points` and gated by `403 PRO_REQUIRED` / `403 NOT_AVAILABLE`) complements `ws://<host>:3000/rooms/{id}/paths?token=<jwt>`.

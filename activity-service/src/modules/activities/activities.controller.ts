@@ -201,7 +201,7 @@ export class ActivitiesController {
   @ApiQuery({
     name: 'status',
     required: false,
-    enum: ['pending', 'verified', 'needs_review', 'rejected'],
+    enum: ['pending', 'verified', 'needs_review', 'rejected', 'left'],
   })
   @ApiQuery({ name: 'from', required: false, schema: { type: 'string', format: 'date-time' } })
   @ApiQuery({ name: 'to', required: false, schema: { type: 'string', format: 'date-time' } })

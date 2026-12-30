@@ -213,7 +213,8 @@
                 "pending",
                 "verified",
                 "needs_review",
-                "rejected"
+                "rejected",
+                "left"
               ],
               "type": "string"
             }
@@ -532,7 +533,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "verified"
           },
@@ -803,7 +805,8 @@
             "enum": [
               "pending",
               "verified",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "pending"
           },
@@ -890,7 +893,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "verified"
           },
@@ -933,6 +937,109 @@
           "items",
           "next_cursor",
           "has_more"
+        ]
+      },
+      "SaveRoomPartialActivityDto": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "example": "u_01JDP9..."
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "user"
+            ],
+            "example": "user"
+          },
+          "client_run_id": {
+            "type": "string",
+            "example": "room-leave-r_01-m_01"
+          },
+          "room_id": {
+            "type": "string",
+            "example": "r_01J..."
+          },
+          "activity_type": {
+            "type": "string",
+            "enum": [
+              "run",
+              "walk"
+            ],
+            "example": "run"
+          },
+          "started_at": {
+            "type": "string",
+            "example": "2026-12-02T05:00:00.000Z",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": "string",
+            "example": "2026-12-02T05:10:00.000Z",
+            "format": "date-time"
+          },
+          "duration_s": {
+            "type": "number",
+            "example": 600,
+            "minimum": 0
+          },
+          "distance_m": {
+            "type": "number",
+            "example": 1850.5,
+            "minimum": 0
+          },
+          "track": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackPointDto"
+            }
+          }
+        },
+        "required": [
+          "owner_id",
+          "client_run_id",
+          "room_id",
+          "started_at",
+          "ended_at",
+          "duration_s",
+          "distance_m"
+        ]
+      },
+      "SaveRoomPartialActivityResponseDto": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "example": "a_01JDP9X8T3M4K7V6Q2W5N1Z8YR"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "left"
+            ],
+            "example": "left"
+          },
+          "distance_m": {
+            "type": "number",
+            "example": 1850.5
+          },
+          "duration_s": {
+            "type": "number",
+            "example": 600
+          },
+          "replayed": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "activity_id",
+          "status",
+          "distance_m",
+          "duration_s",
+          "replayed"
         ]
       },
       "InternalDeviceDto": {
@@ -993,7 +1100,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "pending"
           },

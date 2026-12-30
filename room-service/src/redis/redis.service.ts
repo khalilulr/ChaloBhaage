@@ -82,12 +82,26 @@ export function roomPathKey(roomId: string, memberId: string): string {
   return `room:${roomId}:paths:${memberId}`;
 }
 
+export function roomWsVersionKey(roomId: string): string {
+  return `room:${roomId}:ws_version`;
+}
+
+const NEXT_VERSION_LUA = `
+local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
+local fl = tonumber(ARGV[1])
+if cur < fl then cur = fl end
+local nxt = cur + 1
+redis.call('SET', KEYS[1], nxt, 'EX', tonumber(ARGV[2]))
+return nxt
+`;
+
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private client: Redis | null = null;
   private subscriber: Redis | null = null;
   private readonly fanoutListeners = new Set<(event: RoomFanoutEvent) => void>();
+  private readonly localWsVersions = new Map<string, number>();
 
   constructor(private readonly config: AppConfig) {}
 
@@ -283,6 +297,34 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return items.map((item) => JSON.parse(item) as RedisPathPoint);
   }
 
+  async nextWsVersion(
+    roomId: string,
+    floorVersion = 0,
+    ttlSeconds = ROOM_REDIS_FINISH_TTL_S,
+  ): Promise<number> {
+    if (!this.client) {
+      const prev = this.localWsVersions.get(roomId) ?? 0;
+      const next = Math.max(prev, floorVersion) + 1;
+      this.localWsVersions.set(roomId, next);
+      return next;
+    }
+    try {
+      const res = await this.client.eval(
+        NEXT_VERSION_LUA,
+        1,
+        roomWsVersionKey(roomId),
+        String(floorVersion),
+        String(ttlSeconds),
+      );
+      return Number(res);
+    } catch {
+      const prev = this.localWsVersions.get(roomId) ?? 0;
+      const next = Math.max(prev, floorVersion) + 1;
+      this.localWsVersions.set(roomId, next);
+      return next;
+    }
+  }
+
   async expireRoomKeysAfterFinish(
     roomId: string,
     memberIds: string[],
@@ -293,6 +335,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       roomStateKey(roomId),
       roomProgressKey(roomId),
       roomPresenceKey(roomId),
+      roomWsVersionKey(roomId),
       ...memberIds.map((id) => roomPathKey(roomId, id)),
     ];
     const pipeline = this.client.pipeline();

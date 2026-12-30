@@ -2,7 +2,7 @@
 export type ActivityType = 'run' | 'walk' | 'treadmill';
 
 /** Verification lifecycle states. */
-export type ActivityStatus = 'pending' | 'verified' | 'needs_review' | 'rejected';
+export type ActivityStatus = 'pending' | 'verified' | 'needs_review' | 'rejected' | 'left';
 
 /** Single GPS track sample submitted by the client. */
 export interface TrackPoint {

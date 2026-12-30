@@ -34,7 +34,7 @@ export interface ListActivitiesFilterInput {
 }
 
 const VALID_TYPES = new Set<string>(['run', 'walk', 'treadmill']);
-const VALID_STATUSES = new Set<string>(['pending', 'verified', 'needs_review', 'rejected']);
+const VALID_STATUSES = new Set<string>(['pending', 'verified', 'needs_review', 'rejected', 'left']);
 
 @Injectable()
 export class ActivityQueryService {

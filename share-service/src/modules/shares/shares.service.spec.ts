@@ -176,6 +176,19 @@ describe('SharesService (unit)', () => {
       service.createShare(userSubject, { kind: 'run', ref_id: 'a_pending', include: ['route'] }),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_SHAREABLE });
 
+    activityClient.getActivity.mockResolvedValueOnce({
+      id: 'a_left',
+      owner_id: 'u_owner',
+      owner_type: 'user',
+      type: 'run',
+      status: 'left',
+      started_at: '2026-12-10T05:00:00.000Z',
+      duration_s: 420,
+    });
+    await expect(
+      service.createShare(userSubject, { kind: 'run', ref_id: 'a_left', include: ['route'] }),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_SHAREABLE });
+
     expect(store.size).toBe(0);
     expect(rows.size).toBe(0);
   });

@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -13,6 +14,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import { RoomMode } from '../../../domain';
 
@@ -113,11 +115,12 @@ export class UpdateRoomDto {
 }
 
 export class FinishRoomDto {
-  @ApiProperty({ minLength: 1, maxLength: 128, example: 'act_01J...' })
+  @ApiPropertyOptional({ minLength: 1, maxLength: 128, example: 'act_01J...', nullable: true })
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(128)
-  activity_id!: string;
+  activity_id?: string | null;
 
   @ApiProperty({ minimum: 0, example: 5000 })
   @IsNumber()
@@ -128,6 +131,28 @@ export class FinishRoomDto {
   @IsNumber()
   @Min(0)
   duration_s!: number;
+}
+
+export class LeaveRoomDto {
+  @ApiPropertyOptional({
+    minimum: 0,
+    example: 1850,
+    description: 'Distance covered so far in metres when leaving a live race early',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  distance_m?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    example: 610,
+    description: 'Elapsed duration in seconds when leaving a live race early',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  duration_s?: number;
 }
 
 export class LookupRoomQueryDto {
@@ -148,21 +173,41 @@ export class RecentRoomsQueryDto {
   limit?: number;
 }
 
+export class AdminRoomRaceTypeConfigDto {
+  @ApiProperty({ enum: ['distance', 'timed'] })
+  @IsIn(['distance', 'timed'])
+  type!: 'distance' | 'timed';
+
+  @ApiProperty({ enum: ['km', 'min'] })
+  @IsIn(['km', 'min'])
+  unit!: 'km' | 'min';
+
+  @ApiProperty({ type: [Number] })
+  @IsArray()
+  @IsNumber({}, { each: true })
+  presets!: number[];
+
+  @ApiProperty()
+  @IsObject()
+  custom!: { min: number; max: number; step: number; default: number };
+
+  @ApiProperty()
+  @IsNumber()
+  default_target!: number;
+}
+
 export class AdminUpdateRoomConfigDto {
   @ApiPropertyOptional({ example: { min: 2, max: 20, default: 6 } })
   @IsOptional()
   @IsObject()
   slots?: { min: number; max: number; default: number };
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ type: [AdminRoomRaceTypeConfigDto] })
   @IsOptional()
-  race_types?: Array<{
-    type: 'distance' | 'timed';
-    unit: 'km' | 'min';
-    presets: number[];
-    custom: { min: number; max: number; step: number; default: number };
-    default_target: number;
-  }>;
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AdminRoomRaceTypeConfigDto)
+  race_types?: AdminRoomRaceTypeConfigDto[];
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -223,4 +268,25 @@ export class AdminUpdateRoomConfigDto {
   @Min(1)
   @Max(365)
   finished_retention_days?: number;
+
+  @ApiPropertyOptional({ minimum: 30, maximum: 86400, example: 14400 })
+  @IsOptional()
+  @IsInt()
+  @Min(30)
+  @Max(86400)
+  race_timeout_s?: number;
+
+  @ApiPropertyOptional({ minimum: 10, maximum: 5000, example: 500 })
+  @IsOptional()
+  @IsInt()
+  @Min(10)
+  @Max(5000)
+  paths_max_points?: number;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 600, example: 60 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(600)
+  paths_rate_limit_per_min?: number;
 }

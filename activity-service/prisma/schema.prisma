@@ -27,6 +27,7 @@ enum ActivityStatus {
   verified      // verification-service approved
   needs_review  // flagged; waiting for human or re-verification
   rejected      // permanently rejected (terminal)
+  left          // partial activity saved when leaving a live race early
 }
 
 enum OwnerType {

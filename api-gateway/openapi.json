@@ -61,7 +61,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "verified",
             "type": "string"
@@ -122,7 +123,8 @@
               "pending",
               "verified",
               "needs_review",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "verified",
             "type": "string"
@@ -582,7 +584,8 @@
             "example": "act_01J...",
             "maxLength": 128,
             "minLength": 1,
-            "type": "string"
+            "nullable": true,
+            "type": "object"
           },
           "distance_m": {
             "example": 5000,
@@ -596,7 +599,6 @@
           }
         },
         "required": [
-          "activity_id",
           "distance_m",
           "duration_s"
         ],
@@ -642,6 +644,23 @@
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LeaveRoomDto": {
+        "properties": {
+          "distance_m": {
+            "description": "Distance covered so far in metres when leaving a live race early",
+            "example": 1850,
+            "minimum": 0,
+            "type": "number"
+          },
+          "duration_s": {
+            "description": "Elapsed duration in seconds when leaving a live race early",
+            "example": 610,
+            "minimum": 0,
+            "type": "number"
           }
         },
         "type": "object"
@@ -1145,7 +1164,8 @@
             "enum": [
               "pending",
               "verified",
-              "rejected"
+              "rejected",
+              "left"
             ],
             "example": "pending",
             "type": "string"
@@ -1457,7 +1477,8 @@
                 "pending",
                 "verified",
                 "needs_review",
-                "rejected"
+                "rejected",
+                "left"
               ],
               "type": "string"
             }
@@ -3383,8 +3404,24 @@
           },
           {
             "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
             "name": "x-trace-id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -3402,10 +3439,10 @@
         },
         "responses": {
           "200": {
-            "description": "Member finish recorded"
+            "description": "Member finish recorded with status (saving|finished), activity_id, results_ready"
           },
           "409": {
-            "description": "ROOM_LOCKED if race has not started"
+            "description": "ROOM_LOCKED or IDEMPOTENCY_CONFLICT"
           }
         },
         "security": [
@@ -3413,7 +3450,7 @@
             "bearer": []
           }
         ],
-        "summary": "Record member finish and finalize room when all finished or left",
+        "summary": "Record member finish (idempotent) and finalize room when ready",
         "tags": [
           "Room"
         ]
@@ -3432,9 +3469,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveRoomDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "Left room"
+            "description": "Left room (includes activity_id, partial_save_status, and retryable partial_save_error if partial save failed during a live race)"
           }
         },
         "security": [
@@ -3442,7 +3489,7 @@
             "bearer": []
           }
         ],
-        "summary": "Leave a room (idempotent; transfers host or closes empty lobby)",
+        "summary": "Leave a room (idempotent; transfers host/closes empty lobby, or saves partial activity during live race)",
         "tags": [
           "Room"
         ]
@@ -3486,6 +3533,44 @@
           }
         ],
         "summary": "Remove a member in lobby (host only, not self; legacy alias)",
+        "tags": [
+          "Room"
+        ]
+      }
+    },
+    "/v1/rooms/{id}/paths": {
+      "get": {
+        "operationId": "room_RoomsController_getPaths",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Downsampled runner paths"
+          },
+          "403": {
+            "description": "PRO_REQUIRED (non-Pro), NOT_AVAILABLE (results_only room), or FORBIDDEN (non-member)"
+          },
+          "404": {
+            "description": "Room not found"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get downsampled live GPS paths for Pro users in live-mode rooms",
         "tags": [
           "Room"
         ]
@@ -3541,13 +3626,16 @@
         ],
         "responses": {
           "200": {
-            "description": "Ranked room results with WINNER award"
+            "description": "Race results with runners, me (can_share), and podium_ids"
+          },
+          "403": {
+            "description": "FORBIDDEN: Non-members cannot read results"
           },
           "404": {
-            "description": "Room not found or caller is not a member"
+            "description": "Room not found"
           },
           "409": {
-            "description": "ROOM_NOT_FINISHED"
+            "description": "ROOM_NOT_FINISHED (race has not started yet)"
           }
         },
         "security": [
@@ -3555,7 +3643,7 @@
             "bearer": []
           }
         ],
-        "summary": "Get final race results (members only)",
+        "summary": "Get race results (pending while running, ready when finished; members only)",
         "tags": [
           "Room"
         ]

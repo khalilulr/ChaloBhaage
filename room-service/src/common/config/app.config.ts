@@ -147,6 +147,25 @@ export class AppConfig {
     return this.config.getOrThrow<string>('INTERNAL_API_TOKEN');
   }
 
+  get activityUrl(): string | null {
+    const raw =
+      this.config.get<string>('ACTIVITY_URL') ?? this.config.get<string>('ACTIVITY_SERVICE_URL');
+    if (!raw || raw.trim().length === 0) {
+      return null;
+    }
+    return raw.trim().replace(/\/+$/, '');
+  }
+
+  get activityToken(): string {
+    const raw =
+      this.config.get<string>('ACTIVITY_TOKEN') ??
+      this.config.get<string>('ACTIVITY_SERVICE_TOKEN');
+    if (raw && raw.trim().length > 0) {
+      return raw.trim();
+    }
+    return this.internalApiToken;
+  }
+
   get publicBaseUrl(): string {
     return this.config.get<string>('PUBLIC_BASE_URL', 'http://localhost:3000').replace(/\/+$/, '');
   }

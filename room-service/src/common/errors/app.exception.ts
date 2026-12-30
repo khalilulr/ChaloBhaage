@@ -38,6 +38,16 @@ export class AppException extends HttpException {
     return new AppException(ErrorCode.ACCOUNT_REQUIRED, message);
   }
 
+  static proRequired(message = 'Pro subscription is required for live paths.'): AppException {
+    return new AppException(ErrorCode.PRO_REQUIRED, message);
+  }
+
+  static notAvailable(
+    message = 'Live paths are not available in results-only rooms.',
+  ): AppException {
+    return new AppException(ErrorCode.NOT_AVAILABLE, message);
+  }
+
   static notFound(resource = 'Resource'): AppException {
     return new AppException(ErrorCode.NOT_FOUND, `${resource} not found.`);
   }
