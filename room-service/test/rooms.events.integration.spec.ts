@@ -598,4 +598,460 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
     // Also verify tryFinalizeRoom is exported and harmless on finished room
     expect(await roomsService.tryFinalizeRoom(roomId)).toBe(false);
   });
+
+  it('re-ranks on activity.rejected/deleted, restores on appeal overturned, ignores duplicates/stale events, emits room.results_updated, and updates recent/internal results', async () => {
+    const u1Jwt = await signJwt('u_rv_1', 'user', false);
+    const u2Jwt = await signJwt('u_rv_2', 'user', false);
+    const u3Jwt = await signJwt('u_rv_3', 'user', false);
+    const u4Jwt = await signJwt('u_rv_4', 'user', false);
+
+    // Subscribe to outbox-published room.results_updated events over RabbitMQ
+    const conn = await amqp.connect(rmqUrl);
+    const ch = await conn.createConfirmChannel();
+    await ch.assertExchange(OUTBOX_EXCHANGE, 'topic', { durable: true });
+    const captureQ = 'test.room.results_updated.capture';
+    await ch.assertQueue(captureQ, { durable: false });
+    await ch.bindQueue(captureQ, OUTBOX_EXCHANGE, 'room.results_updated');
+    const publishedRoomUpdates: Array<Record<string, unknown>> = [];
+    await ch.consume(captureQ, (msg) => {
+      if (!msg) return;
+      publishedRoomUpdates.push(
+        JSON.parse(msg.content.toString('utf8')) as Record<string, unknown>,
+      );
+      ch.ack(msg);
+    });
+
+    const fanoutPayloads: Array<Record<string, unknown>> = [];
+    const unsubFanout = redisService.onRoomFanout((ev) => {
+      if (ev.payload) {
+        fanoutPayloads.push(ev.payload);
+      }
+    });
+
+    try {
+      const createRes = await request(app.getHttpServer())
+        .post('/v1/rooms')
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .send({ mode: 'distance', target_value: 5000, slots: 4, host_name: 'First' })
+        .expect(201);
+      const roomId = createRes.body.data.room_id as string;
+      const code = createRes.body.data.code as string;
+
+      for (const [jwt, name] of [
+        [u2Jwt, 'Second'],
+        [u3Jwt, 'Third'],
+        [u4Jwt, 'Leaver'],
+      ] as const) {
+        await request(app.getHttpServer())
+          .post(`/v1/rooms/${code}/join`)
+          .set('Authorization', `Bearer ${jwt}`)
+          .send({ name, accepted_notice_version: '1' })
+          .expect(200);
+      }
+
+      await request(app.getHttpServer())
+        .post(`/v1/rooms/${roomId}/start`)
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .expect(200);
+      await prisma.room.update({
+        where: { id: roomId },
+        data: { status: 'live', go_at: new Date(Date.now() - 2_000_000) },
+      });
+
+      // u4 leaves early -> stays left and unaffected
+      await request(app.getHttpServer())
+        .post(`/v1/rooms/${roomId}/leave`)
+        .set('Authorization', `Bearer ${u4Jwt}`)
+        .send({ distance_m: 1200, duration_s: 300 })
+        .expect(200);
+
+      // Seed distinct server-observed finish_s in Redis (m1=1000s, m2=1100s, m3=1100s)
+      const roomMembers = await prisma.member.findMany({ where: { room_id: roomId } });
+      const bySub = new Map(roomMembers.map((m) => [m.subject_id, m.id]));
+      await Promise.all([
+        redisService.setMemberProgress(roomId, bySub.get('u_rv_1')!, {
+          distance_m: 5000,
+          updated_at_ms: Date.now(),
+          finish_s: 1000,
+          rejected_jumps: 0,
+          finished: true,
+        }),
+        redisService.setMemberProgress(roomId, bySub.get('u_rv_2')!, {
+          distance_m: 5000,
+          updated_at_ms: Date.now(),
+          finish_s: 1100,
+          rejected_jumps: 0,
+          finished: true,
+        }),
+        redisService.setMemberProgress(roomId, bySub.get('u_rv_3')!, {
+          distance_m: 5000,
+          updated_at_ms: Date.now(),
+          finish_s: 1100,
+          rejected_jumps: 0,
+          finished: true,
+        }),
+      ]);
+
+      // u1 finishes 1st (1000s), u2 and u3 tie at 2nd (1100s)
+      await request(app.getHttpServer())
+        .post(`/v1/rooms/${roomId}/finish`)
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .send({ activity_id: 'a_rv_1', distance_m: 5000, duration_s: 1000 })
+        .expect(200);
+      await request(app.getHttpServer())
+        .post(`/v1/rooms/${roomId}/finish`)
+        .set('Authorization', `Bearer ${u2Jwt}`)
+        .send({ activity_id: 'a_rv_2', distance_m: 5000, duration_s: 1100 })
+        .expect(200);
+      await request(app.getHttpServer())
+        .post(`/v1/rooms/${roomId}/finish`)
+        .set('Authorization', `Bearer ${u3Jwt}`)
+        .send({ activity_id: 'a_rv_3', distance_m: 5000, duration_s: 1100 })
+        .expect(200);
+
+      const initialRes = await request(app.getHttpServer())
+        .get(`/v1/rooms/${roomId}/results`)
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .expect(200);
+      expect(initialRes.body.data.results_version).toBe(1);
+      expect(initialRes.body.data.pending_verification_count).toBe(3);
+      expect(initialRes.body.data.podium_ids).toHaveLength(3);
+
+      const publishEvent = async (routingKey: string, envelope: Record<string, unknown>) => {
+        await new Promise<void>((resolve, reject) => {
+          ch.publish(
+            OUTBOX_EXCHANGE,
+            routingKey,
+            Buffer.from(JSON.stringify(envelope), 'utf8'),
+            { persistent: true, contentType: 'application/json' },
+            (err) => (err ? reject(err) : resolve()),
+          );
+        });
+      };
+
+      // T1: u2 verified, u1 flagged -> pending_verification_count becomes 1, u1 stays ranked 1 (under_review)
+      await publishEvent('activity.verified', {
+        event_id: 'ev_rv_u2_ver',
+        type: 'activity.verified',
+        version: 1,
+        occurred_at: '2026-12-12T10:01:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rv_1',
+        payload: {
+          activity_id: 'a_rv_2',
+          owner_id: 'u_rv_2',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-12T09:30:00.000Z',
+          distance_m: 5000,
+          duration_s: 1100,
+          avg_pace_s_per_km: 220,
+          best_km_s: 215,
+          splits: [220],
+          room_id: roomId,
+          risk_level: 'low',
+          config_version: 1,
+          source: 'auto',
+        },
+      });
+      await publishEvent('activity.flagged', {
+        event_id: 'ev_rv_u1_flg',
+        type: 'activity.flagged',
+        version: 1,
+        occurred_at: '2026-12-12T10:02:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rv_2',
+        payload: {
+          activity_id: 'a_rv_1',
+          owner_id: 'u_rv_1',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-12T09:30:00.000Z',
+          distance_m: 5000,
+          duration_s: 1000,
+          avg_pace_s_per_km: 200,
+          risk_level: 'high',
+          config_version: 1,
+        },
+      });
+
+      await waitFor(async () => {
+        const res = await prisma.result.findMany({ where: { room_id: roomId } });
+        return (
+          res.some((r) => r.activity_id === 'a_rv_2' && r.activity_status === 'verified') &&
+          res.some((r) => r.activity_id === 'a_rv_1' && r.activity_status === 'needs_review')
+        );
+      });
+
+      const underReviewRes = await request(app.getHttpServer())
+        .get(`/v1/rooms/${roomId}/results`)
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .expect(200);
+      expect(underReviewRes.body.data.pending_verification_count).toBe(2);
+      expect(underReviewRes.body.data.me.verification_state).toBe('under_review');
+      expect(underReviewRes.body.data.me.rank).toBe(1);
+
+      // T2: u1 rejected -> u1 disqualified, u2 & u3 shift to tied rank 1, WS + outbox emitted
+      await publishEvent('activity.rejected', {
+        event_id: 'ev_rv_u1_rej',
+        type: 'activity.rejected',
+        version: 1,
+        occurred_at: '2026-12-12T10:05:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rv_3',
+        payload: {
+          activity_id: 'a_rv_1',
+          owner_id: 'u_rv_1',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-12T09:30:00.000Z',
+          distance_m: 5000,
+          duration_s: 1000,
+          avg_pace_s_per_km: 200,
+          room_id: roomId,
+          risk_level: 'high',
+          config_version: 1,
+          review_id: 'rv_room_1',
+          source: 'review',
+        },
+      });
+
+      await waitFor(
+        async () =>
+          publishedRoomUpdates.some(
+            (ev) =>
+              (ev.payload as Record<string, unknown>)?.room_id === roomId &&
+              (ev.payload as Record<string, unknown>)?.reason === 'runner_disqualified',
+          ) &&
+          fanoutPayloads.some(
+            (f) =>
+              f.type === 'room.results_updated' &&
+              f.room_id === roomId &&
+              f.reason === 'runner_disqualified',
+          ),
+      );
+
+      const dqUpdate = publishedRoomUpdates.find(
+        (ev) =>
+          (ev.payload as Record<string, unknown>)?.room_id === roomId &&
+          (ev.payload as Record<string, unknown>)?.reason === 'runner_disqualified',
+      )!;
+      expect(contractValidator.validate('room.results_updated', dqUpdate)).toEqual({ valid: true });
+
+      const afterDqU2 = await request(app.getHttpServer())
+        .get(`/v1/rooms/${roomId}/results`)
+        .set('Authorization', `Bearer ${u2Jwt}`)
+        .expect(200);
+      expect(afterDqU2.body.data.me).toMatchObject({
+        rank: 1,
+        original_rank: 2,
+        verification_state: 'verified',
+        can_share: true,
+      });
+      expect(afterDqU2.body.data.podium_ids).toHaveLength(2);
+      const u1RowAfterDq = (afterDqU2.body.data.runners as Array<Record<string, unknown>>).find(
+        (r) => r.original_rank === 1,
+      );
+      expect(u1RowAfterDq).toMatchObject({
+        rank: null,
+        original_rank: 1,
+        verification_state: 'disqualified',
+      });
+      const u3RowAfterDq = (afterDqU2.body.data.runners as Array<Record<string, unknown>>).find(
+        (r) => r.display_name === 'Third',
+      );
+      expect(u3RowAfterDq).toMatchObject({
+        rank: 1,
+        original_rank: 2,
+        tied: true,
+        verification_state: 'pending',
+      });
+      const u4RowAfterDq = (afterDqU2.body.data.runners as Array<Record<string, unknown>>).find(
+        (r) => r.display_name === 'Leaver',
+      );
+      expect(u4RowAfterDq).toMatchObject({
+        status: 'left',
+        verification_state: 'left',
+      });
+
+      // Stored Result audit row keeps original_rank = 1
+      const storedU1 = await prisma.result.findFirstOrThrow({
+        where: { room_id: roomId, activity_id: 'a_rv_1' },
+      });
+      expect(storedU1.rank).toBe(1);
+      expect(storedU1.original_rank).toBe(1);
+      expect(storedU1.activity_status).toBe('rejected');
+
+      // Recent rooms & internal results reflect adjusted ranks
+      const recentU2 = await request(app.getHttpServer())
+        .get('/v1/rooms/recent')
+        .set('Authorization', `Bearer ${u2Jwt}`)
+        .expect(200);
+      const recentItemU2 = (recentU2.body.data.items as Array<Record<string, unknown>>).find(
+        (i) => i.room_id === roomId,
+      );
+      expect(recentItemU2?.my_position).toBe(1);
+
+      const recentU1 = await request(app.getHttpServer())
+        .get('/v1/rooms/recent')
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .expect(200);
+      const recentItemU1 = (recentU1.body.data.items as Array<Record<string, unknown>>).find(
+        (i) => i.room_id === roomId,
+      );
+      expect(recentItemU1?.my_position).toBeNull();
+      expect(recentItemU1?.my_verification_state).toBe('disqualified');
+
+      const internalRes = await request(app.getHttpServer())
+        .get(`/internal/rooms/${roomId}/results`)
+        .set('X-Internal-Token', internalToken)
+        .expect(200);
+      const intU1 = (internalRes.body.data.results as Array<Record<string, unknown>>).find(
+        (r) => r.subject_id === 'u_rv_1',
+      );
+      const intU2 = (internalRes.body.data.results as Array<Record<string, unknown>>).find(
+        (r) => r.subject_id === 'u_rv_2',
+      );
+      expect(intU1).toMatchObject({
+        rank: null,
+        original_rank: 1,
+        verification_state: 'disqualified',
+      });
+      expect(intU2).toMatchObject({ rank: 1, original_rank: 2, tied: true });
+
+      // Duplicate event_id and stale earlier timestamp (T1b < T2) must be ignored
+      const versionBeforeDup = afterDqU2.body.data.results_version as number;
+      await publishEvent('activity.rejected', {
+        event_id: 'ev_rv_u1_rej',
+        type: 'activity.rejected',
+        version: 1,
+        occurred_at: '2026-12-12T10:05:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rv_dup',
+        payload: {
+          activity_id: 'a_rv_1',
+          owner_id: 'u_rv_1',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-12T09:30:00.000Z',
+          distance_m: 5000,
+          duration_s: 1000,
+          avg_pace_s_per_km: 200,
+          room_id: roomId,
+          risk_level: 'high',
+          config_version: 1,
+          review_id: 'rv_room_1',
+          source: 'review',
+        },
+      });
+      await publishEvent('activity.verified', {
+        event_id: 'ev_rv_u1_stale',
+        type: 'activity.verified',
+        version: 1,
+        occurred_at: '2026-12-12T10:03:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rv_stale',
+        payload: {
+          activity_id: 'a_rv_1',
+          owner_id: 'u_rv_1',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-12T09:30:00.000Z',
+          distance_m: 5000,
+          duration_s: 1000,
+          avg_pace_s_per_km: 200,
+          best_km_s: 195,
+          splits: [200],
+          room_id: roomId,
+          risk_level: 'low',
+          config_version: 1,
+          source: 'auto',
+        },
+      });
+      await waitFor(async () => {
+        const pe = await prisma.processedEvent.findUnique({
+          where: { event_id: 'ev_rv_u1_stale' },
+        });
+        return pe !== null;
+      });
+      const stillDq = await request(app.getHttpServer())
+        .get(`/v1/rooms/${roomId}/results`)
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .expect(200);
+      expect(stillDq.body.data.results_version).toBe(versionBeforeDup);
+      expect(stillDq.body.data.me.verification_state).toBe('disqualified');
+
+      // T3: appeal.resolved (overturned) restores u1 back to rank 1 and updates podium
+      await publishEvent('appeal.resolved', {
+        event_id: 'ev_rv_u1_overturned',
+        type: 'appeal.resolved',
+        version: 1,
+        occurred_at: '2026-12-12T10:10:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rv_4',
+        payload: {
+          appeal_id: 'ap_rv_1',
+          activity_id: 'a_rv_1',
+          user_id: 'u_rv_1',
+          outcome: 'overturned',
+        },
+      });
+      await waitFor(async () =>
+        publishedRoomUpdates.some(
+          (ev) =>
+            (ev.payload as Record<string, unknown>)?.room_id === roomId &&
+            (ev.payload as Record<string, unknown>)?.reason === 'runner_restored',
+        ),
+      );
+      const restoredU1 = await request(app.getHttpServer())
+        .get(`/v1/rooms/${roomId}/results`)
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .expect(200);
+      expect(restoredU1.body.data.me).toMatchObject({
+        rank: 1,
+        original_rank: 1,
+        verification_state: 'verified',
+        can_share: true,
+      });
+      expect(restoredU1.body.data.podium_ids).toHaveLength(3);
+
+      // T4: activity.deleted for u2 disqualifies u2 & leaves u3 at rank 2
+      await publishEvent('activity.deleted', {
+        event_id: 'ev_rv_u2_deleted',
+        type: 'activity.deleted',
+        version: 1,
+        occurred_at: '2026-12-12T10:15:00.000Z',
+        producer: 'activity-service',
+        trace_id: 'tr_rv_5',
+        payload: {
+          activity_id: 'a_rv_2',
+          owner_id: 'u_rv_2',
+          owner_type: 'user',
+          type: 'run',
+          previous_status: 'verified',
+          started_at: '2026-12-12T09:30:00.000Z',
+          deleted_at: '2026-12-12T10:15:00.000Z',
+        },
+      });
+      await waitFor(async () => {
+        const res = await prisma.result.findFirst({
+          where: { room_id: roomId, activity_id: 'a_rv_2' },
+        });
+        return res?.activity_status === 'deleted';
+      });
+      const afterDeleteU2 = await request(app.getHttpServer())
+        .get(`/v1/rooms/${roomId}/results`)
+        .set('Authorization', `Bearer ${u2Jwt}`)
+        .expect(200);
+      expect(afterDeleteU2.body.data.me).toMatchObject({
+        rank: null,
+        verification_state: 'disqualified',
+        can_share: false,
+      });
+    } finally {
+      unsubFanout();
+      await ch.close().catch(() => undefined);
+      await conn.close().catch(() => undefined);
+    }
+  });
 });

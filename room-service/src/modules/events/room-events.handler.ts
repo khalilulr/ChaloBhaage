@@ -1,9 +1,20 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ContractValidatorService } from './contract-validator.service';
 import { ProcessedEventsService } from './processed-events.service';
+import {
+  ActivityVerificationNextStatus,
+  ResultVerificationService,
+} from './result-verification.service';
 import { SubjectPurgeService } from './subject-purge.service';
 
-export const CONSUMED_EVENT_TYPES = ['subject.deleted'] as const;
+export const CONSUMED_EVENT_TYPES = [
+  'subject.deleted',
+  'activity.verified',
+  'activity.flagged',
+  'activity.rejected',
+  'appeal.resolved',
+  'activity.deleted',
+] as const;
 export type ConsumedEventType = (typeof CONSUMED_EVENT_TYPES)[number];
 
 export class NonRetryableEventError extends Error {
@@ -28,6 +39,19 @@ interface SubjectDeletedPayload {
   subject_type: 'guest' | 'user';
 }
 
+interface ActivityStatusEventPayload {
+  activity_id: string;
+  owner_id?: string;
+  room_id?: string | null;
+}
+
+interface AppealResolvedEventPayload {
+  appeal_id: string;
+  activity_id: string;
+  user_id: string;
+  outcome: 'overturned' | 'upheld';
+}
+
 @Injectable()
 export class RoomEventsHandler {
   private readonly logger = new Logger(RoomEventsHandler.name);
@@ -36,6 +60,7 @@ export class RoomEventsHandler {
     private readonly validator: ContractValidatorService,
     private readonly processedEvents: ProcessedEventsService,
     private readonly subjectPurge: SubjectPurgeService,
+    @Optional() private readonly resultVerification?: ResultVerificationService,
   ) {}
 
   async handleRaw(expectedType: ConsumedEventType, rawJson: string): Promise<void> {
@@ -61,20 +86,91 @@ export class RoomEventsHandler {
     expectedType: ConsumedEventType,
     envelope: EventEnvelope<unknown>,
   ): Promise<void> {
-    if (expectedType !== 'subject.deleted') {
-      throw new NonRetryableEventError(`Unsupported event type: ${expectedType}`);
+    if (expectedType === 'subject.deleted') {
+      const payload = envelope.payload as SubjectDeletedPayload;
+      const res = await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
+        return this.subjectPurge.purgeSubjectInBatches(payload.subject_id, 100, tx);
+      });
+
+      if (res.executed) {
+        this.logger.log(
+          { event_id: envelope.event_id, subject_id: payload.subject_id, result: res.result },
+          'Processed subject.deleted event',
+        );
+      }
+      return;
     }
 
-    const payload = envelope.payload as SubjectDeletedPayload;
+    const occurredAt = new Date(envelope.occurred_at);
+    if (Number.isNaN(occurredAt.getTime())) {
+      throw new NonRetryableEventError(`Invalid occurred_at in ${expectedType}`);
+    }
+
+    if (!this.resultVerification) {
+      return;
+    }
+
+    let activityId: string;
+    let ownerId: string | null = null;
+    let roomId: string | null = null;
+    let nextStatus: ActivityVerificationNextStatus;
+
+    switch (expectedType) {
+      case 'activity.verified': {
+        const p = envelope.payload as ActivityStatusEventPayload;
+        activityId = p.activity_id;
+        ownerId = p.owner_id ?? null;
+        roomId = p.room_id ?? null;
+        nextStatus = 'verified';
+        break;
+      }
+      case 'activity.flagged': {
+        const p = envelope.payload as ActivityStatusEventPayload;
+        activityId = p.activity_id;
+        ownerId = p.owner_id ?? null;
+        roomId = p.room_id ?? null;
+        nextStatus = 'needs_review';
+        break;
+      }
+      case 'activity.rejected': {
+        const p = envelope.payload as ActivityStatusEventPayload;
+        activityId = p.activity_id;
+        ownerId = p.owner_id ?? null;
+        roomId = p.room_id ?? null;
+        nextStatus = 'rejected';
+        break;
+      }
+      case 'activity.deleted': {
+        const p = envelope.payload as ActivityStatusEventPayload;
+        activityId = p.activity_id;
+        ownerId = p.owner_id ?? null;
+        nextStatus = 'deleted';
+        break;
+      }
+      case 'appeal.resolved': {
+        const p = envelope.payload as AppealResolvedEventPayload;
+        activityId = p.activity_id;
+        ownerId = p.user_id ?? null;
+        nextStatus = p.outcome === 'overturned' ? 'verified' : 'rejected';
+        break;
+      }
+      default:
+        throw new NonRetryableEventError(`Unsupported event type: ${String(expectedType)}`);
+    }
+
     const res = await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
-      return this.subjectPurge.purgeSubjectInBatches(payload.subject_id, 100, tx);
+      return this.resultVerification!.handleActivityOutcomeInTx(tx, {
+        activityId,
+        ownerId,
+        roomId,
+        nextStatus,
+        occurredAt,
+        traceId: envelope.trace_id,
+      });
     });
 
-    if (res.executed) {
-      this.logger.log(
-        { event_id: envelope.event_id, subject_id: payload.subject_id, result: res.result },
-        'Processed subject.deleted event',
-      );
+    if (res.executed && res.result?.wsBroadcast) {
+      await this.resultVerification.publishWsBroadcast(res.result.wsBroadcast);
     }
   }
 }

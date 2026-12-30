@@ -29,7 +29,13 @@ export interface InternalActivityStatusResult {
   id: string;
   status: string;
   room_id: string | null;
+  deleted_at?: string | null;
 }
+
+export type FetchActivityStatusOutcome =
+  | { kind: 'found'; activity: InternalActivityStatusResult }
+  | { kind: 'not_found' }
+  | { kind: 'unavailable' };
 
 @Injectable()
 export class ActivityClientService {
@@ -143,9 +149,14 @@ export class ActivityClientService {
   }
 
   async getActivityStatus(activityId: string): Promise<InternalActivityStatusResult | null> {
+    const res = await this.fetchActivityStatus(activityId);
+    return res.kind === 'found' ? res.activity : null;
+  }
+
+  async fetchActivityStatus(activityId: string): Promise<FetchActivityStatusOutcome> {
     const baseUrl = this.config.activityUrl;
     if (!baseUrl) {
-      return null;
+      return { kind: 'unavailable' };
     }
 
     const url = `${baseUrl}/internal/activities/${encodeURIComponent(activityId)}`;
@@ -163,26 +174,38 @@ export class ActivityClientService {
         { activity_id: activityId, err: err instanceof Error ? err.message : String(err) },
         'Failed fetching activity status from activity-service',
       );
-      return null;
+      return { kind: 'unavailable' };
+    }
+
+    if (res.status === 404) {
+      return { kind: 'not_found' };
     }
 
     if (!res.ok) {
-      return null;
+      return { kind: 'unavailable' };
     }
 
     try {
       const json = (await res.json()) as {
-        data?: { id?: unknown; status?: unknown; room_id?: unknown };
+        data?: { id?: unknown; status?: unknown; room_id?: unknown; deleted_at?: unknown };
         id?: unknown;
         status?: unknown;
         room_id?: unknown;
+        deleted_at?: unknown;
       };
       const data = json.data ?? json;
+      if (typeof data.deleted_at === 'string' && data.deleted_at.length > 0) {
+        return { kind: 'not_found' };
+      }
       if (typeof data.status === 'string') {
         return {
-          id: typeof data.id === 'string' ? data.id : activityId,
-          status: data.status,
-          room_id: typeof data.room_id === 'string' ? data.room_id : null,
+          kind: 'found',
+          activity: {
+            id: typeof data.id === 'string' ? data.id : activityId,
+            status: data.status,
+            room_id: typeof data.room_id === 'string' ? data.room_id : null,
+            deleted_at: null,
+          },
         };
       }
     } catch (err) {
@@ -191,6 +214,6 @@ export class ActivityClientService {
         'Failed parsing activity-service detail response',
       );
     }
-    return null;
+    return { kind: 'unavailable' };
   }
 }

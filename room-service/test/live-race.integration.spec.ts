@@ -678,6 +678,19 @@ describe('Live Race & Results Server-Driven Integration', () => {
       .expect(200);
     expect(finalStdResults.body.data.me.can_share).toBe(false);
 
+    // Deleting Pro's verified activity (activity-service returns 404) flips can_share to false and disqualifies
+    activityStatusMap.delete('a_pro_verified_1');
+    const afterDeleteProResults = await request(app.getHttpServer())
+      .get(`/v1/rooms/${roomId}/results`)
+      .set('Authorization', `Bearer ${proJwt}`)
+      .expect(200);
+    expect(afterDeleteProResults.body.data.me).toMatchObject({
+      activity_id: 'a_pro_verified_1',
+      verification_state: 'disqualified',
+      rank: null,
+      can_share: false,
+    });
+
     await Promise.all([proWs.close(), stdReconnWs.close()]);
   });
 

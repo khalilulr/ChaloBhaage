@@ -38,6 +38,7 @@ Every event shares the same top-level envelope (`additionalProperties: true`, al
 | `rank.changed` | `progression-service` | `user_id`, `type` (`run\|walk`), `tier` | [`rank.changed.v1.json`](./rank.changed.v1.json) |
 | `badge.awarded` | `progression-service` | `user_id`, `badge_id` | [`badge.awarded.v1.json`](./badge.awarded.v1.json) |
 | `race.finished` | `room-service` | `room_id`, `mode` (`timed\|distance`), `results` (`[{member_id, subject_id, subject_type, rank, distance_m, finish_s\|null, tied}]`) | [`race.finished.v1.json`](./race.finished.v1.json) |
+| `room.results_updated` | `room-service` | `room_id`, `results_version`, `reason` (`runner_disqualified\|runner_restored\|ranks_adjusted`), `podium_ids`, `affected_members` | [`room.results_updated.v1.json`](./room.results_updated.v1.json) |
 | `premium.changed` | `subscription-service` | `user_id`, `premium`, `premium_until\|null` | [`premium.changed.v1.json`](./premium.changed.v1.json) |
 | `config.published` | `config-service` | `version`, `effective_at` | [`config.published.v1.json`](./config.published.v1.json) |
 | `account.created` | `identity-service` | `user_id`, `provider` | [`account.created.v1.json`](./account.created.v1.json) |
