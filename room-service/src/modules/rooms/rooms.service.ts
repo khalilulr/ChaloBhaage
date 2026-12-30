@@ -73,6 +73,7 @@ import {
   UpdateRoomDto,
 } from './dto/room.dto';
 import { IdentityClientService } from './identity-client.service';
+import { VerificationClientService } from './verification-client.service';
 
 interface LockedRoomRow {
   id: string;
@@ -151,6 +152,7 @@ export class RoomsService implements OnModuleDestroy {
     private readonly contractValidator: ContractValidatorService,
     @Optional() private readonly activityClient?: ActivityClientService,
     @Optional() private readonly resultVerification?: ResultVerificationService,
+    @Optional() private readonly verificationClient?: VerificationClientService,
   ) {}
 
   onModuleDestroy(): void {
@@ -2266,6 +2268,7 @@ export class RoomsService implements OnModuleDestroy {
           verification_state: myRunner?.verification_state ?? null,
           activity_id: myRow?.activity_id ?? null,
           can_share: false,
+          can_appeal: false,
         },
         podium_ids: [] as string[],
         rematch_prefill: {
@@ -2405,6 +2408,11 @@ export class RoomsService implements OnModuleDestroy {
       updatedMyRow.activity_id &&
       updatedMyRow.activity_status === 'verified',
     );
+    const canAppeal = await this.resolveMyCanAppeal({
+      subjectType: callerMember.subject_type,
+      myRow: updatedMyRow,
+      verificationState: myRunner?.verification_state ?? null,
+    });
     const podiumIds = adjusted.podiumIds;
 
     return {
@@ -2432,6 +2440,7 @@ export class RoomsService implements OnModuleDestroy {
         verification_state: myRunner?.verification_state ?? null,
         activity_id: updatedMyRow?.activity_id ?? null,
         can_share: canShare,
+        can_appeal: canAppeal,
       },
       podium_ids: podiumIds,
       rematch_prefill: {
@@ -3596,5 +3605,50 @@ export class RoomsService implements OnModuleDestroy {
         })),
       },
     });
+  }
+
+  private async resolveMyCanAppeal(params: {
+    subjectType: string;
+    myRow: {
+      activity_id: string | null;
+      activity_status: string | null;
+      left_early: boolean;
+    } | null;
+    verificationState: string | null;
+  }): Promise<boolean> {
+    const { myRow } = params;
+    if (
+      params.subjectType !== 'user' ||
+      !myRow ||
+      myRow.left_early ||
+      !myRow.activity_id ||
+      myRow.activity_status === 'deleted'
+    ) {
+      return false;
+    }
+
+    const stateAppealable =
+      params.verificationState === 'under_review' ||
+      params.verificationState === 'disqualified' ||
+      myRow.activity_status === 'needs_review' ||
+      myRow.activity_status === 'rejected';
+    if (!stateAppealable) {
+      return false;
+    }
+
+    if (
+      this.verificationClient &&
+      typeof this.verificationClient.fetchActivityVerdict === 'function'
+    ) {
+      const verdictRes = await this.verificationClient.fetchActivityVerdict(myRow.activity_id);
+      if (verdictRes.kind === 'found') {
+        return verdictRes.verdict.can_appeal;
+      }
+      if (verdictRes.kind === 'not_found') {
+        return false;
+      }
+    }
+
+    return true;
   }
 }

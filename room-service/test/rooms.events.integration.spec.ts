@@ -980,6 +980,9 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
         .expect(200);
       expect(stillDq.body.data.results_version).toBe(versionBeforeDup);
       expect(stillDq.body.data.me.verification_state).toBe('disqualified');
+      expect(stillDq.body.data.me.can_appeal).toBe(true);
+      expect(stillDq.body.data.me.can_share).toBe(false);
+      expect(afterDqU2.body.data.me.can_appeal).toBe(false);
 
       // T3: appeal.resolved (overturned) restores u1 back to rank 1 and updates podium
       await publishEvent('appeal.resolved', {
@@ -1012,8 +1015,37 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
         original_rank: 1,
         verification_state: 'verified',
         can_share: true,
+        can_appeal: false,
       });
       expect(restoredU1.body.data.podium_ids).toHaveLength(3);
+
+      // Duplicate appeal.resolved (overturned) must be ignored cleanly
+      const verAfterRestore = restoredU1.body.data.results_version as number;
+      await publishEvent('appeal.resolved', {
+        event_id: 'ev_rv_u1_overturned_dup',
+        type: 'appeal.resolved',
+        version: 1,
+        occurred_at: '2026-12-12T10:10:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rv_4_dup',
+        payload: {
+          appeal_id: 'ap_rv_1',
+          activity_id: 'a_rv_1',
+          user_id: 'u_rv_1',
+          outcome: 'overturned',
+        },
+      });
+      await waitFor(async () => {
+        const pe = await prisma.processedEvent.findUnique({
+          where: { event_id: 'ev_rv_u1_overturned_dup' },
+        });
+        return pe !== null;
+      });
+      const afterDupOverturn = await request(app.getHttpServer())
+        .get(`/v1/rooms/${roomId}/results`)
+        .set('Authorization', `Bearer ${u1Jwt}`)
+        .expect(200);
+      expect(afterDupOverturn.body.data.results_version).toBe(verAfterRestore);
 
       // T4: activity.deleted for u2 disqualifies u2 & leaves u3 at rank 2
       await publishEvent('activity.deleted', {
@@ -1047,6 +1079,7 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
         rank: null,
         verification_state: 'disqualified',
         can_share: false,
+        can_appeal: false,
       });
     } finally {
       unsubFanout();
