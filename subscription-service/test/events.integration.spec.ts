@@ -122,7 +122,9 @@ describe('Subscription Events Integration (PostgreSQL + RabbitMQ)', () => {
 
   it('publishes outbox premium.changed and consumes subject.deleted idempotently (purge twice)', async () => {
     const conn = await amqp.connect(rmqContainer.getAmqpUrl());
+    conn.on('error', () => undefined);
     const ch = await conn.createChannel();
+    ch.on('error', () => undefined);
     await ch.assertExchange('chalobhaage.events', 'topic', { durable: true });
 
     await prisma.subscription.create({

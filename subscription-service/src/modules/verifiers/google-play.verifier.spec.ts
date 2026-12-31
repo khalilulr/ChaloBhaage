@@ -289,5 +289,15 @@ describe('GooglePlayVerifier, ServiceAccountTokenProvider, Resolver & Live Confi
       }),
     });
     expect(valid.STORE_MODE).toBe('live');
+
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://sub:strong-sub-password-1234@postgres:5432/subscription_db',
+        RABBITMQ_URL: 'amqp://sub:strong-rmq-password-1234@rabbitmq:5672',
+        IDENTITY_JWKS_URL: 'http://identity-service:3001/.well-known/jwks.json',
+        INTERNAL_API_TOKEN: 'dev-internal-token',
+      }),
+    ).toThrow(/INTERNAL_API_TOKEN/);
   });
 });

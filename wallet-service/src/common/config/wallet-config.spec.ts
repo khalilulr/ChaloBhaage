@@ -6,8 +6,8 @@ import { validateCoinConfig, validateShopConfig } from './wallet-config.provider
 describe('Wallet Environment & Config Validation', () => {
   const validEnv = {
     PORT: '3004',
-    DATABASE_URL: 'postgresql://wallet:wallet_pass@localhost:5437/wallet_db',
-    RABBITMQ_URL: 'amqp://guest:guest@localhost:5675',
+    DATABASE_URL: 'postgresql://wallet:strong-wallet-password-1234@localhost:5437/wallet_db',
+    RABBITMQ_URL: 'amqp://wallet_user:strong-rmq-password-1234@localhost:5675',
     IDENTITY_JWKS_URL: 'http://identity-service:3001/.well-known/jwks.json',
     INTERNAL_API_TOKEN: 'strong-production-internal-token-1234',
   };
@@ -28,6 +28,22 @@ describe('Wallet Environment & Config Validation', () => {
     expect(() =>
       validateEnv({ ...validEnv, NODE_ENV: 'production', INTERNAL_API_TOKEN: 'short' }),
     ).toThrow(/INTERNAL_API_TOKEN/);
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://wallet:wallet_pass@localhost:5437/wallet_db',
+      }),
+    ).toThrow(/DATABASE_URL/);
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        RABBITMQ_URL: 'amqp://guest:guest@localhost:5675',
+      }),
+    ).toThrow(/RABBITMQ_URL/);
   });
 
   it('validates default config/coin-config.json and rejects invalid bounds', () => {

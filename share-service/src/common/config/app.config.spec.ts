@@ -33,11 +33,26 @@ describe('validateEnv', () => {
       validateEnv({
         ...validEnv(),
         NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://share:strong-share-password@localhost:5432/share_db',
+        RABBITMQ_URL: 'amqp://share:strong-rmq-password@localhost:5672',
         PUBLIC_BASE_URL: 'https://chalobhaage.in',
-        S3_ACCESS_KEY: 'key',
-        S3_SECRET_KEY: 'secret',
+        S3_ACCESS_KEY: 'prod-access-key-1234',
+        S3_SECRET_KEY: 'prod-secret-key-123456',
         INTERNAL_API_TOKEN: 'short',
       }),
     ).toThrow('INTERNAL_API_TOKEN');
+
+    expect(() =>
+      validateEnv({
+        ...validEnv(),
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://share:strong-share-password@localhost:5432/share_db',
+        RABBITMQ_URL: 'amqp://share:strong-rmq-password@localhost:5672',
+        PUBLIC_BASE_URL: 'https://chalobhaage.in',
+        S3_ACCESS_KEY: 'minioadmin',
+        S3_SECRET_KEY: 'minioadmin',
+        INTERNAL_API_TOKEN: 'strong-production-internal-token-1234',
+      }),
+    ).toThrow('S3_ACCESS_KEY');
   });
 });

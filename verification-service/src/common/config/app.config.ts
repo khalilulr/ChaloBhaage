@@ -24,6 +24,46 @@ const NUMERIC_VAR_BOUNDS: Record<string, { defaultValue: number; min: number; ma
   MERGE_BATCH_SIZE: { defaultValue: 100, min: 1, max: 10_000 },
 };
 
+const WEAK_SECRETS = new Set([
+  'secret',
+  'password',
+  'changeme',
+  'postgres',
+  'minioadmin',
+  'guest',
+  'verification_pass',
+]);
+
+function isWeakProdSecret(raw: unknown, minLen = 16): boolean {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const lower = s.toLowerCase();
+  if (s.length < minLen || WEAK_SECRETS.has(lower)) return true;
+  return (
+    lower.startsWith('dev-') ||
+    lower.startsWith('change-me') ||
+    lower.startsWith('replace-with') ||
+    lower.startsWith('placeholder')
+  );
+}
+
+function assertStrongUrlCreds(rawUrl: unknown, name: string, rejectGuest = false): void {
+  const val = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!val) throw new Error(`Missing required env var: ${name}`);
+  let parsed: URL;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error(`Invalid URL: ${name}`);
+  }
+  const pass = parsed.password ? decodeURIComponent(parsed.password) : '';
+  if (isWeakProdSecret(pass, 12)) {
+    throw new Error(`${name} must use a strong non-default password in production.`);
+  }
+  if (rejectGuest && parsed.username === 'guest' && pass === 'guest') {
+    throw new Error(`${name} must not use guest/guest credentials in production.`);
+  }
+}
+
 /**
  * Validates required environment variables and numeric bounds at startup (fail fast).
  */
@@ -52,6 +92,21 @@ export function validateEnv(env: Record<string, unknown>): Record<string, unknow
 
   if (errors.length > 0) {
     throw new Error(`Environment validation failed:\n - ${errors.join('\n - ')}`);
+  }
+
+  if (String(env['NODE_ENV'] ?? 'development') === 'production') {
+    assertStrongUrlCreds(env['DATABASE_URL'], 'DATABASE_URL');
+    assertStrongUrlCreds(env['RABBITMQ_URL'], 'RABBITMQ_URL', true);
+    const jwks = String(env['IDENTITY_JWKS_URL']).trim();
+    if (!jwks.startsWith('http://') && !jwks.startsWith('https://')) {
+      throw new Error('IDENTITY_JWKS_URL must be a valid HTTP(S) URL in production.');
+    }
+    if (isWeakProdSecret(env['INTERNAL_API_TOKEN'], 16)) {
+      throw new Error('INTERNAL_API_TOKEN must be a strong non-default secret in production.');
+    }
+    if (isWeakProdSecret(env['ACTIVITY_SERVICE_TOKEN'], 16)) {
+      throw new Error('ACTIVITY_SERVICE_TOKEN must be a strong non-default secret in production.');
+    }
   }
 
   const rawRetry = env['RETRY_DELAYS_MS'];

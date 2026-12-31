@@ -1,6 +1,8 @@
 # ── Stage 1 – Builder ────────────────────────────────────────────────────────
 FROM node:20-alpine AS builder
 
+ARG PRISMA_ENGINES_MIRROR
+
 WORKDIR /app
 
 RUN apk add --no-cache openssl libc6-compat
@@ -10,7 +12,7 @@ RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm ci --no-audit --no-fund --ig
 
 COPY tsconfig*.json nest-cli.json ./
 COPY prisma ./prisma/
-RUN npx prisma generate
+RUN NODE_OPTIONS="--dns-result-order=ipv4first" sh -c 'for i in 1 2 3; do npx prisma generate && exit 0; [ "$i" -eq 3 ] && exit 1; sleep 3; done'
 
 COPY config ./config/
 COPY contracts ./contracts/
@@ -27,9 +29,6 @@ RUN apk add --no-cache openssl libc6-compat
 COPY package*.json ./
 RUN NODE_OPTIONS="--dns-result-order=ipv4first" npm ci --omit=dev --no-audit --no-fund --ignore-scripts
 
-COPY prisma ./prisma/
-RUN npx prisma generate
-
 # ── Stage 3 – Production runtime ─────────────────────────────────────────────
 FROM node:20-alpine AS production
 
@@ -40,6 +39,7 @@ RUN apk add --no-cache openssl libc6-compat \
     && adduser -u 1001 -S appuser -G appgroup
 
 COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/config ./config
