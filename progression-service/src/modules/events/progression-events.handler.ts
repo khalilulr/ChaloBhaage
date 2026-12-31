@@ -437,6 +437,15 @@ export class ProgressionEventsHandler {
         disqualified: boolean;
         restored: boolean;
       }>;
+      participant_updates?: Array<{
+        member_id?: string;
+        subject_id: string;
+        subject_type: string;
+        rank: number | null;
+        tied: boolean;
+        status: 'valid' | 'disqualified' | 'dnf';
+        activity_id?: string | null;
+      }>;
     }>,
   ): Promise<void> {
     await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
@@ -445,6 +454,7 @@ export class ProgressionEventsHandler {
         trigger_activity_id: envelope.payload.trigger_activity_id ?? null,
         trigger_subject_id: envelope.payload.trigger_subject_id ?? null,
         affected_members: envelope.payload.affected_members,
+        participant_updates: envelope.payload.participant_updates,
         occurred_at: new Date(envelope.occurred_at),
         trace_id: envelope.trace_id,
       });

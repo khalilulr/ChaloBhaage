@@ -190,8 +190,8 @@ describe('Step 2 Levels API & Skip Saga Integration (PostgreSQL + RabbitMQ)', ()
     ]);
 
     [pgContainer, rmqContainer] = await Promise.all([
-      new PostgreSqlContainer('postgres:16-alpine').start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
+      new PostgreSqlContainer('postgres:16-alpine').withStartupTimeout(180_000).start(),
+      new RabbitMQContainer('rabbitmq:3.13-management-alpine').withStartupTimeout(180_000).start(),
     ]);
 
     const baseUri = pgContainer.getConnectionUri();

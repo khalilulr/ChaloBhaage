@@ -335,10 +335,13 @@ export class ProgressionService {
           });
           const ratingRow = await this.ensureAndLockRating(tx, userId, 'run', levelsClearedCount);
           const pre = preStateByUser.get(userId);
+          const isDnf = input.mode === 'distance' && member.finish_s === null;
           const initialStatus =
             pre && (pre.status === 'rejected' || pre.status === 'deleted')
               ? 'disqualified'
-              : 'valid';
+              : isDnf
+                ? 'dnf'
+                : 'valid';
 
           await tx.raceParticipation.create({
             data: {
@@ -864,6 +867,15 @@ export class ProgressionService {
         disqualified: boolean;
         restored: boolean;
       }>;
+      participant_updates?: Array<{
+        member_id?: string;
+        subject_id: string;
+        subject_type: string;
+        rank: number | null;
+        tied: boolean;
+        status: 'valid' | 'disqualified' | 'dnf';
+        activity_id?: string | null;
+      }>;
       occurred_at: Date;
       trace_id?: string;
     },
@@ -896,35 +908,79 @@ export class ProgressionService {
     }
 
     let anyStatusChanged = false;
-    for (const affected of input.affected_members) {
-      if (affected.subject_type !== 'user') continue;
-      if (!affected.disqualified && !affected.restored) continue;
-      const part = parts.find((p) => p.user_id === affected.subject_id);
-      if (!part) continue;
 
-      if (part.activity_id && tx.raceActivityState?.findUnique) {
-        const actState = await tx.raceActivityState.findUnique({
-          where: { activity_id: part.activity_id },
-        });
-        if (actState?.status === 'deleted' && affected.restored) {
+    if (Array.isArray(input.participant_updates) && input.participant_updates.length > 0) {
+      for (const pu of input.participant_updates) {
+        if (pu.subject_type !== 'user') continue;
+        const part = parts.find((p) => p.user_id === pu.subject_id);
+        if (!part) continue;
+
+        const targetActivityId = pu.activity_id ?? part.activity_id;
+        if (targetActivityId && tx.raceActivityState?.findUnique) {
+          const actState = await tx.raceActivityState.findUnique({
+            where: { activity_id: targetActivityId },
+          });
+          if (actState?.status === 'deleted' && pu.status === 'valid') {
+            continue;
+          }
+        }
+        if (part.last_event_at && input.occurred_at.getTime() <= part.last_event_at.getTime()) {
           continue;
         }
-      }
-      if (part.last_event_at && input.occurred_at.getTime() <= part.last_event_at.getTime()) {
-        continue;
-      }
 
-      const nextStatus = affected.disqualified ? 'disqualified' : 'valid';
-      if (part.status !== nextStatus) {
-        await tx.raceParticipation.update({
-          where: { room_id_user_id: { room_id: input.room_id, user_id: part.user_id } },
-          data: {
-            status: nextStatus,
-            last_event_at: input.occurred_at,
-            updated_at: now,
-          },
-        });
-        anyStatusChanged = true;
+        const nextRank = typeof pu.rank === 'number' && pu.rank > 0 ? pu.rank : part.rank;
+        const nextTied = Boolean(pu.tied);
+        if (
+          part.status !== pu.status ||
+          part.rank !== nextRank ||
+          part.tied !== nextTied ||
+          part.activity_id !== targetActivityId
+        ) {
+          await tx.raceParticipation.update({
+            where: { room_id_user_id: { room_id: input.room_id, user_id: part.user_id } },
+            data: {
+              status: pu.status,
+              rank: nextRank,
+              tied: nextTied,
+              ...(targetActivityId !== undefined ? { activity_id: targetActivityId } : {}),
+              last_event_at: input.occurred_at,
+              updated_at: now,
+            },
+          });
+          anyStatusChanged = true;
+        }
+      }
+    } else {
+      for (const affected of input.affected_members) {
+        if (affected.subject_type !== 'user') continue;
+        if (!affected.disqualified && !affected.restored) continue;
+        const part = parts.find((p) => p.user_id === affected.subject_id);
+        if (!part) continue;
+
+        if (part.activity_id && tx.raceActivityState?.findUnique) {
+          const actState = await tx.raceActivityState.findUnique({
+            where: { activity_id: part.activity_id },
+          });
+          if (actState?.status === 'deleted' && affected.restored) {
+            continue;
+          }
+        }
+        if (part.last_event_at && input.occurred_at.getTime() <= part.last_event_at.getTime()) {
+          continue;
+        }
+
+        const nextStatus = affected.disqualified ? 'disqualified' : 'valid';
+        if (part.status !== nextStatus) {
+          await tx.raceParticipation.update({
+            where: { room_id_user_id: { room_id: input.room_id, user_id: part.user_id } },
+            data: {
+              status: nextStatus,
+              last_event_at: input.occurred_at,
+              updated_at: now,
+            },
+          });
+          anyStatusChanged = true;
+        }
       }
     }
 
