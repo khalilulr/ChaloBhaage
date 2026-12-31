@@ -38,9 +38,11 @@ import {
   decideLiveMode,
   deriveRoomStatus,
   downsamplePathPoints,
+  evaluateDistanceFinishGrace,
   extractInitial,
   formatUiTarget,
   generateRoomCode,
+  isDisconnectGraceExpired,
   isDistanceRaceTimedOut,
   isNameTaken,
   isTimedRaceExpired,
@@ -95,6 +97,7 @@ interface LockedRoomRow {
   finished_at: Date | null;
   closed_at: Date | null;
   closed_reason: string | null;
+  finish_grace_until?: Date | null;
 }
 
 interface FinalizedRoomPayload {
@@ -1154,6 +1157,7 @@ export class RoomsService implements OnModuleDestroy {
         room.mode as RoomMode,
         room.target_value,
         cfg.race_timeout_s,
+        room.finish_grace_until,
       );
 
       await tx.member.update({
@@ -1478,7 +1482,7 @@ export class RoomsService implements OnModuleDestroy {
           },
         });
       }
-      await this.tryFinalizeRoom(result.room.id);
+      await this.syncDisconnectFinishGrace(result.room.id);
     }
 
     const latestRoom = await this.prisma.room.findUnique({ where: { id: result.room.id } });
@@ -1903,6 +1907,7 @@ export class RoomsService implements OnModuleDestroy {
         room.mode as RoomMode,
         room.target_value,
         cfg.race_timeout_s,
+        room.finish_grace_until,
       );
 
       if (
@@ -1919,6 +1924,11 @@ export class RoomsService implements OnModuleDestroy {
       });
 
       if (room.status === 'finished') {
+        const allowLateAttach =
+          Boolean(requestedActivityId) &&
+          (!existingResult ||
+            (!existingResult.left_early &&
+              (!existingResult.activity_id || existingResult.activity_id === requestedActivityId)));
         const finalActivityId = existingResult?.activity_id ?? requestedActivityId;
         if (existingResult && !existingResult.activity_id && requestedActivityId) {
           await tx.result.update({
@@ -1960,9 +1970,12 @@ export class RoomsService implements OnModuleDestroy {
           finishS: alreadyFinishS,
           roomStatus: 'finished' as RoomStatus,
           activityId: finalActivityId,
+          lateUploadDistanceM: allowLateAttach ? dto.distance_m : null,
+          lateUploadDurationS: allowLateAttach ? dto.duration_s : null,
           resultsReady: true,
           responsePayload,
           finalized: null as FinalizedRoomPayload | null,
+          graceUntil: null as Date | null,
         };
       }
 
@@ -2015,15 +2028,18 @@ export class RoomsService implements OnModuleDestroy {
         goAt: room.go_at,
         targetValue: room.target_value,
         raceTimeoutS: cfg.race_timeout_s,
+        finishGraceUntil: room.finish_grace_until ?? null,
         now,
         members: nonRemoved.map((m) => ({
           leftAt: m.left_at,
           removed: m.removed,
           finished: finishedSet.has(m.id),
+          connected: m.connected,
         })),
       });
 
       let finalized: FinalizedRoomPayload | null = null;
+      let graceUntil: Date | null = null;
       if (shouldFinish) {
         finalized = await this.finalizeRoomInTx(
           tx,
@@ -2033,6 +2049,45 @@ export class RoomsService implements OnModuleDestroy {
           traceId,
           cfg.race_timeout_s,
         );
+      } else if (room.mode === 'distance') {
+        const graceDecision = evaluateDistanceFinishGrace({
+          mode: 'distance',
+          goAt: room.go_at,
+          raceTimeoutS: cfg.race_timeout_s,
+          disconnectGraceS: cfg.disconnect_finish_grace_s,
+          now,
+          members: nonRemoved.map((m) => ({
+            leftAt: m.left_at,
+            removed: m.removed,
+            finished: finishedSet.has(m.id),
+            connected: m.connected,
+          })),
+        });
+        if (graceDecision.action === 'finalize_now') {
+          finalized = await this.finalizeRoomInTx(
+            tx,
+            room,
+            nonRemoved,
+            now,
+            traceId,
+            cfg.race_timeout_s,
+          );
+        } else if (graceDecision.action === 'wait_grace') {
+          graceUntil =
+            room.finish_grace_until &&
+            room.finish_grace_until.getTime() < graceDecision.graceUntil.getTime()
+              ? room.finish_grace_until
+              : graceDecision.graceUntil;
+          await tx.room.update({
+            where: { id: room.id },
+            data: { finish_grace_until: graceUntil },
+          });
+        } else if (room.finish_grace_until) {
+          await tx.room.update({
+            where: { id: room.id },
+            data: { finish_grace_until: null },
+          });
+        }
       }
 
       const roomStatus: RoomStatus = finalized ? 'finished' : effectiveStatus;
@@ -2070,14 +2125,21 @@ export class RoomsService implements OnModuleDestroy {
         finishS,
         roomStatus,
         activityId: savedActivityId,
+        lateUploadDistanceM: null as number | null,
+        lateUploadDurationS: null as number | null,
         resultsReady,
         responsePayload,
         finalized,
+        graceUntil,
       };
     });
 
     if (out.replayed) {
       return out.replayResponse;
+    }
+
+    if (out.graceUntil && !out.finalized) {
+      await this.persistGraceSnapshotAndTimer(out.roomId, out.graceUntil);
     }
 
     if (out.activityId && this.activityClient) {
@@ -2108,6 +2170,33 @@ export class RoomsService implements OnModuleDestroy {
       } else if (fetched.kind === 'found') {
         const nextStatus = fetched.activity.status;
         if (
+          out.roomStatus === 'finished' &&
+          out.lateUploadDistanceM !== null &&
+          this.resultVerification
+        ) {
+          const updatedLate = await this.resultVerification.reconcileLateUpload({
+            roomId: out.roomId,
+            memberId: out.memberId,
+            activityId: out.activityId,
+            nextStatus:
+              nextStatus === 'verified' ||
+              nextStatus === 'needs_review' ||
+              nextStatus === 'rejected'
+                ? nextStatus
+                : undefined,
+            distanceM: fetched.activity.computed_distance_m ?? out.lateUploadDistanceM,
+            durationS: fetched.activity.duration_s ?? out.lateUploadDurationS ?? undefined,
+            endedAt: fetched.activity.ended_at ? new Date(fetched.activity.ended_at) : undefined,
+            traceId,
+          });
+          if (updatedLate) {
+            out.responsePayload = {
+              ...out.responsePayload,
+              distance_m: updatedLate.distance_m,
+              finish_s: updatedLate.finish_s,
+            };
+          }
+        } else if (
           this.resultVerification &&
           (nextStatus === 'verified' || nextStatus === 'needs_review' || nextStatus === 'rejected')
         ) {
@@ -2125,6 +2214,27 @@ export class RoomsService implements OnModuleDestroy {
             })
             .catch(() => undefined);
         }
+      }
+    } else if (
+      out.activityId &&
+      out.roomStatus === 'finished' &&
+      out.lateUploadDistanceM !== null &&
+      this.resultVerification
+    ) {
+      const updatedLate = await this.resultVerification.reconcileLateUpload({
+        roomId: out.roomId,
+        memberId: out.memberId,
+        activityId: out.activityId,
+        distanceM: out.lateUploadDistanceM,
+        durationS: out.lateUploadDurationS ?? undefined,
+        traceId,
+      });
+      if (updatedLate) {
+        out.responsePayload = {
+          ...out.responsePayload,
+          distance_m: updatedLate.distance_m,
+          finish_s: updatedLate.finish_s,
+        };
       }
     }
 
@@ -2943,11 +3053,13 @@ export class RoomsService implements OnModuleDestroy {
         goAt: room.go_at,
         targetValue: room.target_value,
         raceTimeoutS: cfg.race_timeout_s,
+        finishGraceUntil: room.finish_grace_until ?? null,
         now,
         members: allMembers.map((m) => ({
           leftAt: m.left_at,
           removed: m.removed,
           finished: finishedSet.has(m.id),
+          connected: m.connected,
         })),
       });
 
@@ -2990,6 +3102,200 @@ export class RoomsService implements OnModuleDestroy {
     return promoted;
   }
 
+  async syncDisconnectFinishGrace(roomId: string, traceId = ''): Promise<boolean> {
+    const cfg = await this.roomConfigService.getSettings();
+    const res = await this.txHelper.runInTransaction(async (tx) => {
+      const room = await this.lockRoomById(tx, roomId);
+      if (
+        !room ||
+        room.status === 'finished' ||
+        room.status === 'cancelled' ||
+        room.status === 'lobby'
+      ) {
+        return { finalized: null as FinalizedRoomPayload | null, graceUntil: null as Date | null };
+      }
+
+      const now = new Date();
+      const allMembers = await tx.member.findMany({
+        where: { room_id: room.id, removed: false },
+        orderBy: [{ joined_at: 'asc' }, { id: 'asc' }],
+      });
+      const existingResults = await tx.result.findMany({ where: { room_id: room.id } });
+      const finishedSet = new Set(existingResults.map((r) => r.member_id));
+
+      const shouldFinishNow = shouldRoomFinish({
+        mode: room.mode as RoomMode,
+        goAt: room.go_at,
+        targetValue: room.target_value,
+        raceTimeoutS: cfg.race_timeout_s,
+        finishGraceUntil: room.finish_grace_until ?? null,
+        now,
+        members: allMembers.map((m) => ({
+          leftAt: m.left_at,
+          removed: m.removed,
+          finished: finishedSet.has(m.id),
+          connected: m.connected,
+        })),
+      });
+      if (shouldFinishNow) {
+        const finalized = await this.finalizeRoomInTx(
+          tx,
+          room,
+          allMembers,
+          now,
+          traceId,
+          cfg.race_timeout_s,
+        );
+        return { finalized, graceUntil: null as Date | null };
+      }
+
+      if (room.mode === 'distance') {
+        const decision = evaluateDistanceFinishGrace({
+          mode: 'distance',
+          goAt: room.go_at,
+          raceTimeoutS: cfg.race_timeout_s,
+          disconnectGraceS: cfg.disconnect_finish_grace_s,
+          now,
+          members: allMembers.map((m) => ({
+            leftAt: m.left_at,
+            removed: m.removed,
+            finished: finishedSet.has(m.id),
+            connected: m.connected,
+          })),
+        });
+        if (decision.action === 'finalize_now') {
+          const finalized = await this.finalizeRoomInTx(
+            tx,
+            room,
+            allMembers,
+            now,
+            traceId,
+            cfg.race_timeout_s,
+          );
+          return { finalized, graceUntil: null as Date | null };
+        }
+        if (decision.action === 'wait_grace') {
+          const nextGrace =
+            room.finish_grace_until &&
+            room.finish_grace_until.getTime() < decision.graceUntil.getTime()
+              ? room.finish_grace_until
+              : decision.graceUntil;
+          if (
+            !room.finish_grace_until ||
+            room.finish_grace_until.getTime() !== nextGrace.getTime()
+          ) {
+            await tx.room.update({
+              where: { id: room.id },
+              data: { finish_grace_until: nextGrace },
+            });
+          }
+          return { finalized: null as FinalizedRoomPayload | null, graceUntil: nextGrace };
+        }
+        if (room.finish_grace_until) {
+          await tx.room.update({
+            where: { id: room.id },
+            data: { finish_grace_until: null },
+          });
+        }
+      }
+
+      return { finalized: null as FinalizedRoomPayload | null, graceUntil: null as Date | null };
+    });
+
+    if (res.finalized) {
+      await this.afterFinalize(res.finalized);
+      return true;
+    }
+    if (res.graceUntil) {
+      await this.persistGraceSnapshotAndTimer(roomId, res.graceUntil);
+    }
+    return false;
+  }
+
+  async clearDisconnectFinishGraceIfUnfinished(roomId: string, memberId: string): Promise<void> {
+    const existingResult = await this.prisma.result.findUnique({
+      where: { room_id_member_id: { room_id: roomId, member_id: memberId } },
+      select: { member_id: true },
+    });
+    if (existingResult) {
+      return;
+    }
+    const updated = await this.prisma.room.updateMany({
+      where: {
+        id: roomId,
+        finish_grace_until: { not: null },
+        status: { in: ['countdown', 'live'] },
+      },
+      data: { finish_grace_until: null },
+    });
+    if (updated.count > 0) {
+      const finTimer = this.finishTimers.get(roomId);
+      if (finTimer) {
+        clearTimeout(finTimer);
+        this.finishTimers.delete(roomId);
+      }
+      const state = await this.redis.getRoomState(roomId);
+      if (state) {
+        await this.redis.setRoomState(
+          roomId,
+          { ...state, finish_grace_until: null },
+          ROOM_REDIS_FINISH_TTL_S,
+        );
+      }
+    }
+  }
+
+  private async persistGraceSnapshotAndTimer(roomId: string, graceUntil: Date): Promise<void> {
+    const state = await this.redis.getRoomState(roomId);
+    if (state) {
+      await this.redis.setRoomState(
+        roomId,
+        { ...state, finish_grace_until: graceUntil.toISOString() },
+        ROOM_REDIS_FINISH_TTL_S,
+      );
+    }
+    this.scheduleTimedFinish(roomId, graceUntil);
+  }
+
+  async getInternalRaceWindow(roomId: string) {
+    const room = await this.prisma.room.findUnique({ where: { id: roomId } });
+    if (!room) {
+      throw AppException.notFound('Room');
+    }
+    const cfg = await this.roomConfigService.getSettings();
+    const now = new Date();
+    const effectiveStatus = deriveRoomStatus(
+      room.status as RoomStatus,
+      room.go_at,
+      now,
+      room.mode as RoomMode,
+      room.target_value,
+      cfg.race_timeout_s,
+      room.finish_grace_until,
+    );
+    let endAt: Date | null = null;
+    if (room.go_at) {
+      if (room.mode === 'timed') {
+        endAt = computeTimedEndAt(room.go_at, room.target_value);
+      } else if (room.finished_at) {
+        endAt = room.finished_at;
+      } else if (room.finish_grace_until) {
+        endAt = room.finish_grace_until;
+      } else if (cfg.race_timeout_s > 0) {
+        endAt = new Date(room.go_at.getTime() + cfg.race_timeout_s * 1000);
+      }
+    }
+    return {
+      room_id: room.id,
+      mode: room.mode as RoomMode,
+      target_value: room.target_value,
+      status: effectiveStatus,
+      go_at: room.go_at ? room.go_at.toISOString() : null,
+      end_at: endAt ? endAt.toISOString() : null,
+      race_timeout_s: cfg.race_timeout_s,
+    };
+  }
+
   async finalizeElapsedTimedRooms(now = new Date()): Promise<number> {
     if (process.env['SKIP_DB_CONNECT'] === 'true') {
       return 0;
@@ -3005,6 +3311,8 @@ export class RoomsService implements OnModuleDestroy {
           ("mode" = 'timed' AND ("go_at" + ("target_value" * INTERVAL '1 second')) <= ${now})
           OR
           ("mode" = 'distance' AND ${raceTimeoutS}::int > 0 AND ("go_at" + (${raceTimeoutS}::int * INTERVAL '1 second')) <= ${now})
+          OR
+          ("mode" = 'distance' AND "finish_grace_until" IS NOT NULL AND "finish_grace_until" <= ${now})
         )
       LIMIT 100
     `;
@@ -3111,7 +3419,8 @@ export class RoomsService implements OnModuleDestroy {
 
     const timedOut =
       isTimedRaceExpired(room.mode as RoomMode, room.go_at, room.target_value, now) ||
-      isDistanceRaceTimedOut(room.mode as RoomMode, room.go_at, raceTimeoutS, now);
+      isDistanceRaceTimedOut(room.mode as RoomMode, room.go_at, raceTimeoutS, now) ||
+      isDisconnectGraceExpired(room.mode as RoomMode, room.finish_grace_until ?? null, now);
     const closedReason: 'all_finished' | 'all_left' | 'timeout' = timedOut
       ? 'timeout'
       : ranked.length > 0 && ranked.every((r) => r.leftEarly)
@@ -3329,6 +3638,7 @@ export class RoomsService implements OnModuleDestroy {
       room.mode as RoomMode,
       room.target_value,
       raceTimeoutS,
+      room.finish_grace_until,
     );
     if (effective === 'finished' && room.status !== 'finished') {
       await this.tryFinalizeRoom(room.id);
@@ -3364,7 +3674,8 @@ export class RoomsService implements OnModuleDestroy {
     const rows = await tx.$queryRaw<LockedRoomRow[]>`
       SELECT "id", "code", "host_member_id", "mode", "target_value", "title", "slots",
              "status", "live_mode", "notice_version", "event_version", "results_version", "go_at",
-             "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason"
+             "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason",
+             "finish_grace_until"
       FROM "rooms"
       WHERE "code" = ${code}
       FOR UPDATE
@@ -3379,7 +3690,8 @@ export class RoomsService implements OnModuleDestroy {
     const rows = await tx.$queryRaw<LockedRoomRow[]>`
       SELECT "id", "code", "host_member_id", "mode", "target_value", "title", "slots",
              "status", "live_mode", "notice_version", "event_version", "results_version", "go_at",
-             "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason"
+             "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason",
+             "finish_grace_until"
       FROM "rooms"
       WHERE "id" = ${roomId}
       FOR UPDATE
@@ -3524,6 +3836,7 @@ export class RoomsService implements OnModuleDestroy {
       event_version: room.event_version,
       go_at: room.go_at ? room.go_at.toISOString() : null,
       finished_at: room.finished_at ? room.finished_at.toISOString() : null,
+      finish_grace_until: room.finish_grace_until ? room.finish_grace_until.toISOString() : null,
       members: activeMembers.map((m) => ({
         id: m.id,
         subject_id: m.subject_id,

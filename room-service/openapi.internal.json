@@ -126,6 +126,38 @@
         ]
       }
     },
+    "/internal/rooms/{id}/window": {
+      "get": {
+        "operationId": "InternalRoomsController_getInternalWindow",
+        "summary": "Internal race time window lookup for activity-service GPS filtering",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Race start and end timestamps"
+          },
+          "404": {
+            "description": "Room not found"
+          }
+        },
+        "tags": [
+          "internal-rooms"
+        ],
+        "security": [
+          {
+            "internal-token": []
+          }
+        ]
+      }
+    },
     "/admin/rooms/config": {
       "get": {
         "operationId": "AdminRoomsController_getConfig",
@@ -436,6 +468,12 @@
             "minimum": 30,
             "maximum": 86400,
             "example": 14400
+          },
+          "disconnect_finish_grace_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3600,
+            "example": 300
           },
           "paths_max_points": {
             "type": "number",

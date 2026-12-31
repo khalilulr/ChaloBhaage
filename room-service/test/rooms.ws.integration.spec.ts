@@ -567,7 +567,7 @@ describe('Rooms WebSocket Live Race Integration (PostgreSQL + Redis + ws)', () =
       ),
     ).toBe(false);
 
-    // Disconnect and stay silent past DISCONNECT_HOLD_S (5s) -> marked left with last distance 20
+    // Disconnect and stay silent past DISCONNECT_HOLD_S (5s) -> marked disconnected (never left) with last distance 20
     await runnerReconnFast.close();
     const keepHostAlive = setInterval(() => {
       if (hostWs.ws.readyState === WebSocket.OPEN) {
@@ -575,11 +575,17 @@ describe('Rooms WebSocket Live Race Integration (PostgreSQL + Redis + ws)', () =
       }
     }, 1500);
     try {
-      const leftMsg = await hostWs.waitForMessage(
-        (m) => m.type === 'member_state' && m.member_id === runnerMemberId && m.state === 'left',
+      const disconnectedMsg = await hostWs.waitForMessage(
+        (m) =>
+          m.type === 'member_state' && m.member_id === runnerMemberId && m.state === 'disconnected',
         10_000,
       );
-      expect(leftMsg.distance_m).toBe(20);
+      expect(disconnectedMsg.distance_m).toBe(20);
+      expect(
+        hostWs.messages.some(
+          (m) => m.type === 'member_state' && m.member_id === runnerMemberId && m.state === 'left',
+        ),
+      ).toBe(false);
     } finally {
       clearInterval(keepHostAlive);
     }

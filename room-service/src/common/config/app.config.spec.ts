@@ -36,9 +36,24 @@ describe('app.config validateEnv', () => {
       validateEnv({
         ...validEnv,
         NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://room:strong-room-db-password@localhost:5432/room_db',
+        REDIS_URL: 'redis://:strong-redis-password@localhost:6379',
+        RABBITMQ_URL: 'amqp://room:strong-rmq-password@localhost:5672',
         PUBLIC_BASE_URL: 'https://chalobhaage.in',
         INTERNAL_API_TOKEN: 'change-me-short',
       }),
     ).toThrow('INTERNAL_API_TOKEN');
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://room:strong-room-db-password@localhost:5432/room_db',
+        REDIS_URL: 'redis://localhost:6379',
+        RABBITMQ_URL: 'amqp://room:strong-rmq-password@localhost:5672',
+        PUBLIC_BASE_URL: 'https://chalobhaage.in',
+        INTERNAL_API_TOKEN: 'strong-production-token-1234',
+      }),
+    ).toThrow('REDIS_URL');
   });
 });

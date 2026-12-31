@@ -5,6 +5,8 @@ import {
   computeTimedEndAt,
   decideLiveMode,
   deriveRoomStatus,
+  evaluateDistanceFinishGrace,
+  isDisconnectGraceExpired,
   isTimedRaceExpired,
   selectNextHost,
   shouldRoomFinish,
@@ -150,5 +152,56 @@ describe('lobby-rules domain', () => {
         ],
       }),
     ).toBe(false);
+  });
+
+  it('starts configurable 5-min grace when all connected runners finish distance race and disconnected remain', () => {
+    const goAt = new Date('2026-12-10T10:00:00.000Z');
+    const now = new Date('2026-12-10T10:20:00.000Z');
+
+    const grace = evaluateDistanceFinishGrace({
+      mode: 'distance',
+      goAt,
+      raceTimeoutS: 14400,
+      disconnectGraceS: 300,
+      now,
+      members: [
+        { leftAt: null, removed: false, finished: true, connected: true },
+        { leftAt: null, removed: false, finished: false, connected: false },
+      ],
+    });
+    expect(grace).toEqual({
+      action: 'wait_grace',
+      graceUntil: new Date('2026-12-10T10:25:00.000Z'),
+    });
+
+    expect(
+      isDisconnectGraceExpired(
+        'distance',
+        (grace as { graceUntil: Date }).graceUntil,
+        new Date('2026-12-10T10:24:59.000Z'),
+      ),
+    ).toBe(false);
+    expect(
+      isDisconnectGraceExpired(
+        'distance',
+        (grace as { graceUntil: Date }).graceUntil,
+        new Date('2026-12-10T10:25:00.000Z'),
+      ),
+    ).toBe(true);
+
+    // If disconnected runner reconnects while still unfinished -> clear grace
+    expect(
+      evaluateDistanceFinishGrace({
+        mode: 'distance',
+        goAt,
+        raceTimeoutS: 14400,
+        disconnectGraceS: 300,
+        now,
+        members: [
+          { leftAt: null, removed: false, finished: true, connected: true },
+          { leftAt: null, removed: false, finished: false, connected: true },
+        ],
+      }),
+    ).toEqual({ action: 'clear_grace' });
   });
 });

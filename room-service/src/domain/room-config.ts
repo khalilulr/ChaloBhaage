@@ -46,6 +46,7 @@ export interface RoomSettingsConfig {
   lobby_idle_timeout_s: number;
   finished_retention_days: number;
   race_timeout_s: number;
+  disconnect_finish_grace_s: number;
   paths_max_points: number;
   paths_rate_limit_per_min: number;
 }
@@ -93,6 +94,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettingsConfig = {
   lobby_idle_timeout_s: 1800,
   finished_retention_days: 30,
   race_timeout_s: 14400,
+  disconnect_finish_grace_s: 300,
   paths_max_points: 500,
   paths_rate_limit_per_min: 60,
 };

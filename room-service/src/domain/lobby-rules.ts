@@ -107,6 +107,17 @@ export function isDistanceRaceTimedOut(
   return now.getTime() >= goAt.getTime() + raceTimeoutS * 1000;
 }
 
+export function isDisconnectGraceExpired(
+  mode: RoomMode | undefined,
+  finishGraceUntil: Date | null | undefined,
+  now: Date,
+): boolean {
+  if (mode !== 'distance' || !finishGraceUntil) {
+    return false;
+  }
+  return now.getTime() >= finishGraceUntil.getTime();
+}
+
 export function deriveRoomStatus(
   status: RoomStatus,
   goAt: Date | null,
@@ -114,6 +125,7 @@ export function deriveRoomStatus(
   mode?: RoomMode,
   targetValue?: number,
   raceTimeoutS?: number,
+  finishGraceUntil?: Date | null,
 ): RoomStatus {
   if (
     (status === 'countdown' || status === 'live') &&
@@ -126,7 +138,8 @@ export function deriveRoomStatus(
   if (
     (status === 'countdown' || status === 'live') &&
     mode !== undefined &&
-    isDistanceRaceTimedOut(mode, goAt, raceTimeoutS, now)
+    (isDistanceRaceTimedOut(mode, goAt, raceTimeoutS, now) ||
+      isDisconnectGraceExpired(mode, finishGraceUntil, now))
   ) {
     return 'finished';
   }
@@ -140,6 +153,7 @@ export interface RoomFinishCheckMember {
   leftAt: Date | null;
   removed: boolean;
   finished: boolean;
+  connected?: boolean;
 }
 
 export function shouldRoomFinish(params: {
@@ -147,6 +161,7 @@ export function shouldRoomFinish(params: {
   goAt: Date | null;
   targetValue: number;
   raceTimeoutS?: number;
+  finishGraceUntil?: Date | null;
   now: Date;
   members: readonly RoomFinishCheckMember[];
 }): boolean {
@@ -156,9 +171,59 @@ export function shouldRoomFinish(params: {
   if (isDistanceRaceTimedOut(params.mode, params.goAt, params.raceTimeoutS, params.now)) {
     return true;
   }
+  if (isDisconnectGraceExpired(params.mode, params.finishGraceUntil, params.now)) {
+    return true;
+  }
   const eligible = params.members.filter((m) => !m.removed);
   if (eligible.length === 0) {
     return false;
   }
   return eligible.every((m) => m.finished || m.leftAt !== null);
+}
+
+export type DistanceGraceDecision =
+  | { action: 'finalize_now' }
+  | { action: 'wait_grace'; graceUntil: Date }
+  | { action: 'clear_grace' };
+
+/**
+ * In a live distance race, once every connected (non-left) runner has finished while
+ * one or more disconnected runners remain unfinished, wait `disconnectGraceS` (default 300s)
+ * capped at `goAt + raceTimeoutS`, then mark the rest DNF.
+ */
+export function evaluateDistanceFinishGrace(params: {
+  mode: RoomMode;
+  goAt: Date | null;
+  raceTimeoutS?: number;
+  disconnectGraceS: number;
+  now: Date;
+  members: readonly RoomFinishCheckMember[];
+}): DistanceGraceDecision {
+  if (params.mode !== 'distance') {
+    return { action: 'clear_grace' };
+  }
+
+  const nonLeft = params.members.filter((m) => !m.removed && m.leftAt === null);
+  if (nonLeft.length === 0 || nonLeft.every((m) => m.finished)) {
+    return { action: 'finalize_now' };
+  }
+
+  const unfinishedConnected = nonLeft.filter((m) => !m.finished && m.connected !== false);
+  if (unfinishedConnected.length > 0) {
+    return { action: 'clear_grace' };
+  }
+
+  if (params.disconnectGraceS <= 0) {
+    return { action: 'finalize_now' };
+  }
+
+  const graceMs = params.now.getTime() + params.disconnectGraceS * 1000;
+  const maxDeadlineMs =
+    params.goAt && params.raceTimeoutS && params.raceTimeoutS > 0
+      ? params.goAt.getTime() + params.raceTimeoutS * 1000
+      : graceMs;
+  return {
+    action: 'wait_grace',
+    graceUntil: new Date(Math.min(graceMs, maxDeadlineMs)),
+  };
 }

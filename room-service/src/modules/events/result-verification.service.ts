@@ -8,20 +8,24 @@ import {
   colorKeyForColor,
   computeAdjustedRoomResults,
   extractInitial,
+  rankRaceResults,
 } from '../../domain';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import { RedisService } from '../../redis/redis.service';
 import { ContractValidatorService } from './contract-validator.service';
 
-export type ActivityVerificationNextStatus = 'verified' | 'needs_review' | 'rejected' | 'deleted';
+export type ActivityVerificationNextStatus =
+  'pending' | 'verified' | 'needs_review' | 'rejected' | 'deleted';
 
 interface LockedRoomSummary {
   id: string;
   mode: string;
+  target_value: number;
   status: string;
   event_version: number;
   results_version: number;
+  go_at: Date | null;
 }
 
 interface AffectedMemberPayload {
@@ -63,6 +67,9 @@ export class ResultVerificationService {
       roomId?: string | null;
       nextStatus: ActivityVerificationNextStatus;
       occurredAt: Date;
+      distanceM?: number;
+      durationS?: number;
+      endedAt?: Date;
       traceId?: string;
     },
   ): Promise<{
@@ -108,8 +115,48 @@ export class ResultVerificationService {
       attachActivityId: params.activityId,
       nextStatus: params.nextStatus,
       occurredAt: params.occurredAt,
+      distanceM: params.distanceM,
+      durationS: params.durationS,
+      endedAt: params.endedAt,
       traceId: params.traceId,
     });
+  }
+
+  async reconcileLateUpload(params: {
+    roomId: string;
+    memberId: string;
+    activityId: string;
+    nextStatus?: ActivityVerificationNextStatus;
+    distanceM: number;
+    durationS?: number;
+    endedAt?: Date;
+    occurredAt?: Date;
+    traceId?: string;
+  }): Promise<{ distance_m: number; finish_s: number | null } | null> {
+    const occurredAt = params.occurredAt ?? new Date();
+    const res = await this.txHelper.runInTransaction(async (tx) => {
+      const sync = await this.applyStatusChangeToResultInTx(tx, {
+        roomId: params.roomId,
+        memberId: params.memberId,
+        attachActivityId: params.activityId,
+        nextStatus: params.nextStatus ?? 'pending',
+        occurredAt,
+        distanceM: params.distanceM,
+        durationS: params.durationS,
+        endedAt: params.endedAt,
+        traceId: params.traceId,
+      });
+      const updated = await tx.result.findUnique({
+        where: { room_id_member_id: { room_id: params.roomId, member_id: params.memberId } },
+        select: { distance_m: true, finish_s: true },
+      });
+      return { sync, updated };
+    });
+
+    if (res.sync.wsBroadcast) {
+      await this.publishWsBroadcast(res.sync.wsBroadcast);
+    }
+    return res.updated ?? null;
   }
 
   async reconcileLiveActivityStatus(params: {
@@ -162,6 +209,9 @@ export class ResultVerificationService {
       attachActivityId?: string;
       nextStatus: ActivityVerificationNextStatus;
       occurredAt: Date;
+      distanceM?: number;
+      durationS?: number;
+      endedAt?: Date;
       traceId?: string;
     },
   ): Promise<{
@@ -169,7 +219,7 @@ export class ResultVerificationService {
     wsBroadcast?: { roomId: string; payload: Record<string, unknown> };
   }> {
     const roomRows = await tx.$queryRaw<LockedRoomSummary[]>`
-      SELECT "id", "mode", "status", "event_version", "results_version"
+      SELECT "id", "mode", "target_value", "status", "event_version", "results_version", "go_at"
       FROM "rooms"
       WHERE "id" = ${params.roomId}
       FOR UPDATE
@@ -222,14 +272,54 @@ export class ResultVerificationService {
     );
 
     const effectiveActivityId = target.activity_id ?? params.attachActivityId ?? null;
+    let effectiveDistanceM = target.distance_m;
+    let effectiveFinishS = target.finish_s;
+    let lateMetricsChanged = false;
+
+    if (
+      room.status === 'finished' &&
+      params.distanceM !== undefined &&
+      Number.isFinite(params.distanceM) &&
+      (target.activity_id === null || target.activity_id === effectiveActivityId)
+    ) {
+      const candidateDistanceM = Math.max(target.distance_m, params.distanceM);
+      let candidateFinishS = target.finish_s;
+      if (
+        mode === 'distance' &&
+        candidateFinishS === null &&
+        candidateDistanceM >= room.target_value
+      ) {
+        if (params.endedAt && room.go_at) {
+          candidateFinishS = Math.max(
+            1,
+            Math.round((params.endedAt.getTime() - room.go_at.getTime()) / 1000),
+          );
+        } else if (params.durationS !== undefined && Number.isFinite(params.durationS)) {
+          candidateFinishS = Math.max(1, Math.round(params.durationS));
+        }
+      }
+      if (
+        candidateDistanceM > target.distance_m ||
+        (target.finish_s === null && candidateFinishS !== null)
+      ) {
+        effectiveDistanceM = candidateDistanceM;
+        effectiveFinishS = candidateFinishS;
+        lateMetricsChanged = true;
+      }
+    }
+
     const statusChanged =
-      target.activity_status !== params.nextStatus || target.activity_id !== effectiveActivityId;
+      target.activity_status !== params.nextStatus ||
+      target.activity_id !== effectiveActivityId ||
+      lateMetricsChanged;
 
     await tx.result.update({
       where: { room_id_member_id: { room_id: room.id, member_id: target.member_id } },
       data: {
         activity_status: params.nextStatus,
         last_event_at: params.occurredAt,
+        distance_m: effectiveDistanceM,
+        finish_s: effectiveFinishS,
         ...(target.activity_id === null && effectiveActivityId !== null
           ? { activity_id: effectiveActivityId }
           : {}),
@@ -248,11 +338,41 @@ export class ResultVerificationService {
       };
     }
 
-    const updatedRows = rows.map((r) =>
+    let updatedRows = rows.map((r) =>
       r.member_id === target.member_id
-        ? { ...r, activity_status: params.nextStatus, activity_id: effectiveActivityId }
+        ? {
+            ...r,
+            activity_status: params.nextStatus,
+            activity_id: effectiveActivityId,
+            distance_m: effectiveDistanceM,
+            finish_s: effectiveFinishS,
+          }
         : r,
     );
+
+    if (lateMetricsChanged) {
+      const reranked = rankRaceResults(
+        mode,
+        updatedRows.map((r) => ({
+          memberId: r.member_id,
+          distanceM: r.distance_m,
+          finishS: r.finish_s,
+          leftEarly: r.left_early,
+        })),
+        this.config.tieWindowM,
+      );
+      const rerankById = new Map(reranked.map((r) => [r.memberId, r]));
+      updatedRows = updatedRows.map((r) => {
+        const rr = rerankById.get(r.member_id);
+        return rr ? { ...r, rank: rr.rank, tied: rr.tied } : r;
+      });
+      for (const rr of reranked) {
+        await tx.result.update({
+          where: { room_id_member_id: { room_id: room.id, member_id: rr.memberId } },
+          data: { rank: rr.rank, tied: rr.tied },
+        });
+      }
+    }
     const after = computeAdjustedRoomResults(
       mode,
       updatedRows.map((r) => ({
@@ -288,10 +408,19 @@ export class ResultVerificationService {
       const nextDisq = nextItem.verificationState === 'disqualified';
       const rankChanged = prevItem.rank !== nextItem.rank;
       const tieChanged = prevItem.tied !== nextItem.tied;
-      if (rankChanged || prevDisq !== nextDisq || tieChanged) {
+      const becameVerifiedFinisher =
+        (prevItem.verificationState === 'dnf' || prevItem.verificationState === 'pending') &&
+        nextItem.verificationState === 'verified';
+      if (
+        rankChanged ||
+        prevDisq !== nextDisq ||
+        tieChanged ||
+        becameVerifiedFinisher ||
+        lateMetricsChanged
+      ) {
         ranksOrTiesChanged = true;
       }
-      if (rankChanged || prevDisq !== nextDisq) {
+      if (rankChanged || prevDisq !== nextDisq || becameVerifiedFinisher) {
         const m = memberById.get(nextItem.memberId)!;
         affectedMembers.push({
           member_id: nextItem.memberId,
@@ -358,6 +487,28 @@ export class ResultVerificationService {
       });
     }
 
+    const participantUpdates = after.items
+      .filter((r) => !r.leftEarly)
+      .map((r) => {
+        const m = memberById.get(r.memberId)!;
+        const partStatus: 'valid' | 'disqualified' | 'dnf' =
+          r.verificationState === 'disqualified'
+            ? 'disqualified'
+            : r.runnerStatus === 'dnf'
+              ? 'dnf'
+              : 'valid';
+        return {
+          member_id: r.memberId,
+          subject_id: m.subject_id,
+          subject_type: m.subject_type === 'guest' ? ('guest' as const) : ('user' as const),
+          rank: r.rank,
+          tied: r.tied,
+          status: partStatus,
+          activity_id: r.activityId,
+          verification_state: r.verificationState,
+        };
+      });
+
     const eventId = generateEventId();
     const envelope = {
       event_id: eventId,
@@ -374,6 +525,7 @@ export class ResultVerificationService {
         trigger_subject_id: target.member.subject_id,
         podium_ids: after.podiumIds,
         affected_members: affectedMembers,
+        participant_updates: participantUpdates,
       },
     };
     const validation = this.contracts.validate('room.results_updated', envelope);
