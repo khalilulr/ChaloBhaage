@@ -694,4 +694,249 @@ describe('Step 3 Progression API, Ratings, Badges, Streaks, Merge & Purge Integr
     expect(await prisma.userBadge.findMany({ where: { user_id: userId } })).toHaveLength(0);
     expect(await prisma.levelRecord.findMany({ where: { user_id: userId } })).toHaveLength(0);
   });
+
+  it('reverses race Elo, wins, and leaderboard on rejection/deletion (once), recomputes remaining runners, and restores on appeal overturned', async () => {
+    const roomId = 'rm_race_verif_1';
+    const act1 = 'a_race_rv_1';
+    const [u1, u2, u3] = ['u_rv_p1', 'u_rv_p2', 'u_rv_p3'];
+
+    publishEvent(
+      'race.finished',
+      makeEnvelope(
+        'race.finished',
+        'room-service',
+        {
+          room_id: roomId,
+          mode: 'distance',
+          results: [
+            {
+              member_id: 'm1',
+              subject_id: u1,
+              subject_type: 'user',
+              rank: 1,
+              distance_m: 5000,
+              finish_s: 1000,
+              tied: false,
+              left_early: false,
+            },
+            {
+              member_id: 'm2',
+              subject_id: u2,
+              subject_type: 'user',
+              rank: 2,
+              distance_m: 5000,
+              finish_s: 1100,
+              tied: false,
+              left_early: false,
+            },
+            {
+              member_id: 'm3',
+              subject_id: u3,
+              subject_type: 'user',
+              rank: 3,
+              distance_m: 5000,
+              finish_s: 1200,
+              tied: false,
+              left_early: false,
+            },
+          ],
+        },
+        'ev_rv_race_fin_1',
+      ),
+    );
+
+    await waitFor(async () => {
+      const s = await prisma.userStats.findUnique({ where: { user_id: u1 } });
+      return s?.races_finished === 1 && s?.race_wins === 1;
+    });
+
+    const r1Init = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u1, type: 'run' } },
+    });
+    const r2Init = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u2, type: 'run' } },
+    });
+    const r3Init = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u3, type: 'run' } },
+    });
+    expect(r1Init.rating).toBeGreaterThan(1200);
+    expect(r2Init.rating).toBe(1200);
+    expect(r3Init.rating).toBeLessThan(1200);
+
+    // 1. Reject 1st-place u1 (activity.rejected) + duplicate event_id + room.results_updated -> reversed ONCE!
+    const rejEnv = {
+      ...makeEnvelope(
+        'activity.rejected',
+        'verification-service',
+        {
+          activity_id: act1,
+          owner_id: u1,
+          owner_type: 'user',
+          type: 'run',
+          started_at: new Date().toISOString(),
+          distance_m: 5000,
+          duration_s: 1000,
+          avg_pace_s_per_km: 200,
+          room_id: roomId,
+          risk_level: 'high',
+          config_version: 1,
+          review_id: 'rv_p_1',
+          source: 'review',
+        },
+        'ev_rv_race_rej_1',
+      ),
+      occurred_at: '2026-12-10T09:05:00Z',
+    };
+    publishEvent('activity.rejected', rejEnv);
+    publishEvent('activity.rejected', rejEnv);
+    publishEvent('room.results_updated', {
+      ...makeEnvelope(
+        'room.results_updated',
+        'room-service',
+        {
+          room_id: roomId,
+          results_version: 2,
+          reason: 'runner_disqualified',
+          trigger_activity_id: act1,
+          trigger_subject_id: u1,
+          podium_ids: ['m2', 'm3'],
+          affected_members: [
+            {
+              member_id: 'm1',
+              subject_id: u1,
+              subject_type: 'user',
+              previous_rank: 1,
+              new_rank: null,
+              disqualified: true,
+              restored: false,
+              verification_state: 'disqualified',
+            },
+            {
+              member_id: 'm2',
+              subject_id: u2,
+              subject_type: 'user',
+              previous_rank: 2,
+              new_rank: 1,
+              disqualified: false,
+              restored: false,
+              verification_state: 'pending',
+            },
+          ],
+        },
+        'ev_rv_room_upd_1',
+      ),
+      occurred_at: '2026-12-10T09:06:00Z',
+    });
+
+    await waitFor(async () => {
+      const s1 = await prisma.userStats.findUnique({ where: { user_id: u1 } });
+      const s2 = await prisma.userStats.findUnique({ where: { user_id: u2 } });
+      const pe = await prisma.processedEvent.findUnique({
+        where: { event_id: 'ev_rv_room_upd_1' },
+      });
+      return s1?.races_finished === 0 && s2?.race_wins === 1 && pe !== null;
+    });
+
+    const s1Dq = await prisma.userStats.findUniqueOrThrow({ where: { user_id: u1 } });
+    const s2Dq = await prisma.userStats.findUniqueOrThrow({ where: { user_id: u2 } });
+    const r1Dq = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u1, type: 'run' } },
+    });
+    const r2Dq = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u2, type: 'run' } },
+    });
+    const r3Dq = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u3, type: 'run' } },
+    });
+    expect(s1Dq.races_finished).toBe(0);
+    expect(s1Dq.race_wins).toBe(0);
+    expect(r1Dq.rating).toBe(1200);
+    expect(s2Dq.races_finished).toBe(1);
+    expect(s2Dq.race_wins).toBe(1);
+    expect(r2Dq.rating).toBe(1216);
+    expect(r3Dq.rating).toBe(1184);
+    expect(
+      await prisma.leaderboardRanking.findMany({ where: { user_id: u1, scope: 'global' } }),
+    ).toHaveLength(0);
+
+    // 2. Appeal overturned restores u1 rank/Elo/wins/streak and recomputes u2/u3 back to original (idempotent on duplicates)
+    const appealOverturnedEv = {
+      ...makeEnvelope(
+        'appeal.resolved',
+        'verification-service',
+        {
+          appeal_id: 'ap_rv_p_1',
+          activity_id: act1,
+          user_id: u1,
+          outcome: 'overturned',
+        },
+        'ev_rv_appeal_ov_1',
+      ),
+      occurred_at: '2026-12-10T09:10:00Z',
+    };
+    publishEvent('appeal.resolved', appealOverturnedEv);
+
+    await waitFor(async () => {
+      const s1 = await prisma.userStats.findUnique({ where: { user_id: u1 } });
+      return s1?.races_finished === 1 && s1?.race_wins === 1;
+    });
+
+    // Duplicate delivery (same and new event_id) must be idempotent and never double-apply
+    publishEvent('appeal.resolved', appealOverturnedEv);
+    publishEvent('appeal.resolved', {
+      ...appealOverturnedEv,
+      event_id: 'ev_rv_appeal_ov_1_dup',
+    });
+    await new Promise((r) => setTimeout(r, 400));
+
+    const r1Rest = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u1, type: 'run' } },
+    });
+    const r2Rest = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u2, type: 'run' } },
+    });
+    const s1Rest = await prisma.userStats.findUniqueOrThrow({ where: { user_id: u1 } });
+    const s2Rest = await prisma.userStats.findUniqueOrThrow({ where: { user_id: u2 } });
+    const u1StreakRest = await prisma.streak.findUnique({ where: { user_id: u1 } });
+    const u1DaysRest = await prisma.userActivityDay.findMany({ where: { user_id: u1 } });
+    expect(s1Rest.races_finished).toBe(1);
+    expect(s1Rest.race_wins).toBe(1);
+    expect(r1Rest.rating).toBe(r1Init.rating);
+    expect(r2Rest.rating).toBe(1200);
+    expect(s2Rest.race_wins).toBe(0);
+    expect(u1StreakRest?.current_days).toBe(1);
+    expect(u1StreakRest?.longest_days).toBe(1);
+    expect(u1DaysRest).toHaveLength(1);
+    expect(
+      await prisma.leaderboardRanking.findMany({ where: { user_id: u1, scope: 'global' } }),
+    ).toHaveLength(1);
+
+    // 3. Activity deleted permanently reverses once
+    publishEvent('activity.deleted', {
+      ...makeEnvelope(
+        'activity.deleted',
+        'activity-service',
+        {
+          activity_id: act1,
+          owner_id: u1,
+          owner_type: 'user',
+          type: 'run',
+          previous_status: 'verified',
+          started_at: new Date().toISOString(),
+          deleted_at: '2026-12-10T09:15:00Z',
+        },
+        'ev_rv_del_1',
+      ),
+      occurred_at: '2026-12-10T09:15:00Z',
+    });
+
+    await waitFor(async () => {
+      const s1 = await prisma.userStats.findUnique({ where: { user_id: u1 } });
+      return s1?.races_finished === 0;
+    });
+    const r1Del = await prisma.rating.findUniqueOrThrow({
+      where: { user_id_type: { user_id: u1, type: 'run' } },
+    });
+    expect(r1Del.rating).toBe(1200);
+  });
 });

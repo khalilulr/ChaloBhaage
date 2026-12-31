@@ -23,6 +23,7 @@ export interface VerificationEventInput {
   lastEventAt: Date | null;
   nextStatus: ActivityStatus;
   occurredAt: Date;
+  allowAppealOverride?: boolean;
 }
 
 export type VerificationTransitionOutcome =
@@ -40,7 +41,12 @@ export type VerificationTransitionOutcome =
 export function applyVerificationEvent(
   input: VerificationEventInput,
 ): VerificationTransitionOutcome {
-  if (isFinal(input.currentStatus)) {
+  const isAppealRestore =
+    input.allowAppealOverride === true &&
+    input.currentStatus === 'rejected' &&
+    input.nextStatus === 'verified';
+
+  if (isFinal(input.currentStatus) && !isAppealRestore) {
     return { applied: false, reason: 'already_final', status: input.currentStatus };
   }
 
@@ -48,7 +54,7 @@ export function applyVerificationEvent(
     return { applied: false, reason: 'stale_event', status: input.currentStatus };
   }
 
-  if (!canTransition(input.currentStatus, input.nextStatus)) {
+  if (!isAppealRestore && !canTransition(input.currentStatus, input.nextStatus)) {
     return { applied: false, reason: 'invalid_transition', status: input.currentStatus };
   }
 

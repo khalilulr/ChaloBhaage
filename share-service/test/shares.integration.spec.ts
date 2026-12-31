@@ -201,6 +201,8 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
                   finish_s: 1210,
                   tied: false,
                   coins_awarded: 60,
+                  activity_status: 'verified',
+                  verification_state: 'verified',
                 },
                 {
                   member_id: 'm_2',
@@ -211,6 +213,8 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
                   distance_m: 5000,
                   finish_s: 1245,
                   tied: false,
+                  activity_status: 'verified',
+                  verification_state: 'verified',
                 },
               ],
             },
@@ -749,5 +753,80 @@ describe('Share Service API & Events Integration (PostgreSQL + MinIO + RabbitMQ)
     const publicAfter = await request(app.getHttpServer()).get(`/s/${cardToken}`);
     expect(publicAfter.status).toBe(410);
     expect(publicAfter.text).toContain('This share card is no longer available.');
+  });
+
+  it('disables race share cards via RabbitMQ on room.results_updated when runner is disqualified', async () => {
+    const aliceJwt = await signJwt('u_alice', 'user');
+    const created = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Authorization', `Bearer ${aliceJwt}`)
+      .set('Idempotency-Key', 'int_race_dq_1')
+      .send({
+        room_id: 'r_finished',
+        theme_id: 'dusk',
+        options: { route: true, pace: true, coins: true, podium: true },
+      });
+    expect(created.status).toBe(201);
+    const raceToken = (created.body.data.url as string).split('/s/')[1];
+
+    const conn = await amqp.connect(rmqContainer.getAmqpUrl());
+    const ch = await conn.createConfirmChannel();
+    await ch.assertExchange('chalobhaage.events', 'topic', { durable: true });
+    await new Promise<void>((resolve, reject) => {
+      ch.publish(
+        'chalobhaage.events',
+        'room.results_updated',
+        Buffer.from(
+          JSON.stringify({
+            event_id: 'ev_room_upd_int_1',
+            type: 'room.results_updated',
+            version: 1,
+            occurred_at: '2026-12-12T11:00:00.000Z',
+            producer: 'room-service',
+            trace_id: 'tr_room_int',
+            payload: {
+              room_id: 'r_finished',
+              results_version: 2,
+              reason: 'runner_disqualified',
+              trigger_activity_id: 'a_alice_race',
+              trigger_subject_id: 'u_alice',
+              podium_ids: ['m_2'],
+              affected_members: [
+                {
+                  member_id: 'm_1',
+                  subject_id: 'u_alice',
+                  subject_type: 'user',
+                  previous_rank: 1,
+                  new_rank: null,
+                  disqualified: true,
+                  restored: false,
+                  verification_state: 'disqualified',
+                },
+              ],
+            },
+          }),
+        ),
+        { persistent: true, contentType: 'application/json' },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const row = await prisma.share.findUnique({ where: { id: created.body.data.id } });
+      if (row?.status === 'disabled') {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await ch.close();
+    await conn.close();
+
+    const rowAfter = await prisma.share.findUnique({ where: { id: created.body.data.id } });
+    expect(rowAfter?.status).toBe('disabled');
+    expect(rowAfter?.disabled_reason).toBe('runner_disqualified');
+
+    const publicAfter = await request(app.getHttpServer()).get(`/s/${raceToken}`);
+    expect(publicAfter.status).toBe(410);
   });
 });

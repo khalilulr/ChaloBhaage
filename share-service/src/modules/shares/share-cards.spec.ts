@@ -383,6 +383,9 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
                 finish_s: 1200,
                 tied: false,
                 coins_awarded: 60,
+                activity_id: 'a_run_ok',
+                activity_status: 'verified',
+                verification_state: 'verified',
               },
               {
                 member_id: 'm2',
@@ -393,6 +396,126 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
                 distance_m: 5000,
                 finish_s: 1260,
                 tied: false,
+                activity_id: 'a_bob',
+                activity_status: 'verified',
+                verification_state: 'verified',
+              },
+            ],
+          };
+        }
+        if (id === 'r_pending') {
+          return {
+            room_id: 'r_pending',
+            mode: 'distance',
+            status: 'finished',
+            finished_at: '2026-12-11T17:15:00.000Z',
+            route_polyline: LONG_POLYLINE,
+            results: [
+              {
+                member_id: 'm1',
+                subject_id: 'u_alice',
+                subject_type: 'user',
+                rank: 1,
+                distance_m: 5000,
+                finish_s: 1200,
+                activity_id: 'a_pending',
+                activity_status: 'pending',
+                verification_state: 'pending',
+              },
+            ],
+          };
+        }
+        if (id === 'r_disqualified') {
+          return {
+            room_id: 'r_disqualified',
+            mode: 'distance',
+            status: 'finished',
+            finished_at: '2026-12-11T17:15:00.000Z',
+            route_polyline: LONG_POLYLINE,
+            results: [
+              {
+                member_id: 'm1',
+                subject_id: 'u_alice',
+                subject_type: 'user',
+                rank: null,
+                original_rank: 1,
+                distance_m: 5000,
+                finish_s: 1100,
+                activity_id: 'a_rejected',
+                activity_status: 'rejected',
+                verification_state: 'disqualified',
+              },
+            ],
+          };
+        }
+        if (id === 'r_deleted_activity') {
+          return {
+            room_id: 'r_deleted_activity',
+            mode: 'distance',
+            status: 'finished',
+            finished_at: '2026-12-11T17:15:00.000Z',
+            route_polyline: LONG_POLYLINE,
+            results: [
+              {
+                member_id: 'm1',
+                subject_id: 'u_alice',
+                subject_type: 'user',
+                rank: 1,
+                distance_m: 5000,
+                finish_s: 1200,
+                activity_id: 'a_missing_404',
+                activity_status: 'verified',
+                verification_state: 'verified',
+              },
+            ],
+          };
+        }
+        if (id === 'r_adjusted') {
+          return {
+            room_id: 'r_adjusted',
+            mode: 'distance',
+            status: 'finished',
+            results_version: 2,
+            finished_at: '2026-12-11T17:15:00.000Z',
+            route_polyline: LONG_POLYLINE,
+            results: [
+              {
+                member_id: 'm0',
+                subject_id: 'u_cheater',
+                subject_type: 'user',
+                rank: null,
+                original_rank: 1,
+                distance_m: 5000,
+                finish_s: 900,
+                activity_status: 'rejected',
+                verification_state: 'disqualified',
+              },
+              {
+                member_id: 'm1',
+                subject_id: 'u_alice',
+                subject_type: 'user',
+                rank: 1,
+                original_rank: 2,
+                distance_m: 5000,
+                finish_s: 1200,
+                tied: false,
+                coins_awarded: 60,
+                activity_id: 'a_run_ok',
+                activity_status: 'verified',
+                verification_state: 'verified',
+              },
+              {
+                member_id: 'm2',
+                subject_id: 'u_carol',
+                subject_type: 'user',
+                rank: 2,
+                original_rank: 3,
+                distance_m: 5000,
+                finish_s: 1260,
+                tied: false,
+                activity_id: 'a_bob',
+                activity_status: 'verified',
+                verification_state: 'verified',
               },
             ],
           };
@@ -969,5 +1092,136 @@ describe('Share Cards API, Privacy, Config, Themes & Lifecycle', () => {
 
     const pageRes = await request(app.getHttpServer()).get(`/s/${token}`);
     expect(pageRes.status).toBe(410);
+  });
+
+  it('requires verified race activity and renders adjusted #N of M excluding disqualified runners', async () => {
+    const eligPending = await request(app.getHttpServer())
+      .get('/v1/share-cards/eligibility')
+      .query({ room_id: 'r_pending' });
+    expect(eligPending.status).toBe(200);
+    expect(eligPending.body.data.eligible).toBe(false);
+    expect(eligPending.body.data.reason).toBe('not_verified');
+
+    const createDisq = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Idempotency-Key', 'race_disq_1')
+      .send({
+        room_id: 'r_disqualified',
+        theme_id: 'chalk',
+        options: { route: true, pace: true, coins: false, podium: true },
+      });
+    expect(createDisq.status).toBe(422);
+
+    const eligDeleted = await request(app.getHttpServer())
+      .get('/v1/share-cards/eligibility')
+      .query({ room_id: 'r_deleted_activity' });
+    expect(eligDeleted.status).toBe(200);
+    expect(eligDeleted.body.data.eligible).toBe(false);
+
+    const eligAdj = await request(app.getHttpServer())
+      .get('/v1/share-cards/eligibility')
+      .query({ room_id: 'r_adjusted' });
+    expect(eligAdj.status).toBe(200);
+    expect(eligAdj.body.data.eligible).toBe(true);
+    expect(eligAdj.body.data.preview.podium_label).toBe('#1 of 2');
+
+    const createAdj = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Idempotency-Key', 'race_adj_1')
+      .send({
+        room_id: 'r_adjusted',
+        theme_id: 'chalk',
+        options: { route: true, pace: true, coins: true, podium: true },
+      });
+    expect(createAdj.status).toBe(201);
+    expect(lastSvgRendered).toContain('#1 of 2');
+    expect(lastSvgRendered).not.toContain('of 3');
+  });
+
+  it('disables race cards on room.results_updated (DQ & rank shift) and activity.rejected, allowing non-DQ regeneration', async () => {
+    const firstCard = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Idempotency-Key', 'race_shift_1')
+      .send({
+        room_id: 'r_ok',
+        theme_id: 'chalk',
+        options: { route: true, pace: true, coins: true, podium: true },
+      });
+    expect(firstCard.status).toBe(201);
+    const firstToken = String(firstCard.body.data.url).split('/').pop()!;
+
+    // Simulate position shift for u_alice in r_ok
+    await eventsHandler.handleEnvelope('room.results_updated', {
+      event_id: 'ev_room_upd_shift_1',
+      type: 'room.results_updated',
+      version: 1,
+      occurred_at: '2026-12-20T11:00:00.000Z',
+      producer: 'room-service',
+      trace_id: 'tr_room_upd',
+      payload: {
+        room_id: 'r_ok',
+        results_version: 2,
+        reason: 'ranks_adjusted',
+        trigger_activity_id: 'a_other',
+        trigger_subject_id: 'u_cheater',
+        podium_ids: ['m1', 'm2'],
+        affected_members: [
+          {
+            member_id: 'm1',
+            subject_id: 'u_alice',
+            subject_type: 'user',
+            previous_rank: 2,
+            new_rank: 1,
+            disqualified: false,
+            restored: false,
+            verification_state: 'verified',
+          },
+        ],
+      },
+    });
+
+    const oldLink = await request(app.getHttpServer()).get(`/s/${firstToken}`);
+    expect(oldLink.status).toBe(410);
+
+    // Non-DQ runner can regenerate a fresh active card
+    const regenCard = await request(app.getHttpServer())
+      .post('/v1/share-cards')
+      .set('Idempotency-Key', 'race_shift_2')
+      .send({
+        room_id: 'r_adjusted',
+        theme_id: 'chalk',
+        options: { route: true, pace: true, coins: true, podium: true },
+      });
+    expect(regenCard.status).toBe(201);
+    expect(regenCard.body.data.id).not.toBe(firstCard.body.data.id);
+
+    // Now reject u_alice's race activity via activity.rejected -> disables regenerated race card
+    await eventsHandler.handleEnvelope('activity.rejected', {
+      event_id: 'ev_act_rej_race_1',
+      type: 'activity.rejected',
+      version: 1,
+      occurred_at: '2026-12-20T12:00:00.000Z',
+      producer: 'verification-service',
+      trace_id: 'tr_rej',
+      payload: {
+        activity_id: 'a_run_ok',
+        owner_id: 'u_alice',
+        owner_type: 'user',
+        type: 'run',
+        started_at: '2026-12-10T05:34:56.000Z',
+        distance_m: 5000,
+        duration_s: 1200,
+        avg_pace_s_per_km: 240,
+        room_id: 'r_adjusted',
+        risk_level: 'high',
+        config_version: 1,
+        review_id: 'rev_1',
+        source: 'review',
+      },
+    });
+
+    const regenToken = String(regenCard.body.data.url).split('/').pop()!;
+    const afterReject = await request(app.getHttpServer()).get(`/s/${regenToken}`);
+    expect(afterReject.status).toBe(410);
   });
 });

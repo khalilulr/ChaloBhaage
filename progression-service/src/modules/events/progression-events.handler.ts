@@ -28,9 +28,11 @@ export class RetryableEventError extends Error {
 
 export const CONSUMED_EVENT_TYPES = [
   'activity.verified',
+  'activity.rejected',
   'activity.deleted',
   'appeal.resolved',
   'race.finished',
+  'room.results_updated',
   'premium.changed',
   'user.levels_blocked.changed',
   'shop.purchased',
@@ -100,6 +102,22 @@ export class ProgressionEventsHandler {
             duration_s: number;
             avg_pace_s_per_km: number;
             best_km_s: number | null;
+            splits?: number[];
+            room_id?: string | null;
+          }>,
+        );
+        return;
+
+      case 'activity.rejected':
+        await this.handleActivityRejected(
+          envelope as EventEnvelope<{
+            activity_id: string;
+            owner_id: string;
+            owner_type: OwnerType;
+            type: ActivityType;
+            started_at: string;
+            distance_m: number;
+            room_id: string | null;
           }>,
         );
         return;
@@ -135,6 +153,22 @@ export class ProgressionEventsHandler {
             room_id: string;
             mode: 'timed' | 'distance';
             results: RaceResultMemberInput[];
+          }>,
+        );
+        return;
+
+      case 'room.results_updated':
+        await this.handleRoomResultsUpdated(
+          envelope as EventEnvelope<{
+            room_id: string;
+            trigger_activity_id?: string | null;
+            trigger_subject_id?: string | null;
+            affected_members: Array<{
+              subject_id: string;
+              subject_type: string;
+              disqualified: boolean;
+              restored: boolean;
+            }>;
           }>,
         );
         return;
@@ -212,6 +246,7 @@ export class ProgressionEventsHandler {
       avg_pace_s_per_km: number;
       best_km_s: number | null;
       splits?: number[];
+      room_id?: string | null;
     }>,
   ): Promise<void> {
     try {
@@ -242,6 +277,13 @@ export class ProgressionEventsHandler {
           splits: envelope.payload.splits,
           trace_id: envelope.trace_id,
         });
+        await this.progressionService.linkVerifiedRaceActivityInTx?.(tx, {
+          activity_id: envelope.payload.activity_id,
+          user_id: envelope.payload.owner_id,
+          room_id: envelope.payload.room_id ?? null,
+          occurred_at: new Date(envelope.occurred_at),
+          trace_id: envelope.trace_id,
+        });
       });
     } catch (err) {
       if (err instanceof VerificationUnavailableError) {
@@ -249,6 +291,43 @@ export class ProgressionEventsHandler {
       }
       throw err;
     }
+  }
+
+  private async handleActivityRejected(
+    envelope: EventEnvelope<{
+      activity_id: string;
+      owner_id: string;
+      owner_type: OwnerType;
+      type: ActivityType;
+      started_at: string;
+      distance_m: number;
+      room_id: string | null;
+    }>,
+  ): Promise<void> {
+    await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
+      if (envelope.payload.owner_type !== 'user') {
+        return;
+      }
+      await this.progressionService.revokeActivityStreakDayInTx(tx, {
+        activity_id: envelope.payload.activity_id,
+        user_id: envelope.payload.owner_id,
+        type: envelope.payload.type,
+        started_at: envelope.payload.started_at,
+      });
+      await this.progressionService.revokeActivityStatsAndRatingInTx?.(tx, {
+        activity_id: envelope.payload.activity_id,
+        user_id: envelope.payload.owner_id,
+        type: envelope.payload.type,
+        distance_m: envelope.payload.distance_m,
+        room_id: envelope.payload.room_id ?? null,
+        occurred_at: new Date(envelope.occurred_at),
+        trace_id: envelope.trace_id,
+      });
+      await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.owner_id);
+      if (this.rankCache?.invalidateUser) {
+        await this.rankCache.invalidateUser(envelope.payload.owner_id);
+      }
+    });
   }
 
   private async handleAppealResolved(
@@ -265,6 +344,31 @@ export class ProgressionEventsHandler {
           activity_id: envelope.payload.activity_id,
           user_id: envelope.payload.user_id,
         });
+        await this.progressionService.revokeActivityStatsAndRatingInTx?.(tx, {
+          activity_id: envelope.payload.activity_id,
+          user_id: envelope.payload.user_id,
+          type: 'run',
+          occurred_at: new Date(envelope.occurred_at),
+          trace_id: envelope.trace_id,
+        });
+        await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.user_id);
+        if (this.rankCache?.invalidateUser) {
+          await this.rankCache.invalidateUser(envelope.payload.user_id);
+        }
+        return;
+      }
+
+      if (envelope.payload.outcome === 'overturned') {
+        await this.progressionService.restoreActivityFromAppealInTx?.(tx, {
+          activity_id: envelope.payload.activity_id,
+          user_id: envelope.payload.user_id,
+          occurred_at: new Date(envelope.occurred_at),
+          trace_id: envelope.trace_id,
+        });
+        await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.user_id);
+        if (this.rankCache?.invalidateUser) {
+          await this.rankCache.invalidateUser(envelope.payload.user_id);
+        }
       }
     });
   }
@@ -294,6 +398,9 @@ export class ProgressionEventsHandler {
         user_id: envelope.payload.owner_id,
         type: envelope.payload.type,
         distance_m: envelope.payload.distance_m,
+        occurred_at: new Date(envelope.occurred_at),
+        mark_deleted: true,
+        trace_id: envelope.trace_id,
       });
       await this.areaRanksService?.syncUserRankingsInTx(tx, envelope.payload.owner_id);
       if (this.rankCache?.invalidateUser) {
@@ -314,6 +421,31 @@ export class ProgressionEventsHandler {
         room_id: envelope.payload.room_id,
         mode: envelope.payload.mode,
         results: envelope.payload.results,
+        trace_id: envelope.trace_id,
+      });
+    });
+  }
+
+  private async handleRoomResultsUpdated(
+    envelope: EventEnvelope<{
+      room_id: string;
+      trigger_activity_id?: string | null;
+      trigger_subject_id?: string | null;
+      affected_members: Array<{
+        subject_id: string;
+        subject_type: string;
+        disqualified: boolean;
+        restored: boolean;
+      }>;
+    }>,
+  ): Promise<void> {
+    await this.processedEvents.runOnce(envelope.event_id, async (tx) => {
+      await this.progressionService.handleRoomResultsUpdatedInTx?.(tx, {
+        room_id: envelope.payload.room_id,
+        trigger_activity_id: envelope.payload.trigger_activity_id ?? null,
+        trigger_subject_id: envelope.payload.trigger_subject_id ?? null,
+        affected_members: envelope.payload.affected_members,
+        occurred_at: new Date(envelope.occurred_at),
         trace_id: envelope.trace_id,
       });
     });

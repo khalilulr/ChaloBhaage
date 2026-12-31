@@ -288,3 +288,36 @@ model AreaRankSnapshot {
   @@index([user_id, mode, scope, scope_key, snapshot_date(sort: Desc)], map: "idx_area_rank_snapshots_lookup")
   @@map("area_rank_snapshots")
 }
+
+model RaceParticipation {
+  room_id          String
+  user_id          String
+  member_id        String
+  activity_id      String?
+  mode             String
+  rank             Int
+  tied             Boolean   @default(false)
+  pre_rating       Int
+  applied_delta    Int       @default(0)
+  applied_finished Boolean   @default(false)
+  applied_win      Boolean   @default(false)
+  status           String    @default("valid")
+  last_event_at    DateTime? @db.Timestamptz(6)
+  updated_at       DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@id([room_id, user_id])
+  @@index([activity_id], map: "race_participations_activity_id_idx")
+  @@map("race_participations")
+}
+
+model RaceActivityState {
+  activity_id   String    @id
+  room_id       String
+  user_id       String
+  status        String
+  last_event_at DateTime? @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([room_id, user_id], map: "race_activity_states_room_user_idx")
+  @@map("race_activity_states")
+}

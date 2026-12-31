@@ -128,6 +128,8 @@ describe('Wallet Events & Outbox Integration (PostgreSQL + RabbitMQ)', () => {
       const types = [
         'activity.verified',
         'activity.flagged',
+        'activity.rejected',
+        'activity.deleted',
         'appeal.resolved',
         'level.cleared',
         'rank.changed',
@@ -147,9 +149,11 @@ describe('Wallet Events & Outbox Integration (PostgreSQL + RabbitMQ)', () => {
   }
 
   beforeAll(async () => {
-    pgContainer = await new PostgreSqlContainer('postgres:16-alpine').start();
+    pgContainer = await new PostgreSqlContainer('postgres:16-alpine')
+      .withStartupTimeout(120_000)
+      .start();
     rmqContainer = await new RabbitMQContainer('rabbitmq:3-management-alpine')
-      .withStartupTimeout(90_000)
+      .withStartupTimeout(120_000)
       .start();
 
     const baseUri = pgContainer.getConnectionUri();
@@ -917,5 +921,160 @@ describe('Wallet Events & Outbox Integration (PostgreSQL + RabbitMQ)', () => {
       15_000,
       50,
     );
+  });
+
+  it('reverses race activity coins on activity.rejected (forfeit hold) and activity.deleted after verify (idempotent debit)', async () => {
+    // Case A: Flagged race run -> held coins forfeited immediately when activity.rejected arrives
+    const flaggedRace = makeEnvelope(
+      'activity.flagged',
+      'verification-service',
+      {
+        activity_id: 'a_race_held_rej',
+        owner_id: 'u_race_wallet_1',
+        owner_type: 'user',
+        type: 'run',
+        started_at: '2026-12-09T08:00:00Z',
+        distance_m: 5000,
+        duration_s: 1200,
+        avg_pace_s_per_km: 240,
+        room_id: 'rm_wallet_1',
+        risk_level: 'high',
+        config_version: 1,
+      },
+      'ev_race_flag_wallet_1',
+    );
+    await eventsHandler.handleEnvelope('activity.flagged', flaggedRace);
+
+    const holdMid = await prisma.hold.findUnique({ where: { activity_id: 'a_race_held_rej' } });
+    expect(holdMid?.state).toBe('held');
+    expect((holdMid?.amount ?? 0) > 0).toBe(true);
+    expect(await ledgerService.getBalance('u_race_wallet_1')).toBe(0);
+
+    const rejRace = makeEnvelope(
+      'activity.rejected',
+      'verification-service',
+      {
+        activity_id: 'a_race_held_rej',
+        owner_id: 'u_race_wallet_1',
+        owner_type: 'user',
+        type: 'run',
+        started_at: '2026-12-09T08:00:00Z',
+        distance_m: 5000,
+        duration_s: 1200,
+        avg_pace_s_per_km: 240,
+        room_id: 'rm_wallet_1',
+        risk_level: 'high',
+        config_version: 1,
+        review_id: 'rev_wallet_1',
+        source: 'review',
+      },
+      'ev_race_rej_wallet_1',
+    );
+    await eventsHandler.handleEnvelope('activity.rejected', rejRace);
+    await eventsHandler.handleEnvelope('activity.rejected', {
+      ...rejRace,
+      event_id: 'ev_race_rej_wallet_1_dup',
+    });
+
+    const holdAfter = await prisma.hold.findUnique({ where: { activity_id: 'a_race_held_rej' } });
+    expect(holdAfter?.state).toBe('forfeited');
+    expect(holdAfter?.resolution).toBe('activity_rejected');
+    const heldAgg = await prisma.hold.aggregate({
+      where: { owner_id: 'u_race_wallet_1', state: 'held' },
+      _sum: { amount: true },
+    });
+    expect(heldAgg._sum.amount ?? 0).toBe(0);
+    expect(await ledgerService.getBalance('u_race_wallet_1')).toBe(0);
+
+    // Case A2: Appeal overturned after activity.rejected -> restores forfeited coins ONCE
+    const overturnEv = makeEnvelope(
+      'appeal.resolved',
+      'verification-service',
+      {
+        appeal_id: 'ap_race_rej_1',
+        activity_id: 'a_race_held_rej',
+        user_id: 'u_race_wallet_1',
+        outcome: 'overturned',
+      },
+      'ev_race_overturn_wallet_1',
+    );
+    await eventsHandler.handleEnvelope('appeal.resolved', overturnEv);
+    // Duplicate delivery (same and different event_id) and late activity.rejected replay must be no-ops
+    await eventsHandler.handleEnvelope('appeal.resolved', overturnEv);
+    await eventsHandler.handleEnvelope('appeal.resolved', {
+      ...overturnEv,
+      event_id: 'ev_race_overturn_wallet_1_dup',
+    });
+    await eventsHandler.handleEnvelope('activity.rejected', {
+      ...rejRace,
+      event_id: 'ev_race_rej_after_overturn_1',
+    });
+
+    const holdOverturned = await prisma.hold.findUnique({
+      where: { activity_id: 'a_race_held_rej' },
+    });
+    expect(holdOverturned?.state).toBe('released');
+    expect(holdOverturned?.resolution).toBe('appeal_overturned');
+    expect(await ledgerService.getBalance('u_race_wallet_1')).toBe(holdMid?.amount);
+
+    // Case B: Verified race run credited -> later deleted -> coins reversed exactly once
+    await eventsHandler.handleEnvelope(
+      'activity.verified',
+      makeEnvelope(
+        'activity.verified',
+        'verification-service',
+        {
+          activity_id: 'a_race_cred_del',
+          owner_id: 'u_race_wallet_2',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-09T08:00:00Z',
+          distance_m: 5000,
+          duration_s: 1500,
+          avg_pace_s_per_km: 300,
+          best_km_s: 280,
+          splits: [300, 300],
+          room_id: 'rm_wallet_2',
+          risk_level: 'low',
+          config_version: 1,
+          source: 'auto',
+        },
+        'ev_race_ver_wallet_2',
+      ),
+    );
+    const balBeforeDel = await ledgerService.getBalance('u_race_wallet_2');
+    expect(balBeforeDel).toBeGreaterThan(0);
+
+    await eventsHandler.handleEnvelope(
+      'activity.deleted',
+      makeEnvelope(
+        'activity.deleted',
+        'activity-service',
+        {
+          activity_id: 'a_race_cred_del',
+          owner_id: 'u_race_wallet_2',
+          owner_type: 'user',
+          type: 'run',
+          previous_status: 'verified',
+          started_at: '2026-12-09T08:00:00Z',
+          deleted_at: '2026-12-09T10:00:00Z',
+        },
+        'ev_race_del_wallet_2',
+      ),
+    );
+    expect(await ledgerService.getBalance('u_race_wallet_2')).toBe(0);
+
+    // Following activity.rejected cannot double-debit
+    await eventsHandler.handleEnvelope('activity.rejected', {
+      ...rejRace,
+      event_id: 'ev_race_rej_after_del_2',
+      payload: {
+        ...rejRace.payload,
+        activity_id: 'a_race_cred_del',
+        owner_id: 'u_race_wallet_2',
+        room_id: 'rm_wallet_2',
+      },
+    });
+    expect(await ledgerService.getBalance('u_race_wallet_2')).toBe(0);
   });
 });

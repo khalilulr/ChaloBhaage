@@ -62,13 +62,59 @@ describe('Counters & Level-Access Controllers', () => {
           reviewState: 'none',
           finalOutcome: null,
           decidedAt: null,
+          createdAt: new Date(),
           configVersion: 1,
           modelVersion: '2.0.0',
         })
-        .mockResolvedValueOnce(null),
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'as_2',
+          activityId: 'a_2',
+          ownerId: 'u_1',
+          ownerType: 'user',
+          verdict: 'flagged',
+          riskScore: 85,
+          riskLevel: 'high',
+          reviewState: 'decided',
+          finalOutcome: 'confirmed_suspicious',
+          decidedAt: new Date(),
+          createdAt: new Date(),
+          configVersion: 1,
+          modelVersion: '2.0.0',
+        })
+        .mockResolvedValueOnce({
+          id: 'as_2',
+          activityId: 'a_2',
+          ownerId: 'u_1',
+          ownerType: 'user',
+          verdict: 'flagged',
+          riskScore: 85,
+          riskLevel: 'high',
+          reviewState: 'decided',
+          finalOutcome: 'confirmed_suspicious',
+          decidedAt: new Date(),
+          createdAt: new Date(),
+          configVersion: 1,
+          modelVersion: '2.0.0',
+        }),
     } as unknown as AssessmentRepository;
 
-    const controller = new InternalVerificationController(countersService, assessmentRepo);
+    const prisma = {
+      appeal: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({ id: 'ap_2', status: 'open' }),
+      },
+    };
+
+    const controller = new InternalVerificationController(
+      countersService,
+      assessmentRepo,
+      prisma as never,
+      { appealWindowDays: 14 } as never,
+    );
     expect(await controller.getUserLevelAccess('u_1')).toMatchObject({
       user_id: 'u_1',
       levels_available: false,
@@ -78,10 +124,21 @@ describe('Counters & Level-Access Controllers', () => {
       activity_id: 'a_1',
       verdict: 'verified',
       risk_score: 0,
+      can_appeal: false,
     });
     await expect(controller.getActivityVerdict('a_missing')).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     } as Partial<AppException>);
+    expect(await controller.getActivityVerdict('a_2')).toMatchObject({
+      activity_id: 'a_2',
+      can_appeal: true,
+      appeal_status: null,
+    });
+    expect(await controller.getActivityVerdict('a_2')).toMatchObject({
+      activity_id: 'a_2',
+      can_appeal: false,
+      appeal_status: 'open',
+    });
   });
 
   it('AdminUsersController validates note on unblock-levels and returns profile', async () => {

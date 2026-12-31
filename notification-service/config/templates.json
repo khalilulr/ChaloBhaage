@@ -10,9 +10,17 @@
       "title": "ChaloBhaage",
       "body": "Run needs review"
     },
+    "activity.rejected": {
+      "title": "ChaloBhaage",
+      "body": "Activity status updated. Open the app to see the result."
+    },
     "appeal.resolved": {
       "title": "ChaloBhaage",
       "body": "Your appeal has been reviewed. Open the app to see the result."
+    },
+    "room.results_updated": {
+      "title": "ChaloBhaage",
+      "body": "Race results updated. Open the app to see updated standings."
     },
     "level.cleared": {
       "title": "ChaloBhaage",

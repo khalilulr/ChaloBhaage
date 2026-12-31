@@ -82,6 +82,31 @@ describe('ContractValidatorService', () => {
       },
     };
     expect(validator.validate('activity.flagged', flagged)).toEqual({ valid: true });
+
+    const rejected = {
+      event_id: 'ev_a_1_rejected',
+      type: 'activity.rejected',
+      version: 1,
+      occurred_at: '2026-12-01T06:35:00.000Z',
+      producer: 'verification-service',
+      trace_id: 'tr_1',
+      payload: {
+        activity_id: 'a_1',
+        owner_id: 'u_1',
+        owner_type: 'user',
+        type: 'run',
+        started_at: '2026-12-01T06:00:00.000Z',
+        distance_m: 5000,
+        duration_s: 1500,
+        avg_pace_s_per_km: 300,
+        room_id: 'room_1',
+        risk_level: 'high',
+        config_version: 1,
+        review_id: 'rv_1',
+        source: 'review',
+      },
+    };
+    expect(validator.validate('activity.rejected', rejected)).toEqual({ valid: true });
   });
 
   it('rejects unknown event type and missing required fields', () => {

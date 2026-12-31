@@ -7,12 +7,16 @@ export interface InternalRoomResultEntry {
   subject_id: string;
   subject_type: 'guest' | 'user';
   name?: string | null;
-  rank: number;
+  rank: number | null;
+  original_rank?: number | null;
   distance_m: number;
   finish_s: number | null;
   tied?: boolean;
   left_early?: boolean;
   finished?: boolean;
+  activity_id?: string | null;
+  activity_status?: string | null;
+  verification_state?: string | null;
   avg_pace_s_per_km?: number | null;
   coins_awarded?: number | null;
   route_polyline?: string | null;
@@ -23,6 +27,8 @@ export interface InternalRoomResultsRecord {
   mode: 'timed' | 'distance';
   status?: string;
   target_value?: number;
+  results_version?: number;
+  podium_ids?: string[];
   title?: string | null;
   duration_s?: number | null;
   finished_at?: string | null;

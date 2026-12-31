@@ -72,5 +72,31 @@ describe('ContractValidatorService', () => {
 
     const unknown = validator.validate('unknown.event', {});
     expect(unknown.valid).toBe(false);
+
+    expect(
+      validator.validate('activity.rejected', {
+        event_id: 'ev_rej_1',
+        type: 'activity.rejected',
+        version: 1,
+        occurred_at: '2026-12-09T09:00:00Z',
+        producer: 'verification-service',
+        trace_id: 'tr_rej_1',
+        payload: {
+          activity_id: 'a_race_rej_1',
+          owner_id: 'u_1',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-09T07:30:00Z',
+          distance_m: 5000,
+          duration_s: 1200,
+          avg_pace_s_per_km: 240,
+          room_id: 'rm_1',
+          risk_level: 'high',
+          config_version: 1,
+          review_id: 'rev_1',
+          source: 'review',
+        },
+      }),
+    ).toEqual({ valid: true });
   });
 });

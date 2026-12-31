@@ -50,6 +50,47 @@ describe('ContractValidatorService', () => {
         }),
       ],
       [
+        'activity.rejected',
+        makeEnvelope('activity.rejected', 'verification-service', {
+          activity_id: 'act_2',
+          owner_id: 'usr_1',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-10T08:00:00Z',
+          distance_m: 5000,
+          duration_s: 900,
+          avg_pace_s_per_km: 180,
+          room_id: 'rm_1',
+          risk_level: 'high',
+          config_version: 1,
+          review_id: 'rev_1',
+          source: 'review',
+        }),
+      ],
+      [
+        'room.results_updated',
+        makeEnvelope('room.results_updated', 'room-service', {
+          room_id: 'rm_1',
+          results_version: 2,
+          reason: 'runner_disqualified',
+          trigger_activity_id: 'act_2',
+          trigger_subject_id: 'usr_2',
+          podium_ids: ['m_1'],
+          affected_members: [
+            {
+              member_id: 'm_1',
+              subject_id: 'usr_1',
+              subject_type: 'user',
+              previous_rank: 2,
+              new_rank: 1,
+              disqualified: false,
+              restored: false,
+              verification_state: 'verified',
+            },
+          ],
+        }),
+      ],
+      [
         'appeal.resolved',
         makeEnvelope('appeal.resolved', 'verification-service', {
           appeal_id: 'apl_1',
