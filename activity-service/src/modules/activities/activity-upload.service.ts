@@ -8,7 +8,10 @@ import {
   ActivityValidationError,
   validateActivity,
 } from '../../domain/validation/activity-validator';
-import { TrackValidationError } from '../../domain/validation/track-validator';
+import {
+  TrackValidationError,
+  filterTrackPointsToWindow,
+} from '../../domain/validation/track-validator';
 import {
   ACTIVITY_REPOSITORY,
   ActivityRepository,
@@ -18,6 +21,7 @@ import { ActivityConfigService, DEFAULT_ACTIVITY_TRACKING_CONFIG } from './activ
 import { ActivityPersistenceService } from './activity-persistence.service';
 import { COIN_ESTIMATOR, CoinEstimator } from './coin-estimator';
 import { SubmitActivityResponseDto } from './dto/submit-activity.dto';
+import { RoomWindowClient } from './room-window.client';
 import { UploadBodyMeta } from './upload-body.interceptor';
 
 export interface SubmitUploadResult {
@@ -42,6 +46,7 @@ export class ActivityUploadService {
     @Inject(COIN_ESTIMATOR) private readonly coinEstimator: CoinEstimator,
     @Inject(APP_LOGGER) private readonly logger: AppLogger,
     @Optional() private readonly activityConfigService?: ActivityConfigService,
+    @Optional() private readonly roomWindowClient?: RoomWindowClient,
   ) {}
 
   async submit(params: SubmitUploadParams): Promise<SubmitUploadResult> {
@@ -207,6 +212,37 @@ export class ActivityUploadService {
           throw AppException.rateLimited(
             `Maximum pending activities cap (${this.config.maxPendingPerOwner}) reached.`,
           );
+        }
+
+        if (
+          roomId &&
+          validated.track &&
+          validated.activity_type !== 'treadmill' &&
+          this.roomWindowClient
+        ) {
+          const raceWindow = await this.roomWindowClient.fetchRaceWindow(roomId);
+          if (raceWindow?.go_at) {
+            try {
+              const filtered = filterTrackPointsToWindow({
+                points: validated.track,
+                startedAt: validated.started_at,
+                endedAt: validated.ended_at,
+                durationS: validated.duration_s,
+                windowStart: raceWindow.go_at,
+                windowEnd: raceWindow.end_at,
+              });
+              validated.track = filtered.points;
+              validated.started_at = filtered.startedAt;
+              validated.ended_at = filtered.endedAt;
+              validated.duration_s = filtered.durationS;
+            } catch (err) {
+              if (err instanceof ActivityValidationError || err instanceof TrackValidationError) {
+                outcomeResult = 'validation_failed';
+                throw this.mapDomainError(err);
+              }
+              throw err;
+            }
+          }
         }
       }
 

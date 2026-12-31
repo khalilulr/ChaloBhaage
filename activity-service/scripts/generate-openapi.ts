@@ -2,16 +2,10 @@ import 'reflect-metadata';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Test } from '@nestjs/testing';
-import { AppModule } from '../src/app.module';
-import {
-  configureApp,
-  createInternalSwaggerDocument,
-  createSwaggerDocument,
-} from '../src/app.setup';
 import { PrismaService } from '../src/prisma/prisma.service';
 
 async function main(): Promise<void> {
-  // Provide safe placeholder env vars so schema generation works without Postgres/Docker
+  // Provide safe placeholder env vars BEFORE loading AppModule (ConfigModule validates at import time)
   process.env['NODE_ENV'] = process.env['NODE_ENV'] ?? 'test';
   process.env['DISABLE_RABBITMQ'] = 'true';
   process.env['DATABASE_URL'] =
@@ -24,6 +18,11 @@ async function main(): Promise<void> {
     process.env['IDENTITY_JWKS_URL'] ?? 'http://localhost:3001/.well-known/jwks.json';
   process.env['INTERNAL_API_TOKEN'] =
     process.env['INTERNAL_API_TOKEN'] ?? 'openapi-placeholder-token';
+
+  const { AppModule } = await import('../src/app.module');
+  const { configureApp, createInternalSwaggerDocument, createSwaggerDocument } = await import(
+    '../src/app.setup'
+  );
 
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],

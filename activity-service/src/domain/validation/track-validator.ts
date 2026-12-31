@@ -156,3 +156,68 @@ export function validateTrack(
 
   return validated;
 }
+
+export interface RaceWindowFilterResult {
+  points: TrackPoint[];
+  startedAt: Date;
+  endedAt: Date;
+  durationS: number;
+  filteredOutCount: number;
+}
+
+/**
+ * Keeps only GPS points whose timestamps fall inside [windowStart, windowEnd] (inclusive).
+ * Rebases relative timestamps to the first kept point and clamps activity timestamps/duration.
+ */
+export function filterTrackPointsToWindow(params: {
+  points: readonly TrackPoint[];
+  startedAt: Date;
+  endedAt: Date;
+  durationS: number;
+  windowStart: Date;
+  windowEnd?: Date | null;
+}): RaceWindowFilterResult {
+  const startMs = params.windowStart.getTime();
+  const endMs = params.windowEnd ? params.windowEnd.getTime() : null;
+  const activityStartMs = params.startedAt.getTime();
+
+  const resolved: Array<{ pt: TrackPoint; absMs: number; isEpoch: boolean }> = [];
+  for (const pt of params.points) {
+    const isEpoch = pt.t >= 1_000_000_000;
+    const absMs = isEpoch ? pt.t * 1000 : activityStartMs + pt.t * 1000;
+    if (absMs >= startMs && (endMs === null || absMs <= endMs)) {
+      resolved.push({ pt, absMs, isEpoch });
+    }
+  }
+
+  if (resolved.length < 2) {
+    throw new TrackValidationError(
+      'RACE_TRACK_OUTSIDE_WINDOW',
+      'Fewer than 2 GPS track points fall inside the race time window.',
+      'track',
+    );
+  }
+
+  const firstMs = resolved[0].absMs;
+  const lastMs = resolved[resolved.length - 1].absMs;
+  const points: TrackPoint[] = resolved.map((entry) => ({
+    ...entry.pt,
+    t: entry.isEpoch ? entry.pt.t : Math.max(0, (entry.absMs - firstMs) / 1000),
+  }));
+
+  const effectiveStartedAt = new Date(firstMs);
+  const effectiveEndedAt = new Date(Math.max(firstMs + 1000, lastMs));
+  const spanS = Math.max(
+    1,
+    Math.round((effectiveEndedAt.getTime() - effectiveStartedAt.getTime()) / 1000),
+  );
+  const effectiveDurationS = Math.min(params.durationS, spanS);
+
+  return {
+    points,
+    startedAt: effectiveStartedAt,
+    endedAt: effectiveEndedAt,
+    durationS: effectiveDurationS,
+    filteredOutCount: params.points.length - points.length,
+  };
+}

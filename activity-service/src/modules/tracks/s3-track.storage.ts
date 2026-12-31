@@ -24,10 +24,12 @@ const BASE_BACKOFF_MS = 50;
 export class S3TrackStorage implements TrackStorage, OnModuleDestroy {
   private readonly logger = new Logger(S3TrackStorage.name);
   private readonly client: S3Client;
+  private readonly publicClient: S3Client | null;
   private readonly bucket: string;
 
   constructor(private readonly config: AppConfig) {
     const endpoint = this.config.s3Endpoint;
+    const publicEndpoint = this.config.s3PublicEndpoint;
     this.bucket = this.config.s3Bucket;
     this.client = new S3Client({
       region: this.config.s3Region,
@@ -39,10 +41,24 @@ export class S3TrackStorage implements TrackStorage, OnModuleDestroy {
       // Disable SDK's built-in excessive retries so our bounded retry policy controls latency
       maxAttempts: 1,
     });
+    this.publicClient =
+      publicEndpoint && publicEndpoint !== endpoint
+        ? new S3Client({
+            region: this.config.s3Region,
+            endpoint: publicEndpoint,
+            forcePathStyle: true,
+            credentials: {
+              accessKeyId: this.config.s3AccessKey,
+              secretAccessKey: this.config.s3SecretKey,
+            },
+            maxAttempts: 1,
+          })
+        : null;
   }
 
   onModuleDestroy(): void {
     this.client.destroy();
+    this.publicClient?.destroy();
   }
 
   async put(key: string, gzipBuffer: Buffer): Promise<void> {
@@ -107,7 +123,8 @@ export class S3TrackStorage implements TrackStorage, OnModuleDestroy {
   async signedGetUrl(key: string, ttlSeconds: number): Promise<string> {
     try {
       const command = new GetObjectCommand({ Bucket: this.bucket, Key: key });
-      return await getSignedUrl(this.client, command, { expiresIn: ttlSeconds });
+      const signer = this.publicClient ?? this.client;
+      return await getSignedUrl(signer, command, { expiresIn: ttlSeconds });
     } catch (err) {
       throw new StorageUnavailableError(`Failed generating signed URL for key ${key}`, err);
     }

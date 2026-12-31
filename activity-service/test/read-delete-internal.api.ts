@@ -256,13 +256,13 @@ describe('Step 5 Read, Delete & Internal API (Supertest + Testcontainers)', () =
       expect(verifiedRes.body.data.coins_awarded).toBe(42);
       expect(verifiedRes.body.data.level_result).toEqual({ cleared: true, new_level: 3 });
 
-      // needs_review restricted shape
+      // needs_review shape with restricted sharing and appeal enabled
       await prisma.activity.update({ where: { id: runId }, data: { status: 'needs_review' } });
       const reviewRes = await request(app.getHttpServer())
         .get(`/v1/activities/${runId}`)
         .set('Authorization', `Bearer ${ownerToken}`)
         .expect(200);
-      expect(reviewRes.body.data).toEqual({
+      expect(reviewRes.body.data).toMatchObject({
         id: runId,
         type: 'run',
         status: 'needs_review',
@@ -270,8 +270,14 @@ describe('Step 5 Read, Delete & Internal API (Supertest + Testcontainers)', () =
         distance_m: expect.any(Number),
         duration_s: 1560,
         appeal_available: true,
+        can_appeal: true,
+        can_share: false,
+        share_disabled_reason: 'pending_review',
         coins_held: true,
+        coins: { amount: 42, status: 'held' },
       });
+      expect(reviewRes.body.data.splits).toHaveLength(5);
+      expect(reviewRes.body.data.route_preview?.points?.length).toBeGreaterThan(0);
 
       // rejected shape
       await prisma.activity.update({ where: { id: runId }, data: { status: 'rejected' } });
