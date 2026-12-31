@@ -21,6 +21,14 @@ const SAMPLE_REQUEST_FOR_ROUTE: Record<
     method: 'POST',
     path: '/v1/auth/reset-password',
   },
+  'identity-web-reset-password': {
+    method: 'GET',
+    path: '/reset-password',
+  },
+  'identity-web-delete-account': {
+    method: 'GET',
+    path: '/delete-account',
+  },
   'identity-auth': { method: 'POST', path: '/v1/auth/login' },
   'identity-me': { method: 'GET', path: '/v1/me' },
   'identity-me-cancel-deletion': {

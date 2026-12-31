@@ -20,7 +20,7 @@
     "docs:export": "ts-node scripts/export-docs.ts",
     "openapi:check": "ts-node scripts/build-openapi.ts --check && ts-node scripts/export-docs.ts --check",
     "test": "jest --runInBand",
-    "test:unit": "jest --testPathPattern=test/route-table\\.spec\\.ts$",
+    "test:unit": "jest --testPathPattern=test/(route-table|app\\.config)\\.spec\\.ts$",
     "test:api": "jest --testPathPattern=test/.*\\.api\\.spec\\.ts$ --runInBand",
     "test:cov": "jest --coverage --runInBand"
   },

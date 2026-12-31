@@ -7,7 +7,7 @@ import {
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
 import { CircuitBreakerModule } from './circuit-breaker/circuit-breaker.module';
-import { AppConfig } from './config/app.config';
+import { AppConfig, validateEnv } from './config/app.config';
 import { HealthModule } from './health/health.module';
 import { ProxyMiddleware } from './proxy/proxy.middleware';
 import { ProxyModule } from './proxy/proxy.module';
@@ -17,6 +17,7 @@ import { RateLimitModule } from './rate-limit/rate-limit.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      validate: validateEnv,
     }),
     AuthModule,
     RateLimitModule,
