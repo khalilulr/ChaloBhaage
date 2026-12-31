@@ -1,5 +1,92 @@
+import * as crypto from 'crypto';
 import { registerAs } from '@nestjs/config';
 import { normalizePemKey } from '../../domain/token/pem-key';
+
+const DEV_JWT_PUBLIC_KEY_SHA256 =
+  '82178c63a0e53f036204cc8b90632572c92e72639d4396b4615a9c39964f2cea';
+
+const WEAK_SECRETS = new Set([
+  'secret',
+  'password',
+  'changeme',
+  'postgres',
+  'minioadmin',
+  'guest',
+  'identity_pass',
+  'admin123!',
+]);
+
+function isWeakProdSecret(raw: unknown, minLen = 16): boolean {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const lower = s.toLowerCase();
+  if (s.length < minLen || WEAK_SECRETS.has(lower)) return true;
+  return (
+    lower.startsWith('dev-') ||
+    lower.startsWith('change-me') ||
+    lower.startsWith('replace-with') ||
+    lower.startsWith('placeholder')
+  );
+}
+
+function assertStrongUrlCreds(rawUrl: unknown, name: string, rejectDefaultGuest = false): void {
+  const val = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!val) throw new Error(`Missing required env var in production: ${name}`);
+  let parsed: URL;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error(`Invalid URL in production: ${name}`);
+  }
+  const pass = parsed.password ? decodeURIComponent(parsed.password) : '';
+  if (isWeakProdSecret(pass, 12)) {
+    throw new Error(`${name} must use a strong non-default password in production.`);
+  }
+  if (rejectDefaultGuest && parsed.username === 'guest' && pass === 'guest') {
+    throw new Error(`${name} must not use default guest/guest credentials in production.`);
+  }
+}
+
+export function validateEnv(env: Record<string, unknown>): Record<string, unknown> {
+  const nodeEnv = String(env['NODE_ENV'] ?? 'development');
+  if (nodeEnv !== 'production') {
+    return env;
+  }
+
+  assertStrongUrlCreds(env['DATABASE_URL'], 'DATABASE_URL');
+  assertStrongUrlCreds(env['RABBITMQ_URL'], 'RABBITMQ_URL', true);
+
+  if (isWeakProdSecret(env['INTERNAL_API_TOKEN'], 16)) {
+    throw new Error('INTERNAL_API_TOKEN must be a strong non-default secret in production.');
+  }
+
+  const privKey = normalizePemKey(String(env['JWT_PRIVATE_KEY'] ?? '')).trim();
+  const pubKey = normalizePemKey(String(env['JWT_PUBLIC_KEY'] ?? '')).trim();
+  if (privKey.length < 100 || pubKey.length < 100) {
+    throw new Error('JWT_PRIVATE_KEY and JWT_PUBLIC_KEY are required in production.');
+  }
+  const pubHash = crypto.createHash('sha256').update(pubKey).digest('hex');
+  if (pubHash === DEV_JWT_PUBLIC_KEY_SHA256) {
+    throw new Error(
+      'JWT_PUBLIC_KEY / JWT_PRIVATE_KEY must be rotated (dev key rejected in production).',
+    );
+  }
+
+  const emailMode = String(env['EMAIL_MODE'] ?? 'smtp')
+    .trim()
+    .toLowerCase();
+  if (emailMode === 'smtp') {
+    const smtpHost = String(env['SMTP_HOST'] ?? '').trim();
+    if (!smtpHost) {
+      throw new Error('SMTP_HOST is required in production when EMAIL_MODE=smtp.');
+    }
+    const smtpPass = String(env['SMTP_PASS'] ?? '');
+    if (String(env['SMTP_USER'] ?? '').trim().length > 0 && isWeakProdSecret(smtpPass, 8)) {
+      throw new Error('SMTP_PASS must not use a weak/dev placeholder in production.');
+    }
+  }
+
+  return env;
+}
 
 export default registerAs('app', () => {
   const parsedPort = parseInt(process.env.PORT ?? '3001', 10);
@@ -56,6 +143,15 @@ export default registerAs('app', () => {
         10,
       ),
       resetUrlBase: process.env.PASSWORD_RESET_URL_BASE ?? 'http://localhost:3000/reset-password',
+    },
+    email: {
+      mode: (process.env.EMAIL_MODE ?? '').trim().toLowerCase(),
+      smtpHost: process.env.SMTP_HOST ?? '',
+      smtpPort: parseInt(process.env.SMTP_PORT ?? '587', 10),
+      smtpSecure: process.env.SMTP_SECURE === 'true',
+      smtpUser: process.env.SMTP_USER ?? '',
+      smtpPass: process.env.SMTP_PASS ?? '',
+      from: process.env.EMAIL_FROM ?? 'ChaloBhaage <noreply@chalobhaage.local>',
     },
     otel: {
       serviceName: process.env.OTEL_SERVICE_NAME ?? 'identity-service',

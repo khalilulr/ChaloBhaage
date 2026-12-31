@@ -76,8 +76,11 @@ describe('Identity Service Integration (Testcontainers Postgres + RabbitMQ)', ()
         .withDatabase('identity_db')
         .withUsername('identity')
         .withPassword('identity_pass')
+        .withStartupTimeout(120_000)
         .start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
+      new RabbitMQContainer('rabbitmq:3.13-management-alpine')
+        .withStartupTimeout(120_000)
+        .start(),
     ]);
 
     const dbUrl = pgContainer.getConnectionUri();
