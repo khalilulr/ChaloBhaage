@@ -88,3 +88,8 @@ $RECYCLE.BIN/
 # keep prisma/migrations and schema.prisma tracked; ignore generated engines and local DBs
 prisma/*.db
 prisma/*.db-journal
+
+# ---- TLS certs, prod env and local backups ----
+infra/certs/
+*.crt
+backups/
