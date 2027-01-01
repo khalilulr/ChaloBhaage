@@ -29,6 +29,10 @@ export interface InternalActivityStatusResult {
   id: string;
   status: string;
   room_id: string | null;
+  computed_distance_m?: number | null;
+  duration_s?: number | null;
+  started_at?: string | null;
+  ended_at?: string | null;
   deleted_at?: string | null;
 }
 
@@ -187,10 +191,23 @@ export class ActivityClientService {
 
     try {
       const json = (await res.json()) as {
-        data?: { id?: unknown; status?: unknown; room_id?: unknown; deleted_at?: unknown };
+        data?: {
+          id?: unknown;
+          status?: unknown;
+          room_id?: unknown;
+          computed_distance_m?: unknown;
+          duration_s?: unknown;
+          started_at?: unknown;
+          ended_at?: unknown;
+          deleted_at?: unknown;
+        };
         id?: unknown;
         status?: unknown;
         room_id?: unknown;
+        computed_distance_m?: unknown;
+        duration_s?: unknown;
+        started_at?: unknown;
+        ended_at?: unknown;
         deleted_at?: unknown;
       };
       const data = json.data ?? json;
@@ -204,6 +221,11 @@ export class ActivityClientService {
             id: typeof data.id === 'string' ? data.id : activityId,
             status: data.status,
             room_id: typeof data.room_id === 'string' ? data.room_id : null,
+            computed_distance_m:
+              typeof data.computed_distance_m === 'number' ? data.computed_distance_m : null,
+            duration_s: typeof data.duration_s === 'number' ? data.duration_s : null,
+            started_at: typeof data.started_at === 'string' ? data.started_at : null,
+            ended_at: typeof data.ended_at === 'string' ? data.ended_at : null,
             deleted_at: null,
           },
         };

@@ -22,9 +22,17 @@ async function bootstrap() {
   app.set('trust proxy', config.trustProxy);
 
   app.use(helmet());
+  if (config.allowedOrigins.length > 0) {
+    app.enableCors({
+      origin: config.allowedOrigins,
+      credentials: true,
+    });
+  }
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  setupGatewaySwagger(app);
+  if (config.swaggerEnabled) {
+    setupGatewaySwagger(app);
+  }
 
   await app.listen(config.port, '0.0.0.0');
   logger.log(`API gateway listening on port ${config.port}`, 'Bootstrap');

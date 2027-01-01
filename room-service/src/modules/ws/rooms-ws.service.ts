@@ -192,6 +192,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       room.mode as RoomMode,
       room.target_value,
       earlyCfg.race_timeout_s,
+      room.finish_grace_until,
     );
 
     // Members who left in lobby before start cannot connect without rejoining
@@ -251,8 +252,8 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    // Reconnect before room finishes: restore active state if previously marked left silently
-    let reconnectedFromLeft = false;
+    // Reconnect before room finishes: restore active state if previously disconnected or left silently
+    let reconnectedFromDisconnected = !member.connected || member.left_at !== null;
     if (
       member.left_at !== null &&
       (effectiveStatus === 'countdown' || effectiveStatus === 'live')
@@ -275,7 +276,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         where: { id: member.id, left_at: { not: null }, removed: false },
         data: { left_at: null },
       });
-      reconnectedFromLeft = updated.count > 0;
+      reconnectedFromDisconnected = reconnectedFromDisconnected || updated.count > 0;
     }
 
     const client: ConnectedClient = {
@@ -329,6 +330,10 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         last_seen_ms: now.getTime(),
       });
 
+      if (effectiveStatus === 'countdown' || effectiveStatus === 'live') {
+        await this.roomsService.clearDisconnectFinishGraceIfUnfinished(room.id, member.id);
+      }
+
       // Ensure Redis state is present and fresh
       const refreshedMembers = await this.prisma.member.findMany({
         where:
@@ -370,7 +375,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       };
       await this.redis.setRoomState(room.id, snapshot, ROOM_REDIS_FINISH_TTL_S);
 
-      if (reconnectedFromLeft) {
+      if (reconnectedFromDisconnected) {
         const progress = await this.redis.getMemberProgress(room.id, member.id);
         await this.redis.publishRoomFanout({
           roomId: room.id,
@@ -482,8 +487,29 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
     if (stillConnectedLocally) return;
 
     const now = new Date();
+    const state = await this.loadRoomState(client.roomId).catch(() => null);
+    const cfg = await this.roomConfigService.getSettings();
+    const effectiveStatus = state
+      ? deriveRoomStatus(
+          state.status,
+          state.go_at ? new Date(state.go_at) : null,
+          now,
+          state.mode,
+          state.target_value,
+          cfg.race_timeout_s,
+          state.finish_grace_until ? new Date(state.finish_grace_until) : null,
+        )
+      : null;
+
+    const nextPresenceState: RedisMemberPresence['state'] =
+      existing.state === 'left'
+        ? 'left'
+        : effectiveStatus === 'live'
+          ? 'disconnected'
+          : existing.state;
+
     await this.redis.setMemberPresence(client.roomId, client.memberId, {
-      state: existing.state,
+      state: nextPresenceState,
       connected: false,
       last_seen_ms: existing.last_seen_ms,
     });
@@ -494,17 +520,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       })
       .catch(() => undefined);
 
-    const state = await this.loadRoomState(client.roomId).catch(() => null);
-    if (state) {
-      const cfg = await this.roomConfigService.getSettings();
-      const effectiveStatus = deriveRoomStatus(
-        state.status,
-        state.go_at ? new Date(state.go_at) : null,
-        now,
-        state.mode,
-        state.target_value,
-        cfg.race_timeout_s,
-      );
+    if (state && effectiveStatus) {
       if (effectiveStatus === 'lobby' || effectiveStatus === 'live') {
         const updatedState: RedisRoomStateSnapshot = {
           ...state,
@@ -520,31 +536,49 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
             channel: 'main',
             payload: this.buildLobbyPayload(updatedState, cfg, undefined, now),
           });
-        } else if (updatedState.live_mode === 'live') {
-          const [allProgress, allPresence] = await Promise.all([
-            this.redis.getAllProgress(client.roomId),
-            this.redis.getAllPresence(client.roomId),
-          ]);
-          allPresence[client.memberId] = {
-            state: existing.state,
-            connected: false,
-            last_seen_ms: existing.last_seen_ms,
-          };
-          const version = await this.redis.nextWsVersion(
-            client.roomId,
-            updatedState.event_version ?? 1,
-          );
-          await this.redis.publishRoomFanout({
-            roomId: client.roomId,
-            channel: 'main',
-            payload: this.buildEnrichedStandingsEnvelope(
-              updatedState,
-              allProgress,
-              allPresence,
-              now,
-              version,
-            ),
-          });
+        } else {
+          if (nextPresenceState === 'disconnected') {
+            const prog = await this.redis.getMemberProgress(client.roomId, client.memberId);
+            await this.redis.publishRoomFanout({
+              roomId: client.roomId,
+              channel: 'main',
+              payload: {
+                type: 'member_state',
+                room_id: client.roomId,
+                member_id: client.memberId,
+                state: 'disconnected',
+                distance_m: prog?.distance_m ?? 0,
+                server_time: now.toISOString(),
+              },
+            });
+          }
+          if (updatedState.live_mode === 'live') {
+            const [allProgress, allPresence] = await Promise.all([
+              this.redis.getAllProgress(client.roomId),
+              this.redis.getAllPresence(client.roomId),
+            ]);
+            allPresence[client.memberId] = {
+              state: nextPresenceState,
+              connected: false,
+              last_seen_ms: existing.last_seen_ms,
+            };
+            const version = await this.redis.nextWsVersion(
+              client.roomId,
+              updatedState.event_version ?? 1,
+            );
+            await this.redis.publishRoomFanout({
+              roomId: client.roomId,
+              channel: 'main',
+              payload: this.buildEnrichedStandingsEnvelope(
+                updatedState,
+                allProgress,
+                allPresence,
+                now,
+                version,
+              ),
+            });
+          }
+          await this.roomsService.syncDisconnectFinishGrace(client.roomId);
         }
       }
     }
@@ -596,12 +630,63 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const prevPresence = await this.redis.getMemberPresence(client.roomId, client.memberId);
+    const wasDisconnected =
+      prevPresence?.state === 'disconnected' || prevPresence?.connected === false;
+
     // Update presence heartbeat timestamp on any valid JSON message
     await this.redis.setMemberPresence(client.roomId, client.memberId, {
       state: 'active',
       connected: true,
       last_seen_ms: nowMs,
     });
+
+    const nowDateForPresence = new Date(nowMs);
+    if (wasDisconnected) {
+      await this.prisma.member
+        .updateMany({
+          where: { id: client.memberId, left_at: null, removed: false },
+          data: { connected: true, disconnected_at: null, last_seen_at: nowDateForPresence },
+        })
+        .catch(() => undefined);
+      await this.roomsService.clearDisconnectFinishGraceIfUnfinished(
+        client.roomId,
+        client.memberId,
+      );
+      const stateForReconnect = await this.loadRoomState(client.roomId).catch(() => null);
+      if (stateForReconnect) {
+        await this.redis.setRoomState(
+          client.roomId,
+          {
+            ...stateForReconnect,
+            members: stateForReconnect.members.map((m) =>
+              m.id === client.memberId ? { ...m, connected: true } : m,
+            ),
+          },
+          ROOM_REDIS_FINISH_TTL_S,
+        );
+      }
+      const prog = await this.redis.getMemberProgress(client.roomId, client.memberId);
+      await this.redis.publishRoomFanout({
+        roomId: client.roomId,
+        channel: 'main',
+        payload: {
+          type: 'member_state',
+          room_id: client.roomId,
+          member_id: client.memberId,
+          state: 'active',
+          distance_m: prog?.distance_m ?? 0,
+          server_time: nowDateForPresence.toISOString(),
+        },
+      });
+    } else if (!prevPresence || nowMs - prevPresence.last_seen_ms >= 5_000) {
+      await this.prisma.member
+        .updateMany({
+          where: { id: client.memberId, left_at: null, removed: false },
+          data: { last_seen_at: nowDateForPresence },
+        })
+        .catch(() => undefined);
+    }
 
     if (msg.type === 'heartbeat' || msg.type === 'ping') {
       this.sendJson(client.socket, {
@@ -898,6 +983,8 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         nowDate,
         state.mode,
         state.target_value,
+        cfg.race_timeout_s,
+        state.finish_grace_until ? new Date(state.finish_grace_until) : null,
       );
 
       if (effectiveStatus === 'lobby') {
@@ -939,8 +1026,8 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
         }
 
         const updated = await this.prisma.member.updateMany({
-          where: { id: member.id, left_at: null, removed: false },
-          data: { left_at: nowDate },
+          where: { id: member.id, left_at: null, removed: false, connected: true },
+          data: { connected: false, disconnected_at: nowDate },
         });
         if (updated.count === 0) {
           continue;
@@ -948,13 +1035,18 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
 
         markedLeft += 1;
         await this.redis.setMemberPresence(roomId, member.id, {
-          state: 'left',
+          state: 'disconnected',
           connected: false,
           last_seen_ms: pres.last_seen_ms,
         });
+        presenceMap[member.id] = {
+          state: 'disconnected',
+          connected: false,
+          last_seen_ms: pres.last_seen_ms,
+        };
 
         const updatedMembers: RedisRoomMemberSnapshot[] = state.members.map((m) =>
-          m.id === member.id ? { ...m, left_at: nowDate.toISOString() } : m,
+          m.id === member.id ? { ...m, connected: false } : m,
         );
         await this.redis.setRoomState(
           roomId,
@@ -970,7 +1062,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
             type: 'member_state',
             room_id: roomId,
             member_id: member.id,
-            state: 'left',
+            state: 'disconnected',
             distance_m: lastDistanceM,
             server_time: nowDate.toISOString(),
           },
@@ -994,7 +1086,7 @@ export class RoomsWsService implements OnModuleInit, OnModuleDestroy {
             ),
           });
         }
-        await this.roomsService.tryFinalizeRoom(roomId);
+        await this.roomsService.syncDisconnectFinishGrace(roomId);
       }
     }
 

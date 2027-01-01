@@ -19,6 +19,45 @@ const NUMERIC_BOUNDS: Array<[string, number, number, number]> = [
 
 export type StoreMode = 'fake' | 'live';
 
+const WEAK_SECRETS = new Set([
+  'secret',
+  'password',
+  'changeme',
+  'postgres',
+  'guest',
+  'subscription_pass',
+]);
+
+function isWeakProdSecret(raw: unknown, minLen = 16): boolean {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const lower = s.toLowerCase();
+  if (s.length < minLen || WEAK_SECRETS.has(lower)) return true;
+  return (
+    lower.startsWith('dev-') ||
+    lower.startsWith('change-me') ||
+    lower.startsWith('replace-with') ||
+    lower.startsWith('placeholder')
+  );
+}
+
+function assertStrongUrlCreds(rawUrl: unknown, name: string, rejectGuest = false): void {
+  const val = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!val) throw new Error(`Missing required env var: ${name}`);
+  let parsed: URL;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error(`Invalid URL: ${name}`);
+  }
+  const pass = parsed.password ? decodeURIComponent(parsed.password) : '';
+  if (isWeakProdSecret(pass, 12)) {
+    throw new Error(`${name} must use a strong non-default password in production.`);
+  }
+  if (rejectGuest && parsed.username === 'guest' && pass === 'guest') {
+    throw new Error(`${name} must not use guest/guest credentials in production.`);
+  }
+}
+
 export function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
   const nodeEnv = String(config.NODE_ENV ?? 'development');
 
@@ -76,8 +115,16 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
     if (!jwks.startsWith('http://') && !jwks.startsWith('https://')) {
       throw new Error('IDENTITY_JWKS_URL must be a valid HTTP(S) URL in production.');
     }
-    if (token.startsWith('change-me') || token.length < 16) {
+    if (isWeakProdSecret(token, 16)) {
       throw new Error('INTERNAL_API_TOKEN must be a strong non-default secret in production.');
+    }
+    assertStrongUrlCreds(config.DATABASE_URL, 'DATABASE_URL');
+    assertStrongUrlCreds(config.RABBITMQ_URL, 'RABBITMQ_URL', true);
+    const webhookSecret = String(
+      config.WEBHOOK_SECRET ?? config.GOOGLE_WEBHOOK_SECRET ?? '',
+    ).trim();
+    if (webhookSecret.length > 0 && isWeakProdSecret(webhookSecret, 16)) {
+      throw new Error('WEBHOOK_SECRET must be a strong non-default secret in production.');
     }
   }
 

@@ -11,6 +11,7 @@ import { ActivityQueryService } from './activity-query.service';
 import { ActivityUploadService } from './activity-upload.service';
 import { COIN_ESTIMATOR, StubCoinEstimator } from './coin-estimator';
 import { InternalActivitiesController } from './internal-activities.controller';
+import { RoomWindowClient } from './room-window.client';
 import { UploadBodyInterceptor } from './upload-body.interceptor';
 
 @Module({
@@ -28,6 +29,7 @@ import { UploadBodyInterceptor } from './upload-body.interceptor';
     ActivityPersistenceService,
     ActivityUploadService,
     ActivityQueryService,
+    RoomWindowClient,
   ],
   exports: [
     ActivityConfigService,

@@ -1,6 +1,77 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+const WEAK_SECRETS = new Set([
+  'secret',
+  'password',
+  'changeme',
+  'postgres',
+  'minioadmin',
+  'guest',
+  'activity_pass',
+]);
+
+function isWeakProdSecret(raw: unknown, minLen = 16): boolean {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const lower = s.toLowerCase();
+  if (s.length < minLen || WEAK_SECRETS.has(lower)) return true;
+  return (
+    lower.startsWith('dev-') ||
+    lower.startsWith('change-me') ||
+    lower.startsWith('replace-with') ||
+    lower.startsWith('placeholder')
+  );
+}
+
+function assertStrongUrlCreds(rawUrl: unknown, name: string, rejectGuest = false): void {
+  const val = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!val) throw new Error(`Missing required env var: ${name}`);
+  let parsed: URL;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error(`Invalid URL: ${name}`);
+  }
+  const pass = parsed.password ? decodeURIComponent(parsed.password) : '';
+  if (isWeakProdSecret(pass, 12)) {
+    throw new Error(`${name} must use a strong non-default password in production.`);
+  }
+  if (rejectGuest && parsed.username === 'guest' && pass === 'guest') {
+    throw new Error(`${name} must not use guest/guest credentials in production.`);
+  }
+}
+
+export function validateEnv(env: Record<string, unknown>): Record<string, unknown> {
+  const nodeEnv = String(env['NODE_ENV'] ?? 'development');
+  if (nodeEnv !== 'test') {
+    for (const key of [
+      'DATABASE_URL',
+      'RABBITMQ_URL',
+      'S3_BUCKET',
+      'S3_ACCESS_KEY',
+      'S3_SECRET_KEY',
+      'IDENTITY_JWKS_URL',
+      'INTERNAL_API_TOKEN',
+    ]) {
+      const val = env[key];
+      if (typeof val !== 'string' || val.trim().length === 0) {
+        throw new Error(`Missing required env var: ${key}`);
+      }
+    }
+  }
+  if (nodeEnv === 'production') {
+    assertStrongUrlCreds(env['DATABASE_URL'], 'DATABASE_URL');
+    assertStrongUrlCreds(env['RABBITMQ_URL'], 'RABBITMQ_URL', true);
+    if (isWeakProdSecret(env['INTERNAL_API_TOKEN'], 16)) {
+      throw new Error('INTERNAL_API_TOKEN must be a strong non-default secret in production.');
+    }
+    if (isWeakProdSecret(env['S3_ACCESS_KEY'], 8) || isWeakProdSecret(env['S3_SECRET_KEY'], 12)) {
+      throw new Error('S3_ACCESS_KEY and S3_SECRET_KEY must not use dev defaults in production.');
+    }
+  }
+  return env;
+}
+
 @Injectable()
 export class AppConfig {
   constructor(private readonly config: ConfigService) {}
@@ -31,6 +102,21 @@ export class AppConfig {
 
   get s3Endpoint(): string | undefined {
     return this.config.get<string>('S3_ENDPOINT');
+  }
+
+  get s3PublicEndpoint(): string | undefined {
+    const raw = this.config.get<string>('S3_PUBLIC_ENDPOINT');
+    return raw && raw.trim().length > 0 ? raw.trim().replace(/\/+$/, '') : undefined;
+  }
+
+  get roomUrl(): string | undefined {
+    const raw = this.config.get<string>('ROOM_URL');
+    return raw && raw.trim().length > 0 ? raw.trim().replace(/\/+$/, '') : undefined;
+  }
+
+  get roomInternalToken(): string {
+    const specific = this.config.get<string>('ROOM_INTERNAL_TOKEN');
+    return specific && specific.trim().length > 0 ? specific.trim() : this.internalApiToken;
   }
 
   get s3Region(): string {

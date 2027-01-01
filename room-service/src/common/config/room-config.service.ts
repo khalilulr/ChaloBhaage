@@ -135,6 +135,8 @@ export class RoomConfigService {
       finished_retention_days:
         raw.finished_retention_days ?? DEFAULT_ROOM_SETTINGS.finished_retention_days,
       race_timeout_s: raw.race_timeout_s ?? DEFAULT_ROOM_SETTINGS.race_timeout_s,
+      disconnect_finish_grace_s:
+        raw.disconnect_finish_grace_s ?? DEFAULT_ROOM_SETTINGS.disconnect_finish_grace_s,
       paths_max_points: raw.paths_max_points ?? DEFAULT_ROOM_SETTINGS.paths_max_points,
       paths_rate_limit_per_min:
         raw.paths_rate_limit_per_min ?? DEFAULT_ROOM_SETTINGS.paths_rate_limit_per_min,
@@ -146,6 +148,7 @@ export class RoomConfigService {
     const noticeLines = this.appConfig.explicitRoomNoticeLines;
     const holdS = this.appConfig.explicitDisconnectHoldS;
     const retentionDays = this.appConfig.explicitRoomRetentionDays;
+    const finishGraceS = this.appConfig.explicitDisconnectFinishGraceS;
 
     return {
       ...cfg,
@@ -156,6 +159,7 @@ export class RoomConfigService {
       },
       ...(holdS !== null ? { presence_timeout_s: holdS } : {}),
       ...(retentionDays !== null ? { finished_retention_days: retentionDays } : {}),
+      ...(finishGraceS !== null ? { disconnect_finish_grace_s: finishGraceS } : {}),
     };
   }
 }

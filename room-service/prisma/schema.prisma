@@ -28,9 +28,10 @@ model Room {
   created_by       String
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
   last_activity_at DateTime  @default(now()) @db.Timestamptz(6)
-  finished_at      DateTime? @db.Timestamptz(6)
-  closed_at        DateTime? @db.Timestamptz(6)
-  closed_reason    String?
+  finished_at        DateTime? @db.Timestamptz(6)
+  closed_at          DateTime? @db.Timestamptz(6)
+  closed_reason      String?
+  finish_grace_until DateTime? @db.Timestamptz(6)
 
   members Member[]
   results Result[]
@@ -38,6 +39,7 @@ model Room {
 
   @@index([status, created_at], map: "rooms_status_created")
   @@index([status, last_activity_at], map: "rooms_status_last_activity")
+  @@index([status, finish_grace_until], map: "rooms_status_finish_grace")
   @@map("rooms")
 }
 

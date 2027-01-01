@@ -847,4 +847,92 @@ describe('Live Race & Results Server-Driven Integration', () => {
       },
     });
   });
+
+  it('waits configurable grace period when connected runners finish distance race, marks silent runner DNF, and accepts verified late upload', async () => {
+    const hostJwt = await signJwt('u_grace_host', 'user');
+    const runnerJwt = await signJwt('u_grace_runner', 'user');
+
+    await roomConfigService.updateAdminConfig(
+      { disconnect_finish_grace_s: 2, race_timeout_s: 3600 },
+      'it_grace_admin',
+    );
+
+    const createRes = await request(app.getHttpServer())
+      .post('/v1/rooms')
+      .set('Authorization', `Bearer ${hostJwt}`)
+      .set('Idempotency-Key', 'create-grace-room-1')
+      .send({
+        race_type: 'distance',
+        target: 5,
+        slots: 2,
+        host_name: 'GraceHost',
+        accept_notice_version: '1',
+      })
+      .expect(201);
+    const { room_id: roomId, code } = createRes.body.data;
+
+    await request(app.getHttpServer())
+      .post(`/v1/rooms/${code}/join`)
+      .set('Authorization', `Bearer ${runnerJwt}`)
+      .send({ runner_name: 'GraceLate', accept_notice_version: '1' })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post(`/v1/rooms/${roomId}/start`)
+      .set('Authorization', `Bearer ${hostJwt}`)
+      .expect(200);
+
+    await prisma.room.update({
+      where: { id: roomId },
+      data: { status: 'live', go_at: new Date(Date.now() - 120_000) },
+    });
+    // Runner disconnected while host remained connected
+    await prisma.member.updateMany({
+      where: { room_id: roomId, subject_id: 'u_grace_runner' },
+      data: { connected: false, disconnected_at: new Date() },
+    });
+
+    activityStatusMap.set('a_grace_host_1', 'verified');
+    const hostFin = await request(app.getHttpServer())
+      .post(`/v1/rooms/${roomId}/finish`)
+      .set('Authorization', `Bearer ${hostJwt}`)
+      .set('Idempotency-Key', 'grace-host-fin-1')
+      .send({ activity_id: 'a_grace_host_1', distance_m: 5000, duration_s: 120 })
+      .expect(200);
+    // Still pending during grace window
+    expect(hostFin.body.data.results_ready).toBe(false);
+
+    // Force grace deadline slightly past and finalize
+    await prisma.room.update({
+      where: { id: roomId },
+      data: { finish_grace_until: new Date(Date.now() - 1000) },
+    });
+    await roomsService.finalizeElapsedTimedRooms(new Date());
+
+    const dnfResults = await request(app.getHttpServer())
+      .get(`/v1/rooms/${roomId}/results`)
+      .set('Authorization', `Bearer ${runnerJwt}`)
+      .expect(200);
+    expect(dnfResults.body.data.status).toBe('ready');
+    const lateRunnerRow = dnfResults.body.data.runners.find((r: { is_me: boolean }) => r.is_me);
+    expect(lateRunnerRow.status).toBe('dnf');
+
+    // Late upload with distance >= 5000m and verified updates DNF -> rank 1 finisher
+    activityStatusMap.set('a_grace_runner_late', 'verified');
+    await request(app.getHttpServer())
+      .post(`/v1/rooms/${roomId}/finish`)
+      .set('Authorization', `Bearer ${runnerJwt}`)
+      .set('Idempotency-Key', 'grace-runner-late-1')
+      .send({ activity_id: 'a_grace_runner_late', distance_m: 5000, duration_s: 90 })
+      .expect(200);
+
+    const updatedResults = await request(app.getHttpServer())
+      .get(`/v1/rooms/${roomId}/results`)
+      .set('Authorization', `Bearer ${runnerJwt}`)
+      .expect(200);
+    const afterLateRow = updatedResults.body.data.runners.find((r: { is_me: boolean }) => r.is_me);
+    expect(afterLateRow.status).toBe('finished');
+    expect(afterLateRow.rank).toBe(1);
+    expect(updatedResults.body.data.me.can_share).toBe(true);
+  });
 });

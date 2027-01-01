@@ -43,6 +43,8 @@ interface ActivityStatusEventPayload {
   activity_id: string;
   owner_id?: string;
   room_id?: string | null;
+  distance_m?: number;
+  duration_s?: number;
 }
 
 interface AppealResolvedEventPayload {
@@ -113,6 +115,8 @@ export class RoomEventsHandler {
     let activityId: string;
     let ownerId: string | null = null;
     let roomId: string | null = null;
+    let distanceM: number | undefined;
+    let durationS: number | undefined;
     let nextStatus: ActivityVerificationNextStatus;
 
     switch (expectedType) {
@@ -121,6 +125,8 @@ export class RoomEventsHandler {
         activityId = p.activity_id;
         ownerId = p.owner_id ?? null;
         roomId = p.room_id ?? null;
+        distanceM = typeof p.distance_m === 'number' ? p.distance_m : undefined;
+        durationS = typeof p.duration_s === 'number' ? p.duration_s : undefined;
         nextStatus = 'verified';
         break;
       }
@@ -129,6 +135,8 @@ export class RoomEventsHandler {
         activityId = p.activity_id;
         ownerId = p.owner_id ?? null;
         roomId = p.room_id ?? null;
+        distanceM = typeof p.distance_m === 'number' ? p.distance_m : undefined;
+        durationS = typeof p.duration_s === 'number' ? p.duration_s : undefined;
         nextStatus = 'needs_review';
         break;
       }
@@ -165,6 +173,8 @@ export class RoomEventsHandler {
         roomId,
         nextStatus,
         occurredAt,
+        distanceM,
+        durationS,
         traceId: envelope.trace_id,
       });
     });

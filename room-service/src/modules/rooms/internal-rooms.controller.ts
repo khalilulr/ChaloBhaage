@@ -35,6 +35,14 @@ export class InternalRoomsController {
   getInternalResults(@Param('id') id: string) {
     return this.roomsService.getInternalResults(id);
   }
+
+  @Get(':id/window')
+  @ApiOperation({ summary: 'Internal race time window lookup for activity-service GPS filtering' })
+  @ApiResponse({ status: 200, description: 'Race start and end timestamps' })
+  @ApiResponse({ status: 404, description: 'Room not found' })
+  getInternalWindow(@Param('id') id: string) {
+    return this.roomsService.getInternalRaceWindow(id);
+  }
 }
 
 @ApiTags('admin-rooms')

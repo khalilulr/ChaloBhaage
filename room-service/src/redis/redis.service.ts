@@ -33,6 +33,7 @@ export interface RedisRoomStateSnapshot {
   event_version?: number;
   go_at: string | null;
   finished_at: string | null;
+  finish_grace_until?: string | null;
   members: RedisRoomMemberSnapshot[];
 }
 
@@ -45,7 +46,7 @@ export interface RedisMemberProgress {
 }
 
 export interface RedisMemberPresence {
-  state: 'active' | 'left';
+  state: 'active' | 'disconnected' | 'left';
   connected: boolean;
   last_seen_ms: number;
 }

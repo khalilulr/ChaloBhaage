@@ -276,6 +276,13 @@ export class AdminUpdateRoomConfigDto {
   @Max(86400)
   race_timeout_s?: number;
 
+  @ApiPropertyOptional({ minimum: 0, maximum: 3600, example: 300 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(3600)
+  disconnect_finish_grace_s?: number;
+
   @ApiPropertyOptional({ minimum: 10, maximum: 5000, example: 500 })
   @IsOptional()
   @IsInt()

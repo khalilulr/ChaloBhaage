@@ -32,8 +32,8 @@ describe('validateEnv & ConfigCacheService', () => {
     expect(() =>
       validateEnv({
         NODE_ENV: 'production',
-        DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
-        RABBITMQ_URL: 'amqp://guest:guest@localhost:5672',
+        DATABASE_URL: 'postgresql://u:strong-db-password-1234@localhost:5432/db',
+        RABBITMQ_URL: 'amqp://user:strong-rmq-password-1234@localhost:5672',
         IDENTITY_JWKS_URL: 'http://localhost:3001/.well-known/jwks.json',
         INTERNAL_API_TOKEN: 'change-me-weak',
         CONFIG_SERVICE_URL: 'http://localhost:3007',
@@ -41,6 +41,18 @@ describe('validateEnv & ConfigCacheService', () => {
         WALLET_SERVICE_URL: 'http://localhost:3004',
       }),
     ).toThrow('INTERNAL_API_TOKEN');
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://u:weak@localhost:5432/db',
+        RABBITMQ_URL: 'amqp://user:strong-rmq-password-1234@localhost:5672',
+        IDENTITY_JWKS_URL: 'http://localhost:3001/.well-known/jwks.json',
+        INTERNAL_API_TOKEN: 'strong-internal-secret-123456',
+        CONFIG_SERVICE_URL: 'http://localhost:3007',
+        VERIFICATION_SERVICE_URL: 'http://localhost:3003',
+        WALLET_SERVICE_URL: 'http://localhost:3004',
+      }),
+    ).toThrow('DATABASE_URL');
   });
 
   it('rejects duplicate levels and invalid walk_tier_cap in config', () => {

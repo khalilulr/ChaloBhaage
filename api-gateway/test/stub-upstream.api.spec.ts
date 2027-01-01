@@ -110,6 +110,8 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
     captured: CapturedRequest[];
   };
   let shareStub: { server: Server; url: string; captured: CapturedRequest[] };
+  let walletStub: { server: Server; url: string; captured: CapturedRequest[] };
+  let roomStub: { server: Server; url: string; captured: CapturedRequest[] };
 
   let key1: Awaited<ReturnType<typeof generateKey>>;
   let key2: Awaited<ReturnType<typeof generateKey>>;
@@ -159,7 +161,10 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
     configStub = await makeEchoStub('config');
     subscriptionStub = await makeEchoStub('subscription');
     shareStub = await makeEchoStub('share');
+    walletStub = await makeEchoStub('wallet');
+    roomStub = await makeEchoStub('room');
 
+    delete process.env.SUBSCRIPTIONS_ENABLED;
     process.env.IDENTITY_JWKS_URL = `${jwks.url}/.well-known/jwks.json`;
     process.env.JWKS_COOLDOWN_MS = '0';
     process.env.IDENTITY_URL = identityStub.url;
@@ -168,6 +173,8 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
     process.env.CONFIG_URL = configStub.url;
     process.env.SUBSCRIPTION_URL = subscriptionStub.url;
     process.env.SHARE_URL = shareStub.url;
+    process.env.WALLET_URL = walletStub.url;
+    process.env.ROOM_URL = roomStub.url;
 
     @Module({
       imports: [
@@ -213,6 +220,8 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
       closeServer(configStub.server),
       closeServer(subscriptionStub.server),
       closeServer(shareStub.server),
+      closeServer(walletStub.server),
+      closeServer(roomStub.server),
     ]);
   });
 
@@ -223,6 +232,8 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
     configStub.captured.length = 0;
     subscriptionStub.captured.length = 0;
     shareStub.captured.length = 0;
+    walletStub.captured.length = 0;
+    roomStub.captured.length = 0;
     accessLogs = [];
   });
 
@@ -420,11 +431,9 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
     expect(verificationStub.captured).toHaveLength(1);
     expect(activityStub.captured).toHaveLength(0);
 
-    const webhookRes = await request(app.getHttpServer())
-      .post('/webhooks/google')
-      .send({ message: { data: 'abc' } });
-    expect(webhookRes.status).toBe(200);
-    expect(subscriptionStub.captured).toHaveLength(1);
+    const configRes = await request(app.getHttpServer()).get('/v1/config');
+    expect(configRes.status).toBe(200);
+    expect(configStub.captured).toHaveLength(1);
 
     const shareRes = await request(app.getHttpServer()).get('/s/short123');
     expect(shareRes.status).toBe(200);
@@ -534,5 +543,132 @@ describe('Stub Upstream, Auth & Header Hygiene (Step 1)', () => {
     expect(guestsRes.status).toBe(200);
     expect(identityStub.captured).toHaveLength(1);
     expect(identityStub.captured[0].url).toBe('/v1/guests?source=onboarding');
+  });
+
+  it('blocks purchase and subscription routes with 404 by default (SUBSCRIPTIONS_ENABLED=false) while keeping shop/Pro routes active', async () => {
+    const userToken = await signJwt(key1.signingKey, key1.kid, {
+      sub: 'usr_v1',
+      sub_type: 'user',
+      premium: false,
+    });
+
+    const subGet = await request(app.getHttpServer())
+      .get('/v1/subscription')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(subGet.status).toBe(404);
+    expect(subGet.body.error.code).toBe('NOT_FOUND');
+
+    const subVerify = await request(app.getHttpServer())
+      .post('/v1/subscription/verify')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        store: 'google',
+        product_id: 'pro_monthly',
+        purchase_token: 'tok',
+      });
+    expect(subVerify.status).toBe(404);
+    expect(subVerify.body.error.code).toBe('NOT_FOUND');
+
+    const subRestore = await request(app.getHttpServer())
+      .post('/v1/subscription/restore')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ purchases: [] });
+    expect(subRestore.status).toBe(404);
+    expect(subRestore.body.error.code).toBe('NOT_FOUND');
+
+    const webhookRes = await request(app.getHttpServer())
+      .post('/webhooks/google')
+      .send({ message: { data: 'abc' } });
+    expect(webhookRes.status).toBe(404);
+    expect(webhookRes.body.error.code).toBe('NOT_FOUND');
+
+    expect(subscriptionStub.captured).toHaveLength(0);
+
+    // Free coin-shop purchase and Pro-checked room paths routes remain routed with X-User-Premium preserved
+    const shopRes = await request(app.getHttpServer())
+      .post('/v1/shop/purchase')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ item_id: 'streak_freeze' });
+    expect(shopRes.status).toBe(200);
+    expect(walletStub.captured).toHaveLength(1);
+    expect(walletStub.captured[0].headers['x-user-premium']).toBe('false');
+
+    const pathsRes = await request(app.getHttpServer())
+      .get('/v1/rooms/rm_1/paths')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(pathsRes.status).toBe(200);
+    expect(roomStub.captured).toHaveLength(1);
+    expect(roomStub.captured[0].headers['x-user-premium']).toBe('false');
+  });
+
+  it('allows purchase and subscription routes when SUBSCRIPTIONS_ENABLED=true', async () => {
+    const prevFlag = process.env.SUBSCRIPTIONS_ENABLED;
+    process.env.SUBSCRIPTIONS_ENABLED = 'true';
+
+    @Module({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true }),
+        AuthModule,
+        ProxyModule,
+      ],
+      providers: [AppConfig],
+    })
+    class EnabledSubsGatewayModule implements NestModule {
+      configure(consumer: MiddlewareConsumer) {
+        consumer.apply(ProxyMiddleware).forRoutes('*');
+      }
+    }
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [EnabledSubsGatewayModule],
+    }).compile();
+    const enabledApp = moduleRef.createNestApplication<NestExpressApplication>({
+      bodyParser: false,
+    });
+    enabledApp.useGlobalFilters(new AllExceptionsFilter());
+    await enabledApp.init();
+
+    try {
+      const userToken = await signJwt(key1.signingKey, key1.kid, {
+        sub: 'usr_sub_on',
+        sub_type: 'user',
+        premium: false,
+      });
+
+      const subGet = await request(enabledApp.getHttpServer())
+        .get('/v1/subscription')
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(subGet.status).toBe(200);
+
+      const subVerify = await request(enabledApp.getHttpServer())
+        .post('/v1/subscription/verify')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({
+          store: 'google',
+          product_id: 'pro_monthly',
+          purchase_token: 'tok',
+        });
+      expect(subVerify.status).toBe(200);
+
+      const subRestore = await request(enabledApp.getHttpServer())
+        .post('/v1/subscription/restore')
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ purchases: [] });
+      expect(subRestore.status).toBe(200);
+
+      const webhookRes = await request(enabledApp.getHttpServer())
+        .post('/webhooks/google')
+        .send({ message: { data: 'abc' } });
+      expect(webhookRes.status).toBe(200);
+
+      expect(subscriptionStub.captured).toHaveLength(4);
+    } finally {
+      await enabledApp.close();
+      if (prevFlag === undefined) {
+        delete process.env.SUBSCRIPTIONS_ENABLED;
+      } else {
+        process.env.SUBSCRIPTIONS_ENABLED = prevFlag;
+      }
+    }
   });
 });

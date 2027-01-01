@@ -237,7 +237,9 @@ function isIncludedGatewayOperation(
     return false;
   }
 
-  const matched = matchRoute(method.toUpperCase(), routePath, 'http');
+  const matched = matchRoute(method.toUpperCase(), routePath, 'http', {
+    subscriptionsEnabled: true,
+  });
   return matched !== null && matched.upstream === source.upstream;
 }
 

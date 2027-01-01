@@ -987,6 +987,12 @@
             "maximum": 86400,
             "example": 14400
           },
+          "disconnect_finish_grace_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3600,
+            "example": 300
+          },
           "paths_max_points": {
             "type": "number",
             "minimum": 10,

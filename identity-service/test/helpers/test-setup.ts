@@ -75,6 +75,7 @@ export async function createTestApp(
       .withDatabase('identity_db')
       .withUsername('identity')
       .withPassword('identity_pass')
+      .withStartupTimeout(120_000)
       .start();
 
     const dbUrl = pgContainer.getConnectionUri();

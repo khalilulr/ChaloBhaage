@@ -1,4 +1,4 @@
-import { validateTrack, TrackValidationError } from './track-validator';
+import { validateTrack, filterTrackPointsToWindow, TrackValidationError } from './track-validator';
 import {
   validateActivity,
   ActivityValidationError,
@@ -331,6 +331,44 @@ describe('Validation Domain (TrackValidator & ActivityValidator)', () => {
       expect(() => validateActivity({ ...baseTreadmill, duration_s: undefined }, { now })).toThrow(
         'duration_s',
       );
+    });
+
+    it('filterTrackPointsToWindow keeps only GPS points inside race window and rebases timestamps', () => {
+      const raceStart = new Date('2026-12-01T11:32:00.000Z');
+      const raceEnd = new Date('2026-12-01T11:40:00.000Z');
+      const pts = [
+        { lat: 12.97, lng: 77.59, t: 0, acc: 5 }, // 11:30:00 (before race)
+        { lat: 12.971, lng: 77.59, t: 150, acc: 5 }, // 11:32:30 (in race)
+        { lat: 12.972, lng: 77.59, t: 300, acc: 5 }, // 11:35:00 (in race)
+        { lat: 12.973, lng: 77.59, t: 700, acc: 5 }, // 11:41:40 (after race)
+      ];
+      const filtered = filterTrackPointsToWindow({
+        points: pts,
+        startedAt, // 11:30:00
+        endedAt: new Date(startedAt.getTime() + 700_000),
+        durationS: 700,
+        windowStart: raceStart,
+        windowEnd: raceEnd,
+      });
+
+      expect(filtered.points).toHaveLength(2);
+      expect(filtered.filteredOutCount).toBe(2);
+      expect(filtered.points[0].t).toBe(0);
+      expect(filtered.points[1].t).toBe(150);
+      expect(filtered.startedAt.toISOString()).toBe('2026-12-01T11:32:30.000Z');
+      expect(filtered.endedAt.toISOString()).toBe('2026-12-01T11:35:00.000Z');
+      expect(filtered.durationS).toBe(150);
+
+      expect(() =>
+        filterTrackPointsToWindow({
+          points: [pts[0], pts[3]],
+          startedAt,
+          endedAt: new Date(startedAt.getTime() + 700_000),
+          durationS: 700,
+          windowStart: raceStart,
+          windowEnd: raceEnd,
+        }),
+      ).toThrow('Fewer than 2 GPS track points');
     });
   });
 });

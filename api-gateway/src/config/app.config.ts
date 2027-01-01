@@ -15,6 +15,69 @@ export const DEFAULT_UPSTREAM_PORTS: Record<UpstreamService, number> = {
   notification: 3010,
 };
 
+const WEAK_SECRET_EXACT = new Set([
+  'secret',
+  'password',
+  'changeme',
+  'postgres',
+  'minioadmin',
+  'guest',
+  'redis',
+  'test',
+]);
+
+function isWeakSecret(val: string, minLen = 16): boolean {
+  const s = val.trim();
+  const lower = s.toLowerCase();
+  if (s.length < minLen) return true;
+  if (WEAK_SECRET_EXACT.has(lower)) return true;
+  return (
+    lower.startsWith('dev-') ||
+    lower.startsWith('change-me') ||
+    lower.startsWith('replace-with') ||
+    lower.startsWith('placeholder')
+  );
+}
+
+export function validateEnv(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const nodeEnv = String(config.NODE_ENV ?? 'development');
+  if (nodeEnv === 'production') {
+    const token = String(config.INTERNAL_API_TOKEN ?? '').trim();
+    if (isWeakSecret(token, 16)) {
+      throw new Error(
+        'INTERNAL_API_TOKEN must be a strong non-default secret in production.',
+      );
+    }
+    const jwks = String(config.IDENTITY_JWKS_URL ?? '').trim();
+    if (!jwks.startsWith('http://') && !jwks.startsWith('https://')) {
+      throw new Error(
+        'IDENTITY_JWKS_URL must be a valid HTTP(S) URL in production.',
+      );
+    }
+    const redisUrlRaw = String(config.REDIS_URL ?? '').trim();
+    if (!redisUrlRaw) {
+      throw new Error('REDIS_URL is required in production.');
+    }
+    let redisParsed: URL;
+    try {
+      redisParsed = new URL(redisUrlRaw);
+    } catch {
+      throw new Error('REDIS_URL must be a valid URL in production.');
+    }
+    if (
+      !redisParsed.password ||
+      isWeakSecret(decodeURIComponent(redisParsed.password), 12)
+    ) {
+      throw new Error(
+        'REDIS_URL must include a strong password in production.',
+      );
+    }
+  }
+  return config;
+}
+
 @Injectable()
 export class AppConfig {
   constructor(private readonly config: ConfigService) {}
@@ -33,6 +96,27 @@ export class AppConfig {
 
   get trustProxy(): boolean {
     return this.config.get<string>('TRUST_PROXY', 'false') === 'true';
+  }
+
+  get swaggerEnabled(): boolean {
+    const raw = this.config.get<string>('SWAGGER_ENABLED');
+    if (raw !== undefined && raw.trim() !== '') {
+      return raw.trim().toLowerCase() === 'true';
+    }
+    return this.nodeEnv !== 'production';
+  }
+
+  get allowedOrigins(): string[] {
+    const raw = this.config.get<string>('ALLOWED_ORIGINS', '');
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+  }
+
+  get subscriptionsEnabled(): boolean {
+    const raw = this.config.get<string>('SUBSCRIPTIONS_ENABLED', 'false');
+    return String(raw).trim().toLowerCase() === 'true';
   }
 
   get publicUrl(): string {

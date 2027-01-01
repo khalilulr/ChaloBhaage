@@ -15,7 +15,8 @@ import { MeModule } from './modules/me/me.module';
 import { JwksModule } from './modules/jwks/jwks.module';
 import { EventsModule } from './events/events.module';
 import { JobsModule } from './jobs/jobs.module';
-import appConfig from './common/config/app.config';
+import { AccountWebModule } from './modules/web/account-web.module';
+import appConfig, { validateEnv } from './common/config/app.config';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import appConfig from './common/config/app.config';
     ConfigModule.forRoot({
       isGlobal: true,
       load: [appConfig],
+      validate: validateEnv,
       envFilePath: ['.env'],
     }),
 
@@ -48,6 +50,7 @@ import appConfig from './common/config/app.config';
     AuthModule,
     MeModule,
     JwksModule,
+    AccountWebModule,
 
     // ── Events & Jobs ─────────────────────────────────────────────────────────
     EventsModule,

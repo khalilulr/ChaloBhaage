@@ -19,8 +19,10 @@ async function bootstrap(): Promise<void> {
 
   configureApp(app);
 
-  const document = createSwaggerDocument(app);
-  SwaggerModule.setup('v1/docs', app, document);
+  if (process.env['SWAGGER_ENABLED'] === 'true' || nodeEnv !== 'production') {
+    const document = createSwaggerDocument(app);
+    SwaggerModule.setup('v1/docs', app, document);
+  }
 
   const port = Number(process.env['PORT'] ?? 3002);
   await app.listen(port, '0.0.0.0');

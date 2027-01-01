@@ -14,6 +14,7 @@ import { ErrorCode } from '../src/common/errors/error-codes';
 import { MS_PER_DAY, SubscriptionStatus } from '../src/domain';
 import { ContractValidatorService } from '../src/modules/events/contract-validator.service';
 import { EventsModule } from '../src/modules/events/events.module';
+import { MetricsModule } from '../src/common/metrics/metrics.module';
 import { SubscriptionPersistenceService } from '../src/modules/subscriptions/subscription-persistence.service';
 import { SubscriptionsModule } from '../src/modules/subscriptions/subscriptions.module';
 import { VerifiersModule } from '../src/modules/verifiers/verifiers.module';
@@ -68,7 +69,14 @@ describe('Subscription Persistence Integration (PostgreSQL + FakeVerifier)', () 
     class TestConfigModule {}
 
     const moduleRef = await Test.createTestingModule({
-      imports: [TestConfigModule, PrismaModule, VerifiersModule, SubscriptionsModule, EventsModule],
+      imports: [
+        TestConfigModule,
+        MetricsModule,
+        PrismaModule,
+        VerifiersModule,
+        SubscriptionsModule,
+        EventsModule,
+      ],
     }).compile();
 
     prisma = moduleRef.get(PrismaService);

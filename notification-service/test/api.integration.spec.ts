@@ -391,8 +391,9 @@ describe('Notification HTTP API, Guards, Health & Log Delivery Integration', () 
         NODE_ENV: 'production',
         PUSH_MODE: 'fcm',
         PORT: '3010',
-        DATABASE_URL: dbUrl,
-        RABBITMQ_URL: rmqUrl,
+        DATABASE_URL:
+          'postgresql://notif:strong-prod-db-password-1234@127.0.0.1:5439/notification_db',
+        RABBITMQ_URL: 'amqp://notif:strong-prod-rmq-password-1234@127.0.0.1:5675',
         IDENTITY_JWKS_URL: jwksUrl,
         INTERNAL_API_TOKEN: internalToken,
       };
@@ -411,8 +412,9 @@ describe('Notification HTTP API, Guards, Health & Log Delivery Integration', () 
         NODE_ENV: 'production',
         PUSH_MODE: 'fcm',
         PORT: '3010',
-        DATABASE_URL: dbUrl,
-        RABBITMQ_URL: rmqUrl,
+        DATABASE_URL:
+          'postgresql://notif:strong-prod-db-password-1234@127.0.0.1:5439/notification_db',
+        RABBITMQ_URL: 'amqp://notif:strong-prod-rmq-password-1234@127.0.0.1:5675',
         IDENTITY_JWKS_URL: jwksUrl,
         INTERNAL_API_TOKEN: internalToken,
         TEMPLATES_CONFIG_PATH: path.resolve(__dirname, '../config/templates.json'),

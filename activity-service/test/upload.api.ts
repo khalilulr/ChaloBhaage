@@ -219,6 +219,9 @@ describe('POST /v1/activities API (Supertest + Testcontainers Postgres & MinIO)'
         activity_id: expect.stringMatching(/^a_/),
         status: 'pending',
         estimated_coins: expect.any(Number),
+        counts_for_levels: true,
+        counts_for_rank: true,
+        counts_for_streak: true,
       });
 
       const saved = await prisma.activity.findUnique({
@@ -687,13 +690,13 @@ describe('POST /v1/activities API (Supertest + Testcontainers Postgres & MinIO)'
             owner_type: 'user',
             client_run_id: `seed-cap-run-${i}`,
             payload_hash: `hash-${i}`,
-            activity_type: 'treadmill',
+            activity_type: 'run',
             status: 'pending',
-            started_at: new Date(now - 30 * 60_000),
-            ended_at: new Date(now - 10 * 60_000),
-            duration_s: 1200,
-            distance_m: 2000,
-            source: 'manual',
+            started_at: new Date(now - (40 + i) * 60_000),
+            ended_at: new Date(now - (35 + i) * 60_000),
+            duration_s: 300,
+            distance_m: 1000,
+            source: 'gps',
             estimated_coins: 8,
           },
         });

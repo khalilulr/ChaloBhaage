@@ -25,7 +25,7 @@ import { RoomWsAdapter } from '../src/modules/ws/room-ws.adapter';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { RedisService, roomProgressKey, roomStateKey } from '../src/redis/redis.service';
 
-jest.setTimeout(180_000);
+jest.setTimeout(300_000);
 
 async function waitFor(
   predicate: () => Promise<boolean>,
@@ -110,7 +110,7 @@ describe('Rooms Finish, Results, Rematch, Events & Purge Integration (Postgres +
       (async () => {
         console.log('[step3-integration] Starting RabbitMQ (rabbitmq:3-management-alpine)...');
         const c = await new RabbitMQContainer('rabbitmq:3-management-alpine')
-          .withStartupTimeout(120_000)
+          .withStartupTimeout(240_000)
           .start();
         console.log('[step3-integration] RabbitMQ started.');
         return c;

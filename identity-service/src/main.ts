@@ -57,24 +57,33 @@ async function bootstrap() {
       { path: 'health/ready', method: RequestMethod.GET },
       { path: '.well-known/jwks.json', method: RequestMethod.GET },
       { path: 'internal/(.*)', method: RequestMethod.ALL },
+      { path: 'reset-password', method: RequestMethod.GET },
+      { path: 'reset-password', method: RequestMethod.POST },
+      { path: 'delete-account', method: RequestMethod.GET },
+      { path: 'delete-account', method: RequestMethod.POST },
     ],
   });
 
   // ── Swagger / OpenAPI ─────────────────────────────────────────────────────
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('ChaloBhaage – Identity Service')
-    .setDescription('Manages guests, user accounts, authentication tokens and events.')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .addServer(`http://localhost:${port}`)
-    .build();
+  const swaggerEnabled =
+    process.env['SWAGGER_ENABLED'] === 'true' ||
+    (process.env['NODE_ENV'] ?? 'development') !== 'production';
+  if (swaggerEnabled) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('ChaloBhaage – Identity Service')
+      .setDescription('Manages guests, user accounts, authentication tokens and events.')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .addServer(`http://localhost:${port}`)
+      .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document);
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('docs', app, document);
 
-  // Also write openapi.json at startup for contract tests
-  const fs = await import('fs/promises');
-  await fs.writeFile('openapi.json', JSON.stringify(document, null, 2));
+    // Also write openapi.json at startup for contract tests
+    const fs = await import('fs/promises');
+    await fs.writeFile('openapi.json', JSON.stringify(document, null, 2));
+  }
 
   // ── Start listening ───────────────────────────────────────────────────────
   await app.listen(port, '0.0.0.0');

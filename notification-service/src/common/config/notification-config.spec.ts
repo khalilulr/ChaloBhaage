@@ -8,8 +8,9 @@ import { validateTemplatesConfig } from './templates-config.provider';
 describe('Notification Environment & Config Validation', () => {
   const validEnv: Record<string, unknown> = {
     PORT: '3010',
-    DATABASE_URL: 'postgresql://notification:notification_pass@localhost:5439/notification_db',
-    RABBITMQ_URL: 'amqp://guest:guest@localhost:5675',
+    DATABASE_URL:
+      'postgresql://notification:strong-notification-pass-1234@localhost:5439/notification_db',
+    RABBITMQ_URL: 'amqp://notif_user:strong-rmq-pass-1234@localhost:5675',
     IDENTITY_JWKS_URL: 'http://identity-service:3001/.well-known/jwks.json',
     INTERNAL_API_TOKEN: 'strong-production-internal-token-1234',
   };

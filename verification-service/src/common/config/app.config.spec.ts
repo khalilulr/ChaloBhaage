@@ -33,6 +33,32 @@ describe('Environment & Risk Config Validation', () => {
     );
   });
 
+  it('rejects weak or dev secrets in production', () => {
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        DATABASE_URL:
+          'postgresql://verification:strong-db-pass-1234@localhost:5435/verification_db',
+        RABBITMQ_URL: 'amqp://rmq:strong-rmq-pass-1234@localhost:5674',
+        INTERNAL_API_TOKEN: 'dev-internal-token',
+        ACTIVITY_SERVICE_TOKEN: 'strong-activity-token-1234',
+      }),
+    ).toThrow(/INTERNAL_API_TOKEN/);
+
+    expect(() =>
+      validateEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        DATABASE_URL:
+          'postgresql://verification:strong-db-pass-1234@localhost:5435/verification_db',
+        RABBITMQ_URL: 'amqp://guest:guest@localhost:5674',
+        INTERNAL_API_TOKEN: 'strong-internal-token-1234',
+        ACTIVITY_SERVICE_TOKEN: 'strong-activity-token-1234',
+      }),
+    ).toThrow(/RABBITMQ_URL/);
+  });
+
   it('validates default config/risk-config.json against schema', () => {
     const cfgPath = path.resolve(__dirname, '../../../config/risk-config.json');
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as unknown;
