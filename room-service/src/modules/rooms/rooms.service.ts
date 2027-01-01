@@ -31,6 +31,7 @@ import {
   canAccessPathsChannel,
   canStartRoom,
   colorKeyForColor,
+  computeAdjustedRoomResults,
   computeDistanceFinishSeconds,
   computeGoAt,
   computeTimedEndAt,
@@ -62,6 +63,7 @@ import {
   RedisService,
 } from '../../redis/redis.service';
 import { ContractValidatorService } from '../events/contract-validator.service';
+import { ResultVerificationService } from '../events/result-verification.service';
 import { ActivityClientService } from './activity-client.service';
 import {
   CreateRoomDto,
@@ -71,6 +73,7 @@ import {
   UpdateRoomDto,
 } from './dto/room.dto';
 import { IdentityClientService } from './identity-client.service';
+import { VerificationClientService } from './verification-client.service';
 
 interface LockedRoomRow {
   id: string;
@@ -84,6 +87,7 @@ interface LockedRoomRow {
   live_mode: string | null;
   notice_version: string | null;
   event_version: number;
+  results_version: number;
   go_at: Date | null;
   created_by: string;
   created_at: Date;
@@ -147,6 +151,8 @@ export class RoomsService implements OnModuleDestroy {
     private readonly identityClient: IdentityClientService,
     private readonly contractValidator: ContractValidatorService,
     @Optional() private readonly activityClient?: ActivityClientService,
+    @Optional() private readonly resultVerification?: ResultVerificationService,
+    @Optional() private readonly verificationClient?: VerificationClientService,
   ) {}
 
   onModuleDestroy(): void {
@@ -185,7 +191,21 @@ export class RoomsService implements OnModuleDestroy {
       const r = m.room;
       const mode = r.mode as RoomMode;
       const uiTarget = formatUiTarget(mode, r.target_value);
-      const myResult = r.results.find((res) => res.member_id === m.id);
+      const adjusted = computeAdjustedRoomResults(
+        mode,
+        r.results.map((res) => ({
+          memberId: res.member_id,
+          distanceM: res.distance_m,
+          finishS: res.finish_s,
+          leftEarly: res.left_early,
+          originalRank: res.original_rank ?? res.rank,
+          storedRank: res.rank,
+          activityId: res.activity_id,
+          activityStatus: res.activity_status,
+        })),
+        this.config.tieWindowM,
+      );
+      const myResult = adjusted.items.find((res) => res.memberId === m.id);
       const runnerCount = r.results.length;
       const canRematch =
         subject.sub_type === 'user' && cfg.race_types.some((rt) => rt.type === mode);
@@ -201,6 +221,8 @@ export class RoomsService implements OnModuleDestroy {
         slots: r.slots,
         finished_at: r.finished_at ? r.finished_at.toISOString() : null,
         my_position: myResult?.rank ?? null,
+        my_verification_state: myResult?.verificationState ?? null,
+        results_version: r.results_version,
         runner_count: runnerCount,
         can_rematch: canRematch,
       };
@@ -2059,14 +2081,50 @@ export class RoomsService implements OnModuleDestroy {
     }
 
     if (out.activityId && this.activityClient) {
-      const act = await this.activityClient.getActivityStatus(out.activityId);
-      if (act?.status) {
-        await this.prisma.result
-          .updateMany({
-            where: { room_id: out.roomId, member_id: out.memberId },
-            data: { activity_status: act.status },
-          })
-          .catch(() => undefined);
+      const fetched =
+        typeof this.activityClient.fetchActivityStatus === 'function'
+          ? await this.activityClient.fetchActivityStatus(out.activityId)
+          : await this.activityClient
+              .getActivityStatus(out.activityId)
+              .then((a) =>
+                a ? { kind: 'found' as const, activity: a } : { kind: 'unavailable' as const },
+              );
+      if (fetched.kind === 'not_found') {
+        if (this.resultVerification) {
+          await this.resultVerification.reconcileLiveActivityStatus({
+            roomId: out.roomId,
+            memberId: out.memberId,
+            nextStatus: 'deleted',
+            traceId,
+          });
+        } else {
+          await this.prisma.result
+            .updateMany({
+              where: { room_id: out.roomId, member_id: out.memberId },
+              data: { activity_status: 'deleted' },
+            })
+            .catch(() => undefined);
+        }
+      } else if (fetched.kind === 'found') {
+        const nextStatus = fetched.activity.status;
+        if (
+          this.resultVerification &&
+          (nextStatus === 'verified' || nextStatus === 'needs_review' || nextStatus === 'rejected')
+        ) {
+          await this.resultVerification.reconcileLiveActivityStatus({
+            roomId: out.roomId,
+            memberId: out.memberId,
+            nextStatus,
+            traceId,
+          });
+        } else {
+          await this.prisma.result
+            .updateMany({
+              where: { room_id: out.roomId, member_id: out.memberId },
+              data: { activity_status: nextStatus },
+            })
+            .catch(() => undefined);
+        }
       }
     }
 
@@ -2118,14 +2176,15 @@ export class RoomsService implements OnModuleDestroy {
     const rankedBy: 'time' | 'distance' = mode === 'timed' ? 'distance' : 'time';
     const title = room.title ?? buildRoomTitle(mode, room.target_value);
 
+    const goAt = room.go_at;
     const eligibleMembers = room.members.filter(
-      (m) => !m.removed && (m.left_at === null || (room.go_at !== null && m.left_at >= room.go_at)),
+      (m) => !m.removed && (m.left_at === null || (goAt !== null && m.left_at >= goAt)),
     );
     const callerMember =
       eligibleMembers.find((m) => m.subject_id === subject.sub) ??
       room.members.find((m) => m.subject_id === subject.sub && !m.removed)!;
 
-    const rows = await this.prisma.result.findMany({
+    let rows = await this.prisma.result.findMany({
       where: { room_id: room.id },
       include: { member: true },
       orderBy: [{ rank: 'asc' }, { member_id: 'asc' }],
@@ -2134,24 +2193,31 @@ export class RoomsService implements OnModuleDestroy {
 
     if (effectiveStatus !== 'finished') {
       const progressMap = await this.redis.getAllProgress(room.id);
-      const finishInputs = eligibleMembers.map((m) => {
-        const res = rowByMember.get(m.id);
-        const prog = progressMap[m.id];
-        return {
-          memberId: m.id,
-          distanceM: Math.max(res?.distance_m ?? 0, prog?.distance_m ?? 0),
-          finishS: mode === 'distance' ? (res?.finish_s ?? prog?.finish_s ?? null) : null,
-          leftEarly: res ? res.left_early : m.left_at !== null,
-        };
-      });
-      const ranked = rankRaceResults(mode, finishInputs, this.config.tieWindowM);
+      const adjusted = computeAdjustedRoomResults(
+        mode,
+        eligibleMembers.map((m) => {
+          const res = rowByMember.get(m.id);
+          const prog = progressMap[m.id];
+          return {
+            memberId: m.id,
+            distanceM: Math.max(res?.distance_m ?? 0, prog?.distance_m ?? 0),
+            finishS: mode === 'distance' ? (res?.finish_s ?? prog?.finish_s ?? null) : null,
+            leftEarly: res ? res.left_early : m.left_at !== null,
+            originalRank: res?.original_rank ?? res?.rank ?? null,
+            storedRank: res?.rank ?? null,
+            activityId: res?.activity_id ?? null,
+            activityStatus: res?.activity_status ?? null,
+          };
+        }),
+        this.config.tieWindowM,
+      );
       const memberById = new Map(eligibleMembers.map((m) => [m.id, m]));
       const finishedSet = new Set(rows.filter((r) => !r.left_early).map((r) => r.member_id));
       const stillRunning = eligibleMembers.filter(
         (m) => m.left_at === null && !finishedSet.has(m.id),
       ).length;
 
-      const runners = ranked.map((r) => {
+      const runners = adjusted.items.map((r) => {
         const member = memberById.get(r.memberId)!;
         const runnerStatus: 'finished' | 'left' | 'dnf' = r.leftEarly
           ? 'left'
@@ -2160,13 +2226,16 @@ export class RoomsService implements OnModuleDestroy {
             : 'dnf';
         return {
           rank: r.rank,
+          original_rank: r.originalRank,
           runner_id: r.memberId,
           display_name: member.name,
           initial: extractInitial(member.name),
           color_key: colorKeyForColor(member.color),
           status: runnerStatus,
+          verification_state: r.verificationState,
           finish_time_s: r.finishS,
           distance_m: r.distanceM,
+          tied: r.tied,
           is_me: r.memberId === callerMember.id,
         };
       });
@@ -2188,12 +2257,18 @@ export class RoomsService implements OnModuleDestroy {
         ranked_by: rankedBy,
         still_running: stillRunning,
         running_count: stillRunning,
+        results_version: room.results_version,
+        pending_verification_count: adjusted.pendingVerificationCount,
+        has_pending_verification: adjusted.pendingVerificationCount > 0,
         finished_at: null,
         runners,
         me: {
           rank: myRunner?.rank ?? null,
+          original_rank: myRunner?.original_rank ?? null,
+          verification_state: myRunner?.verification_state ?? null,
           activity_id: myRow?.activity_id ?? null,
           can_share: false,
+          can_appeal: false,
         },
         podium_ids: [] as string[],
         rematch_prefill: {
@@ -2201,68 +2276,144 @@ export class RoomsService implements OnModuleDestroy {
           target: uiTarget.target,
           slots: room.slots,
         },
-        results: ranked.map((r) => ({
+        results: adjusted.items.map((r) => ({
           member_id: r.memberId,
           rank: r.rank,
+          original_rank: r.originalRank,
           name: memberById.get(r.memberId)?.name ?? '',
           finish_s: r.finishS,
           distance_m: r.distanceM,
           tied: r.tied,
           left: r.leftEarly,
-          award: r.rank === 1 ? 'WINNER' : null,
+          verification_state: r.verificationState,
+          award: r.verificationState !== 'disqualified' && r.rank === 1 ? 'WINNER' : null,
         })),
       };
     }
 
     const myRow = rows.find((r) => r.member_id === callerMember.id) ?? null;
-    let activityStatus = myRow?.activity_status ?? null;
     if (
       myRow?.activity_id &&
       !myRow.left_early &&
-      activityStatus !== 'verified' &&
-      activityStatus !== 'rejected' &&
+      myRow.activity_status !== 'deleted' &&
       this.activityClient
     ) {
-      const liveAct = await this.activityClient.getActivityStatus(myRow.activity_id);
-      if (liveAct?.status) {
-        activityStatus = liveAct.status;
-        await this.prisma.result
-          .updateMany({
-            where: { room_id: room.id, member_id: callerMember.id },
-            data: { activity_status: activityStatus },
-          })
-          .catch(() => undefined);
+      const fetched =
+        typeof this.activityClient.fetchActivityStatus === 'function'
+          ? await this.activityClient.fetchActivityStatus(myRow.activity_id)
+          : await this.activityClient
+              .getActivityStatus(myRow.activity_id)
+              .then((a) =>
+                a ? { kind: 'found' as const, activity: a } : { kind: 'unavailable' as const },
+              );
+
+      if (fetched.kind === 'not_found') {
+        if (this.resultVerification) {
+          await this.resultVerification.reconcileLiveActivityStatus({
+            roomId: room.id,
+            memberId: callerMember.id,
+            nextStatus: 'deleted',
+          });
+        } else {
+          await this.prisma.result
+            .updateMany({
+              where: { room_id: room.id, member_id: callerMember.id },
+              data: { activity_status: 'deleted' },
+            })
+            .catch(() => undefined);
+        }
+        [room, rows] = await Promise.all([
+          this.prisma.room.findUniqueOrThrow({
+            where: { id: roomId },
+            include: { members: { orderBy: [{ joined_at: 'asc' }, { id: 'asc' }] } },
+          }),
+          this.prisma.result.findMany({
+            where: { room_id: room.id },
+            include: { member: true },
+            orderBy: [{ rank: 'asc' }, { member_id: 'asc' }],
+          }),
+        ]);
+      } else if (fetched.kind === 'found' && fetched.activity.status !== myRow.activity_status) {
+        const nextStatus = fetched.activity.status;
+        if (
+          this.resultVerification &&
+          (nextStatus === 'verified' || nextStatus === 'needs_review' || nextStatus === 'rejected')
+        ) {
+          await this.resultVerification.reconcileLiveActivityStatus({
+            roomId: room.id,
+            memberId: callerMember.id,
+            nextStatus,
+          });
+        } else {
+          await this.prisma.result
+            .updateMany({
+              where: { room_id: room.id, member_id: callerMember.id },
+              data: { activity_status: nextStatus },
+            })
+            .catch(() => undefined);
+        }
+        [room, rows] = await Promise.all([
+          this.prisma.room.findUniqueOrThrow({
+            where: { id: roomId },
+            include: { members: { orderBy: [{ joined_at: 'asc' }, { id: 'asc' }] } },
+          }),
+          this.prisma.result.findMany({
+            where: { room_id: room.id },
+            include: { member: true },
+            orderBy: [{ rank: 'asc' }, { member_id: 'asc' }],
+          }),
+        ]);
       }
     }
 
-    const canShare = Boolean(
-      myRow && !myRow.left_early && myRow.activity_id && activityStatus === 'verified',
+    const rowMapAfter = new Map(rows.map((r) => [r.member_id, r]));
+    const adjusted = computeAdjustedRoomResults(
+      mode,
+      rows.map((r) => ({
+        memberId: r.member_id,
+        distanceM: r.distance_m,
+        finishS: r.finish_s,
+        leftEarly: r.left_early,
+        originalRank: r.original_rank ?? r.rank,
+        storedRank: r.rank,
+        activityId: r.activity_id,
+        activityStatus: r.activity_status,
+      })),
+      this.config.tieWindowM,
     );
 
-    const runners = rows.map((r) => {
-      const runnerStatus: 'finished' | 'left' | 'dnf' = r.left_early
-        ? 'left'
-        : mode === 'timed' || r.finish_s !== null
-          ? 'finished'
-          : 'dnf';
+    const runners = adjusted.items.map((r) => {
+      const row = rowMapAfter.get(r.memberId)!;
       return {
-        rank: r.rank ?? 1,
-        runner_id: r.member_id,
-        display_name: r.member.name,
-        initial: extractInitial(r.member.name),
-        color_key: colorKeyForColor(r.member.color),
-        status: runnerStatus,
-        finish_time_s: r.finish_s,
-        distance_m: r.distance_m,
-        is_me: r.member_id === callerMember.id,
+        rank: r.rank,
+        original_rank: r.originalRank,
+        runner_id: r.memberId,
+        display_name: row.member.name,
+        initial: extractInitial(row.member.name),
+        color_key: colorKeyForColor(row.member.color),
+        status: r.runnerStatus,
+        verification_state: r.verificationState,
+        finish_time_s: r.finishS,
+        distance_m: r.distanceM,
+        tied: r.tied,
+        is_me: r.memberId === callerMember.id,
       };
     });
 
     const myRunner = runners.find((r) => r.is_me);
-    const podiumIds = runners
-      .filter((r) => r.status === 'finished')
-      .slice(0, 3)
-      .map((r) => r.runner_id);
+    const updatedMyRow = rowMapAfter.get(callerMember.id) ?? null;
+    const canShare = Boolean(
+      updatedMyRow &&
+      !updatedMyRow.left_early &&
+      updatedMyRow.activity_id &&
+      updatedMyRow.activity_status === 'verified',
+    );
+    const canAppeal = await this.resolveMyCanAppeal({
+      subjectType: callerMember.subject_type,
+      myRow: updatedMyRow,
+      verificationState: myRunner?.verification_state ?? null,
+    });
+    const podiumIds = adjusted.podiumIds;
 
     return {
       room_id: room.id,
@@ -2278,12 +2429,18 @@ export class RoomsService implements OnModuleDestroy {
       ranked_by: rankedBy,
       still_running: 0,
       running_count: 0,
+      results_version: room.results_version,
+      pending_verification_count: adjusted.pendingVerificationCount,
+      has_pending_verification: adjusted.pendingVerificationCount > 0,
       finished_at: room.finished_at ? room.finished_at.toISOString() : null,
       runners,
       me: {
         rank: myRunner?.rank ?? null,
-        activity_id: myRow?.activity_id ?? null,
+        original_rank: myRunner?.original_rank ?? null,
+        verification_state: myRunner?.verification_state ?? null,
+        activity_id: updatedMyRow?.activity_id ?? null,
         can_share: canShare,
+        can_appeal: canAppeal,
       },
       podium_ids: podiumIds,
       rematch_prefill: {
@@ -2291,16 +2448,21 @@ export class RoomsService implements OnModuleDestroy {
         target: uiTarget.target,
         slots: room.slots,
       },
-      results: rows.map((r) => ({
-        member_id: r.member_id,
-        rank: r.rank ?? 1,
-        name: r.member.name,
-        finish_s: r.finish_s,
-        distance_m: r.distance_m,
-        tied: r.tied,
-        left: r.left_early,
-        award: r.rank === 1 ? 'WINNER' : null,
-      })),
+      results: adjusted.items.map((r) => {
+        const row = rowMapAfter.get(r.memberId)!;
+        return {
+          member_id: r.memberId,
+          rank: r.rank,
+          original_rank: r.originalRank,
+          name: row.member.name,
+          finish_s: r.finishS,
+          distance_m: r.distanceM,
+          tied: r.tied,
+          left: r.leftEarly,
+          verification_state: r.verificationState,
+          award: r.verificationState !== 'disqualified' && r.rank === 1 ? 'WINNER' : null,
+        };
+      }),
     };
   }
 
@@ -2393,9 +2555,15 @@ export class RoomsService implements OnModuleDestroy {
       throw AppException.notFound('Room');
     }
 
+    const cfg = await this.roomConfigService.getSettings();
     const now = new Date();
     const activeMembers = room.members.filter((m) => m.left_at === null && !m.removed);
-    const effectiveStatus = await this.reconcileClockStatus(room, activeMembers, now);
+    const effectiveStatus = await this.reconcileClockStatus(
+      room,
+      activeMembers,
+      now,
+      cfg.race_timeout_s,
+    );
 
     if (effectiveStatus !== 'finished') {
       throw AppException.roomNotFinished();
@@ -2413,24 +2581,49 @@ export class RoomsService implements OnModuleDestroy {
       include: { member: true },
       orderBy: [{ rank: 'asc' }, { member_id: 'asc' }],
     });
+    const rowById = new Map(rows.map((r) => [r.member_id, r]));
+    const adjusted = computeAdjustedRoomResults(
+      room.mode as RoomMode,
+      rows.map((r) => ({
+        memberId: r.member_id,
+        distanceM: r.distance_m,
+        finishS: r.finish_s,
+        leftEarly: r.left_early,
+        originalRank: r.original_rank ?? r.rank,
+        storedRank: r.rank,
+        activityId: r.activity_id,
+        activityStatus: r.activity_status,
+      })),
+      this.config.tieWindowM,
+    );
 
     return {
       room_id: room.id,
       mode: room.mode as RoomMode,
       status: 'finished' as const,
       target_value: room.target_value,
+      results_version: room.results_version,
+      podium_ids: adjusted.podiumIds,
+      pending_verification_count: adjusted.pendingVerificationCount,
       finished_at: room.finished_at ? room.finished_at.toISOString() : null,
-      results: rows.map((r) => ({
-        member_id: r.member_id,
-        subject_id: r.member.subject_id,
-        subject_type: r.member.subject_type as SubjectType,
-        name: r.member.name,
-        rank: r.rank ?? 1,
-        distance_m: r.distance_m,
-        finish_s: r.finish_s,
-        tied: r.tied,
-        left_early: r.left_early,
-      })),
+      results: adjusted.items.map((r) => {
+        const row = rowById.get(r.memberId)!;
+        return {
+          member_id: r.memberId,
+          subject_id: row.member.subject_id,
+          subject_type: row.member.subject_type as SubjectType,
+          name: row.member.name,
+          rank: r.rank,
+          original_rank: r.originalRank,
+          distance_m: r.distanceM,
+          finish_s: r.finishS,
+          tied: r.tied,
+          left_early: r.leftEarly,
+          activity_id: r.activityId,
+          activity_status: r.activityStatus,
+          verification_state: r.verificationState,
+        };
+      }),
     };
   }
 
@@ -2935,6 +3128,7 @@ export class RoomsService implements OnModuleDestroy {
           distance_m: r.distanceM,
           finish_s: r.finishS,
           rank: r.rank,
+          original_rank: r.rank,
           tied: r.tied,
           activity_id: existing?.activity_id ?? null,
           activity_status: existing?.activity_status ?? null,
@@ -2944,6 +3138,7 @@ export class RoomsService implements OnModuleDestroy {
           distance_m: r.distanceM,
           finish_s: r.finishS,
           rank: r.rank,
+          original_rank: existing?.original_rank ?? r.rank,
           tied: r.tied,
           left_early: r.leftEarly,
         },
@@ -3168,7 +3363,7 @@ export class RoomsService implements OnModuleDestroy {
   ): Promise<LockedRoomRow | null> {
     const rows = await tx.$queryRaw<LockedRoomRow[]>`
       SELECT "id", "code", "host_member_id", "mode", "target_value", "title", "slots",
-             "status", "live_mode", "notice_version", "event_version", "go_at",
+             "status", "live_mode", "notice_version", "event_version", "results_version", "go_at",
              "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason"
       FROM "rooms"
       WHERE "code" = ${code}
@@ -3183,7 +3378,7 @@ export class RoomsService implements OnModuleDestroy {
   ): Promise<LockedRoomRow | null> {
     const rows = await tx.$queryRaw<LockedRoomRow[]>`
       SELECT "id", "code", "host_member_id", "mode", "target_value", "title", "slots",
-             "status", "live_mode", "notice_version", "event_version", "go_at",
+             "status", "live_mode", "notice_version", "event_version", "results_version", "go_at",
              "created_by", "created_at", "last_activity_at", "finished_at", "closed_at", "closed_reason"
       FROM "rooms"
       WHERE "id" = ${roomId}
@@ -3410,5 +3605,50 @@ export class RoomsService implements OnModuleDestroy {
         })),
       },
     });
+  }
+
+  private async resolveMyCanAppeal(params: {
+    subjectType: string;
+    myRow: {
+      activity_id: string | null;
+      activity_status: string | null;
+      left_early: boolean;
+    } | null;
+    verificationState: string | null;
+  }): Promise<boolean> {
+    const { myRow } = params;
+    if (
+      params.subjectType !== 'user' ||
+      !myRow ||
+      myRow.left_early ||
+      !myRow.activity_id ||
+      myRow.activity_status === 'deleted'
+    ) {
+      return false;
+    }
+
+    const stateAppealable =
+      params.verificationState === 'under_review' ||
+      params.verificationState === 'disqualified' ||
+      myRow.activity_status === 'needs_review' ||
+      myRow.activity_status === 'rejected';
+    if (!stateAppealable) {
+      return false;
+    }
+
+    if (
+      this.verificationClient &&
+      typeof this.verificationClient.fetchActivityVerdict === 'function'
+    ) {
+      const verdictRes = await this.verificationClient.fetchActivityVerdict(myRow.activity_id);
+      if (verdictRes.kind === 'found') {
+        return verdictRes.verdict.can_appeal;
+      }
+      if (verdictRes.kind === 'not_found') {
+        return false;
+      }
+    }
+
+    return true;
   }
 }

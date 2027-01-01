@@ -41,6 +41,7 @@ export class RetryableEventError extends Error {
 export const CONSUMED_EVENT_TYPES = [
   'activity.verified',
   'activity.flagged',
+  'activity.rejected',
   'appeal.resolved',
   'account.merged',
   'subject.deleted',
@@ -101,6 +102,9 @@ export class ActivityEventsHandler {
       case 'activity.flagged':
         await this.applyStatus(envelope as EventEnvelope<{ activity_id: string }>, 'needs_review');
         return;
+      case 'activity.rejected':
+        await this.applyStatus(envelope as EventEnvelope<{ activity_id: string }>, 'rejected');
+        return;
       case 'appeal.resolved':
         await this.handleAppealResolved(
           envelope as EventEnvelope<{
@@ -136,6 +140,7 @@ export class ActivityEventsHandler {
   private async applyStatus(
     envelope: EventEnvelope<{ activity_id: string }>,
     nextStatus: ActivityStatus,
+    allowAppealOverride = false,
   ): Promise<void> {
     const occurredAt = new Date(envelope.occurred_at);
     await this.processedRepo.runOnce(envelope.event_id, async (tx) => {
@@ -144,6 +149,7 @@ export class ActivityEventsHandler {
           activity_id: envelope.payload.activity_id,
           next_status: nextStatus,
           occurred_at: occurredAt,
+          allow_appeal_override: allowAppealOverride,
         },
         tx,
       );
@@ -180,9 +186,9 @@ export class ActivityEventsHandler {
       outcome: 'overturned' | 'upheld';
     }>,
   ): Promise<void> {
-    const nextStatus: ActivityStatus =
-      envelope.payload.outcome === 'overturned' ? 'verified' : 'rejected';
-    await this.applyStatus(envelope, nextStatus);
+    const isOverturned = envelope.payload.outcome === 'overturned';
+    const nextStatus: ActivityStatus = isOverturned ? 'verified' : 'rejected';
+    await this.applyStatus(envelope, nextStatus, isOverturned);
   }
 
   private async handleCoinsCredited(

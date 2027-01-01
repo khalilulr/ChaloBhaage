@@ -286,4 +286,90 @@ describe('progression-service activity.deleted handling', () => {
     expect(stats.best_10k_s).toBeNull();
     expect(rating.rating).toBe(1012);
   });
+
+  it('routes activity.rejected to revoke path and appeal.resolved overturned to restore path', async () => {
+    const seen = new Set<string>();
+    const processedEvents = {
+      runOnce: jest.fn(async (eventId: string, fn: (tx: unknown) => Promise<void>) => {
+        if (seen.has(eventId)) return;
+        seen.add(eventId);
+        await fn({});
+      }),
+    } as unknown as ProcessedEventsService;
+
+    const progressionService = {
+      revokeActivityStreakDayInTx: jest.fn(async () => ({
+        revoked: true,
+        current_streak_days: 0,
+        longest_streak_days: 1,
+      })),
+      revokeActivityStatsAndRatingInTx: jest.fn(async () => ({
+        reverted: true,
+        rating_after: 1200,
+        mode_count_after: 0,
+      })),
+      restoreActivityFromAppealInTx: jest.fn(async () => undefined),
+    };
+    const areaRanksService = {
+      syncUserRankingsInTx: jest.fn(async () => undefined),
+    };
+    const rankCache = {
+      invalidateUser: jest.fn(),
+    };
+
+    const handler = new ProgressionEventsHandler(
+      {} as never,
+      new ContractValidatorService(),
+      processedEvents,
+      {} as never,
+      {} as never,
+      {} as never,
+      progressionService as never,
+      {} as never,
+      {} as never,
+      areaRanksService as never,
+      rankCache as never,
+    );
+
+    await handler.handleEnvelope('activity.rejected', {
+      event_id: 'ev_rej_race_1',
+      type: 'activity.rejected',
+      version: 1,
+      occurred_at: '2026-12-20T10:00:00.000Z',
+      producer: 'verification-service',
+      trace_id: 'tr_rej',
+      payload: {
+        activity_id: 'a_race_1',
+        owner_id: 'u_alice',
+        owner_type: 'user',
+        type: 'run',
+        started_at: '2026-12-20T06:00:00.000Z',
+        distance_m: 5000,
+        duration_s: 1200,
+        avg_pace_s_per_km: 240,
+        room_id: 'rm_1',
+        risk_level: 'high',
+        config_version: 1,
+        review_id: 'rv_1',
+        source: 'review',
+      },
+    });
+    expect(progressionService.revokeActivityStatsAndRatingInTx).toHaveBeenCalledTimes(1);
+
+    await handler.handleEnvelope('appeal.resolved', {
+      event_id: 'ev_app_ov_1',
+      type: 'appeal.resolved',
+      version: 1,
+      occurred_at: '2026-12-20T11:00:00.000Z',
+      producer: 'verification-service',
+      trace_id: 'tr_ov',
+      payload: {
+        appeal_id: 'ap_1',
+        activity_id: 'a_race_1',
+        user_id: 'u_alice',
+        outcome: 'overturned',
+      },
+    });
+    expect(progressionService.restoreActivityFromAppealInTx).toHaveBeenCalledTimes(1);
+  });
 });

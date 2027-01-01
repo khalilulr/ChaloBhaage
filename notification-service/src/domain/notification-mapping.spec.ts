@@ -6,6 +6,7 @@ import {
   DomainEventEnvelope,
   interpolateTemplate,
   mapEventToNotification,
+  mapEventToNotifications,
 } from './notification-mapping';
 
 describe('Pure Event-to-Notification Mapping', () => {
@@ -355,5 +356,89 @@ describe('Pure Event-to-Notification Mapping', () => {
     ).toEqual({ action: 'skip', reason: 'invalid_payload' });
 
     expect(interpolateTemplate('Level {level} {missing}', { level: 3 })).toBe('Level 3 {missing}');
+  });
+
+  it('maps activity.rejected neutrally without leaking risk_level and maps room.results_updated per unique affected member', () => {
+    const rejected = mapEventToNotification(
+      baseEnvelope('activity.rejected', {
+        activity_id: 'act_rej',
+        owner_id: 'usr_1',
+        owner_type: 'user',
+        room_id: 'rm_1',
+        risk_level: 'critical',
+      }),
+      templates,
+    );
+    expect(rejected.action).toBe('enqueue');
+    if (rejected.action === 'enqueue') {
+      expect(rejected.notification.kind).toBe('activity.rejected');
+      expect(rejected.notification.payload.data).toEqual({
+        kind: 'activity.rejected',
+        activity_id: 'act_rej',
+        room_id: 'rm_1',
+      });
+      const serialized = JSON.stringify(rejected);
+      expect(serialized).not.toContain('critical');
+    }
+
+    const batch = mapEventToNotifications(
+      baseEnvelope(
+        'room.results_updated',
+        {
+          room_id: 'rm_9',
+          results_version: 2,
+          reason: 'runner_disqualified',
+          podium_ids: ['m_2'],
+          affected_members: [
+            {
+              member_id: 'm_1',
+              subject_id: 'usr_1',
+              subject_type: 'user',
+              previous_rank: 1,
+              new_rank: null,
+              disqualified: true,
+              restored: false,
+              verification_state: 'disqualified',
+            },
+            {
+              member_id: 'm_2',
+              subject_id: 'usr_2',
+              subject_type: 'user',
+              previous_rank: 2,
+              new_rank: 1,
+              disqualified: false,
+              restored: false,
+              verification_state: 'verified',
+            },
+            {
+              member_id: 'm_dup',
+              subject_id: 'usr_2',
+              subject_type: 'user',
+              previous_rank: 2,
+              new_rank: 1,
+              disqualified: false,
+              restored: false,
+              verification_state: 'verified',
+            },
+          ],
+        },
+        'ev_room_upd_1',
+      ),
+      templates,
+    );
+
+    expect(batch.action).toBe('enqueue');
+    if (batch.action === 'enqueue') {
+      expect(batch.notifications).toHaveLength(2);
+      expect(batch.notifications.map((n) => n.subject_id)).toEqual(['usr_1', 'usr_2']);
+      expect(batch.notifications[1].payload.data).toEqual({
+        kind: 'room.results_updated',
+        room_id: 'rm_9',
+        results_version: '2',
+        reason: 'runner_disqualified',
+        new_rank: '1',
+        verification_state: 'verified',
+      });
+    }
   });
 });

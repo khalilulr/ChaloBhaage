@@ -8,6 +8,7 @@ export const VERIFICATION_CONTRACT_EVENTS = [
   'activity.submitted',
   'activity.verified',
   'activity.flagged',
+  'activity.rejected',
   'appeal.resolved',
   'user.levels_blocked.changed',
   'account.merged',

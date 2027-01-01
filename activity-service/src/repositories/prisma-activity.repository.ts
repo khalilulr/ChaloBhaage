@@ -314,6 +314,7 @@ export class PrismaActivityRepository implements ActivityRepository {
       lastEventAt: current.last_event_at,
       nextStatus: input.next_status as DomainStatus,
       occurredAt: input.occurred_at,
+      allowAppealOverride: input.allow_appeal_override,
     });
 
     if (!decision.applied) {

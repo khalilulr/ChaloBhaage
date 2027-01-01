@@ -7,8 +7,10 @@ import addFormats from 'ajv-formats';
 export const CONTRACT_EVENTS = [
   'subject.deleted',
   'activity.flagged',
+  'activity.rejected',
   'activity.deleted',
   'appeal.resolved',
+  'room.results_updated',
 ] as const;
 
 export type ContractEventType = (typeof CONTRACT_EVENTS)[number];

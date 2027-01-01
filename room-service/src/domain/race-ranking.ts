@@ -122,3 +122,151 @@ export function rankRaceResults(
     tied: (rankCounts.get(r.rank) ?? 0) > 1,
   }));
 }
+
+export type RunnerVerificationState =
+  'verified' | 'pending' | 'under_review' | 'disqualified' | 'left' | 'dnf';
+
+export interface AdjustableRaceResultInput {
+  memberId: string;
+  distanceM: number;
+  finishS: number | null;
+  leftEarly: boolean;
+  originalRank: number | null;
+  storedRank?: number | null;
+  activityId: string | null;
+  activityStatus: string | null;
+}
+
+export interface AdjustedRaceResult {
+  memberId: string;
+  distanceM: number;
+  finishS: number | null;
+  rank: number | null;
+  originalRank: number | null;
+  tied: boolean;
+  leftEarly: boolean;
+  runnerStatus: 'finished' | 'left' | 'dnf';
+  verificationState: RunnerVerificationState;
+  activityId: string | null;
+  activityStatus: string | null;
+}
+
+export interface AdjustedRoomResultsSummary {
+  items: AdjustedRaceResult[];
+  podiumIds: string[];
+  pendingVerificationCount: number;
+}
+
+export function deriveRunnerVerificationState(
+  mode: RoomMode,
+  row: Pick<AdjustableRaceResultInput, 'leftEarly' | 'finishS' | 'activityStatus'>,
+): { runnerStatus: 'finished' | 'left' | 'dnf'; verificationState: RunnerVerificationState } {
+  if (row.leftEarly) {
+    return { runnerStatus: 'left', verificationState: 'left' };
+  }
+  const didFinish = mode === 'timed' || row.finishS !== null;
+  const runnerStatus: 'finished' | 'left' | 'dnf' = didFinish ? 'finished' : 'dnf';
+
+  if (row.activityStatus === 'rejected' || row.activityStatus === 'deleted') {
+    return { runnerStatus, verificationState: 'disqualified' };
+  }
+  if (!didFinish) {
+    return { runnerStatus: 'dnf', verificationState: 'dnf' };
+  }
+  if (row.activityStatus === 'verified') {
+    return { runnerStatus: 'finished', verificationState: 'verified' };
+  }
+  if (row.activityStatus === 'needs_review') {
+    return { runnerStatus: 'finished', verificationState: 'under_review' };
+  }
+  return { runnerStatus: 'finished', verificationState: 'pending' };
+}
+
+export function computeAdjustedRoomResults(
+  mode: RoomMode,
+  inputs: readonly AdjustableRaceResultInput[],
+  tieWindowM = DEFAULT_TIE_WINDOW_M,
+): AdjustedRoomResultsSummary {
+  if (inputs.length === 0) {
+    return { items: [], podiumIds: [], pendingVerificationCount: 0 };
+  }
+
+  const annotated = inputs.map((row) => {
+    const { runnerStatus, verificationState } = deriveRunnerVerificationState(mode, row);
+    return {
+      row,
+      runnerStatus,
+      verificationState,
+      originalRank: row.originalRank ?? row.storedRank ?? null,
+    };
+  });
+
+  const eligible = annotated.filter((entry) => entry.verificationState !== 'disqualified');
+  const disqualified = annotated
+    .filter((entry) => entry.verificationState === 'disqualified')
+    .sort((a, b) => {
+      const aOrig = a.originalRank ?? Number.MAX_SAFE_INTEGER;
+      const bOrig = b.originalRank ?? Number.MAX_SAFE_INTEGER;
+      if (aOrig !== bOrig) return aOrig - bOrig;
+      return a.row.memberId.localeCompare(b.row.memberId);
+    });
+
+  const rankedEligible = rankRaceResults(
+    mode,
+    eligible.map((e) => ({
+      memberId: e.row.memberId,
+      distanceM: e.row.distanceM,
+      finishS: e.row.finishS,
+      leftEarly: e.row.leftEarly,
+    })),
+    tieWindowM,
+  );
+  const metaByMember = new Map(annotated.map((a) => [a.row.memberId, a]));
+
+  const items: AdjustedRaceResult[] = [
+    ...rankedEligible.map((ranked) => {
+      const meta = metaByMember.get(ranked.memberId)!;
+      return {
+        memberId: ranked.memberId,
+        distanceM: ranked.distanceM,
+        finishS: ranked.finishS,
+        rank: ranked.rank,
+        originalRank: meta.originalRank,
+        tied: ranked.tied,
+        leftEarly: ranked.leftEarly,
+        runnerStatus: meta.runnerStatus,
+        verificationState: meta.verificationState,
+        activityId: meta.row.activityId,
+        activityStatus: meta.row.activityStatus,
+      };
+    }),
+    ...disqualified.map((entry) => ({
+      memberId: entry.row.memberId,
+      distanceM: Math.max(0, entry.row.distanceM),
+      finishS: entry.row.finishS,
+      rank: null,
+      originalRank: entry.originalRank,
+      tied: false,
+      leftEarly: entry.row.leftEarly,
+      runnerStatus: entry.runnerStatus,
+      verificationState: entry.verificationState,
+      activityId: entry.row.activityId,
+      activityStatus: entry.row.activityStatus,
+    })),
+  ];
+
+  const podiumIds = items
+    .filter((r) => r.runnerStatus === 'finished' && r.verificationState !== 'disqualified')
+    .slice(0, 3)
+    .map((r) => r.memberId);
+
+  const pendingVerificationCount = items.filter(
+    (r) => r.verificationState === 'pending' || r.verificationState === 'under_review',
+  ).length;
+
+  return {
+    items,
+    podiumIds,
+    pendingVerificationCount,
+  };
+}

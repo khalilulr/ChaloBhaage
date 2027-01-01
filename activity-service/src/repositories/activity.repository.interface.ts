@@ -87,6 +87,7 @@ export interface ApplyStatusEventInput {
   activity_id: string;
   next_status: ActivityStatus;
   occurred_at: Date;
+  allow_appeal_override?: boolean;
 }
 
 export type ApplyStatusEventResult =

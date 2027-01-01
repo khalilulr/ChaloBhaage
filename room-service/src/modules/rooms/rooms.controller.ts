@@ -290,7 +290,8 @@ export class RoomsController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Race results with runners, me (can_share), and podium_ids',
+    description:
+      'Race results with adjusted ranks, podium_ids, per-runner verification_state, original_rank, results_version, pending_verification_count, verified-only me.can_share, and me.can_appeal',
   })
   @ApiResponse({ status: 403, description: 'FORBIDDEN: Non-members cannot read results' })
   @ApiResponse({ status: 404, description: 'Room not found' })

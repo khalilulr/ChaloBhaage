@@ -93,6 +93,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         })
         .withExposedPorts(5432)
         .withWaitStrategy(Wait.forLogMessage('database system is ready to accept connections', 2))
+        .withStartupTimeout(120_000)
         .start(),
       new GenericContainer(resolveMinioImage())
         .withCommand(['server', '/tmp/data'])
@@ -102,6 +103,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         })
         .withExposedPorts(9000)
         .withWaitStrategy(Wait.forHttp('/minio/health/live', 9000))
+        .withStartupTimeout(120_000)
         .start(),
       new GenericContainer('rabbitmq:3.13-management-alpine')
         .withEnvironment({
@@ -110,6 +112,7 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
         })
         .withExposedPorts(5672)
         .withWaitStrategy(Wait.forLogMessage('Server startup complete', 1))
+        .withStartupTimeout(120_000)
         .start(),
     ]);
 
@@ -787,6 +790,74 @@ describe('Step 6 Events, Outbox Relay & Consumers (Testcontainers Postgres + Min
       const cleanupRows = await prisma.objectCleanup.findMany();
       expect(cleanupRows).toHaveLength(1);
       expect(await listBucketKeys()).toHaveLength(1);
+    });
+
+    it('transitions needs_review -> rejected on activity.rejected and restores rejected -> verified on appeal.resolved overturned', async () => {
+      await seedActivity('a_rej_appeal', {
+        owner_id: 'u_rej_appeal',
+        status: 'needs_review',
+      });
+
+      await handler.handleEnvelope('activity.rejected', {
+        event_id: 'ev_act_rej_int_1',
+        type: 'activity.rejected',
+        version: 1,
+        occurred_at: '2026-12-10T10:00:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_act_rej_1',
+        payload: {
+          activity_id: 'a_rej_appeal',
+          owner_id: 'u_rej_appeal',
+          owner_type: 'user',
+          type: 'run',
+          started_at: '2026-12-10T09:00:00.000Z',
+          distance_m: 5000,
+          duration_s: 1200,
+          avg_pace_s_per_km: 240,
+          room_id: 'rm_1',
+          risk_level: 'high',
+          config_version: 1,
+          review_id: 'rev_int_1',
+          source: 'review',
+        },
+      });
+
+      const afterReject = await prisma.activity.findUnique({ where: { id: 'a_rej_appeal' } });
+      expect(afterReject?.status).toBe('rejected');
+
+      await handler.handleEnvelope('appeal.resolved', {
+        event_id: 'ev_appeal_ovt_int_1',
+        type: 'appeal.resolved',
+        version: 1,
+        occurred_at: '2026-12-10T11:00:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_app_ovt_1',
+        payload: {
+          appeal_id: 'ap_int_1',
+          activity_id: 'a_rej_appeal',
+          user_id: 'u_rej_appeal',
+          outcome: 'overturned',
+        },
+      });
+
+      // Duplicate appeal.resolved (overturned) with same or different event_id stays verified cleanly
+      await handler.handleEnvelope('appeal.resolved', {
+        event_id: 'ev_appeal_ovt_int_1_dup',
+        type: 'appeal.resolved',
+        version: 1,
+        occurred_at: '2026-12-10T11:05:00.000Z',
+        producer: 'verification-service',
+        trace_id: 'tr_app_ovt_1_dup',
+        payload: {
+          appeal_id: 'ap_int_1',
+          activity_id: 'a_rej_appeal',
+          user_id: 'u_rej_appeal',
+          outcome: 'overturned',
+        },
+      });
+
+      const afterAppeal = await prisma.activity.findUnique({ where: { id: 'a_rej_appeal' } });
+      expect(afterAppeal?.status).toBe('verified');
     });
   });
 });

@@ -732,4 +732,63 @@ describe('Notification Persistence, Consumers, Worker & Outbox Integration (Post
     );
     void outboxRelay;
   });
+
+  it('consumes room.results_updated via RabbitMQ and creates one idempotent notification per affected member', async () => {
+    const evId = 'ev_room_upd_rmq_1';
+    const envelope = makeEnvelope(
+      'room.results_updated',
+      'room-service',
+      {
+        room_id: 'rm_int_1',
+        results_version: 2,
+        reason: 'runner_disqualified',
+        trigger_activity_id: 'act_dq_1',
+        trigger_subject_id: 'usr_rm_1',
+        podium_ids: ['m_2'],
+        affected_members: [
+          {
+            member_id: 'm_1',
+            subject_id: 'usr_rm_1',
+            subject_type: 'user',
+            previous_rank: 1,
+            new_rank: null,
+            disqualified: true,
+            restored: false,
+            verification_state: 'disqualified',
+          },
+          {
+            member_id: 'm_2',
+            subject_id: 'usr_rm_2',
+            subject_type: 'user',
+            previous_rank: 2,
+            new_rank: 1,
+            disqualified: false,
+            restored: false,
+            verification_state: 'verified',
+          },
+        ],
+      },
+      evId,
+    );
+
+    await publishToExchange('room.results_updated', envelope);
+
+    await waitFor(
+      async () =>
+        (await prisma.notification.count({
+          where: { kind: 'room.results_updated', event_id: evId },
+        })) === 2,
+    );
+
+    // Duplicate delivery of the exact same event must remain idempotent
+    await publishToExchange('room.results_updated', envelope);
+    await new Promise((r) => setTimeout(r, 300));
+
+    const rows = await prisma.notification.findMany({
+      where: { kind: 'room.results_updated', event_id: evId },
+      orderBy: { subject_id: 'asc' },
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.subject_id)).toEqual(['usr_rm_1', 'usr_rm_2']);
+  });
 });

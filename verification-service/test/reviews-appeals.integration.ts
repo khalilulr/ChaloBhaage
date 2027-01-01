@@ -57,8 +57,9 @@ describe('Step 2 Integration: reviews, appeals, counter, block, expiry job & con
         .withDatabase('verification_db')
         .withUsername('verification')
         .withPassword('verification_pass')
+        .withStartupTimeout(120_000)
         .start(),
-      new RabbitMQContainer('rabbitmq:3.13-management-alpine').start(),
+      new RabbitMQContainer('rabbitmq:3.13-management-alpine').withStartupTimeout(120_000).start(),
     ]);
 
     pgContainer = pg;
@@ -134,6 +135,7 @@ describe('Step 2 Integration: reviews, appeals, counter, block, expiry job & con
     for (const key of [
       'activity.verified',
       'activity.flagged',
+      'activity.rejected',
       'appeal.resolved',
       'user.levels_blocked.changed',
     ]) {
@@ -598,14 +600,27 @@ describe('Step 2 Integration: reviews, appeals, counter, block, expiry job & con
     });
     expect((unblockEv.envelope.payload as Record<string, unknown>).blocked_until).toBeNull();
 
-    // Confirmed_suspicious must NOT publish activity.verified or activity.flagged
+    // Confirmed_suspicious must NOT publish activity.verified or activity.flagged,
+    // and MUST publish activity.rejected validated against contracts.
     expect(
-      publishedEvents.some((e) =>
-        ['a_blk_1', 'a_blk_2'].includes(
-          String((e.envelope.payload as Record<string, unknown>)?.activity_id ?? ''),
-        ),
+      publishedEvents.some(
+        (e) =>
+          (e.topic === 'activity.verified' || e.topic === 'activity.flagged') &&
+          ['a_blk_1', 'a_blk_2'].includes(
+            String((e.envelope.payload as Record<string, unknown>)?.activity_id ?? ''),
+          ),
       ),
     ).toBe(false);
+
+    const rejectedBlk1 = await waitFor(async () =>
+      publishedEvents.find(
+        (e) =>
+          e.topic === 'activity.rejected' &&
+          (e.envelope.payload as Record<string, unknown>)?.activity_id === 'a_blk_1',
+      ),
+    );
+    expect(contracts.validate('activity.rejected', rejectedBlk1.envelope)).toEqual({ valid: true });
+    expect((rejectedBlk1.envelope.payload as Record<string, unknown>).source).toBe('review');
   });
 
   it('daily block expiry job lifts expired blocks and resets confirmed_count to 0', async () => {

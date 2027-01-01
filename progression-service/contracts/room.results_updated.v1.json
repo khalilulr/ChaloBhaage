@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://chalobhaage.in/contracts/room.results_updated.v1.json",
+  "title": "room.results_updated v1",
+  "description": "Published by room-service when post-finish verification changes room results or ranks.",
+  "type": "object",
+  "required": ["event_id", "type", "version", "occurred_at", "producer", "trace_id", "payload"],
+  "additionalProperties": true,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "const": "room.results_updated" },
+    "version": { "type": "integer", "const": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "const": "room-service" },
+    "trace_id": { "type": "string" },
+    "payload": {
+      "type": "object",
+      "required": ["room_id", "results_version", "reason", "podium_ids", "affected_members"],
+      "additionalProperties": true,
+      "properties": {
+        "room_id": { "type": "string", "minLength": 1 },
+        "results_version": { "type": "integer", "minimum": 1 },
+        "reason": {
+          "type": "string",
+          "enum": ["runner_disqualified", "runner_restored", "ranks_adjusted"]
+        },
+        "trigger_activity_id": { "type": ["string", "null"] },
+        "trigger_subject_id": { "type": ["string", "null"] },
+        "podium_ids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "affected_members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "member_id",
+              "subject_id",
+              "subject_type",
+              "previous_rank",
+              "new_rank",
+              "disqualified",
+              "restored",
+              "verification_state"
+            ],
+            "additionalProperties": true,
+            "properties": {
+              "member_id": { "type": "string", "minLength": 1 },
+              "subject_id": { "type": "string", "minLength": 1 },
+              "subject_type": { "type": "string", "enum": ["guest", "user"] },
+              "previous_rank": { "type": ["integer", "null"], "minimum": 1 },
+              "new_rank": { "type": ["integer", "null"], "minimum": 1 },
+              "disqualified": { "type": "boolean" },
+              "restored": { "type": "boolean" },
+              "verification_state": {
+                "type": "string",
+                "enum": ["verified", "pending", "under_review", "disqualified", "left", "dnf"]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

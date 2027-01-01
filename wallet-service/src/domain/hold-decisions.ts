@@ -252,7 +252,10 @@ export function decideHoldTransition(input: HoldDecisionInput): HoldDecision {
           emit_credited: false,
         };
       }
-      if (existing_hold.state === 'held') {
+      if (
+        existing_hold.state === 'held' ||
+        (existing_hold.state === 'forfeited' && existing_hold.resolution === 'activity_rejected')
+      ) {
         return releaseHoldDecision(existing_hold.amount, 'appeal_overturned');
       }
       return noop(existing_hold.state === 'released' ? 'already_released' : 'already_forfeited');

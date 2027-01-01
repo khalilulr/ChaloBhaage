@@ -3,7 +3,9 @@ import { TemplatesConfig } from '../common/config/templates-config.types';
 export const NOTIFICATION_EVENT_KINDS = [
   'activity.verified',
   'activity.flagged',
+  'activity.rejected',
   'appeal.resolved',
+  'room.results_updated',
   'level.cleared',
   'rank.changed',
   'badge.awarded',
@@ -56,6 +58,16 @@ export type NotificationMappingDecision =
       reason: NotificationSkipReason;
     };
 
+export type NotificationBatchMappingDecision =
+  | {
+      action: 'enqueue';
+      notifications: MappedNotification[];
+    }
+  | {
+      action: 'skip';
+      reason: NotificationSkipReason;
+    };
+
 export function interpolateTemplate(
   template: string,
   vars: Record<string, string | number>,
@@ -76,7 +88,10 @@ function asNonEmptyString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function skip(reason: NotificationSkipReason): NotificationMappingDecision {
+function skip(reason: NotificationSkipReason): {
+  action: 'skip';
+  reason: NotificationSkipReason;
+} {
   return { action: 'skip', reason };
 }
 
@@ -165,6 +180,48 @@ export function mapEventToNotification(
           data,
         },
       });
+    }
+
+    case 'activity.rejected': {
+      if (payload.owner_type === 'guest') {
+        return skip('guest_ineligible');
+      }
+      const ownerId = asNonEmptyString(payload.owner_id);
+      if (!ownerId) {
+        return skip('missing_recipient');
+      }
+
+      const tpl = templatesConfig.templates['activity.rejected'];
+      const activityId = asNonEmptyString(payload.activity_id);
+      const roomId = asNonEmptyString(payload.room_id);
+      // Never include risk_level or review reasoning in push notification.
+      const data: Record<string, string> = { kind: 'activity.rejected' };
+      if (activityId) {
+        data.activity_id = activityId;
+      }
+      if (roomId) {
+        data.room_id = roomId;
+      }
+
+      return enqueue({
+        subject_id: ownerId,
+        subject_type: 'user',
+        kind: 'activity.rejected',
+        event_id: eventId,
+        payload: {
+          title: tpl.title,
+          body: tpl.body,
+          data,
+        },
+      });
+    }
+
+    case 'room.results_updated': {
+      const batch = mapRoomResultsUpdatedNotifications(envelope, templatesConfig);
+      if (batch.action === 'skip') {
+        return batch;
+      }
+      return enqueue(batch.notifications[0]);
     }
 
     case 'appeal.resolved': {
@@ -336,4 +393,95 @@ export function mapEventToNotification(
       });
     }
   }
+}
+
+export function mapRoomResultsUpdatedNotifications(
+  envelope: DomainEventEnvelope,
+  templatesConfig: TemplatesConfig,
+): NotificationBatchMappingDecision {
+  const eventId = asNonEmptyString(envelope.event_id);
+  if (!eventId) {
+    return skip('invalid_payload');
+  }
+  const payload = envelope.payload && typeof envelope.payload === 'object' ? envelope.payload : {};
+  const roomId = asNonEmptyString(payload.room_id);
+  if (!roomId || !Array.isArray(payload.affected_members)) {
+    return skip('invalid_payload');
+  }
+
+  const tpl = templatesConfig.templates['room.results_updated'];
+  const reason = asNonEmptyString(payload.reason);
+  const resultsVersion =
+    typeof payload.results_version === 'number' && Number.isFinite(payload.results_version)
+      ? String(payload.results_version)
+      : null;
+
+  const seenSubjects = new Set<string>();
+  const notifications: MappedNotification[] = [];
+
+  for (const rawMember of payload.affected_members) {
+    if (!rawMember || typeof rawMember !== 'object') {
+      continue;
+    }
+    const member = rawMember as Record<string, unknown>;
+    const subjectId = asNonEmptyString(member.subject_id);
+    if (!subjectId || seenSubjects.has(subjectId)) {
+      continue;
+    }
+    const subjectType: SubjectType = member.subject_type === 'guest' ? 'guest' : 'user';
+    if (subjectType === 'guest') {
+      continue;
+    }
+    seenSubjects.add(subjectId);
+
+    const data: Record<string, string> = {
+      kind: 'room.results_updated',
+      room_id: roomId,
+    };
+    if (resultsVersion) {
+      data.results_version = resultsVersion;
+    }
+    if (reason) {
+      data.reason = reason;
+    }
+    if (typeof member.new_rank === 'number' && Number.isInteger(member.new_rank)) {
+      data.new_rank = String(member.new_rank);
+    }
+    const verificationState = asNonEmptyString(member.verification_state);
+    if (verificationState) {
+      data.verification_state = verificationState;
+    }
+
+    notifications.push({
+      subject_id: subjectId,
+      subject_type: subjectType,
+      kind: 'room.results_updated',
+      event_id: eventId,
+      payload: {
+        title: tpl.title,
+        body: tpl.body,
+        data,
+      },
+    });
+  }
+
+  if (notifications.length === 0) {
+    return skip('missing_recipient');
+  }
+
+  return { action: 'enqueue', notifications };
+}
+
+export function mapEventToNotifications(
+  envelope: DomainEventEnvelope,
+  templatesConfig: TemplatesConfig,
+): NotificationBatchMappingDecision {
+  if (envelope.type === 'room.results_updated') {
+    return mapRoomResultsUpdatedNotifications(envelope, templatesConfig);
+  }
+  const single = mapEventToNotification(envelope, templatesConfig);
+  if (single.action === 'skip') {
+    return single;
+  }
+  return { action: 'enqueue', notifications: [single.notification] };
 }

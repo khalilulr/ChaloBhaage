@@ -166,6 +166,26 @@ export class AppConfig {
     return this.internalApiToken;
   }
 
+  get verificationUrl(): string | null {
+    const raw =
+      this.config.get<string>('VERIFICATION_URL') ??
+      this.config.get<string>('VERIFICATION_SERVICE_URL');
+    if (!raw || raw.trim().length === 0) {
+      return null;
+    }
+    return raw.trim().replace(/\/+$/, '');
+  }
+
+  get verificationToken(): string {
+    const raw =
+      this.config.get<string>('VERIFICATION_TOKEN') ??
+      this.config.get<string>('VERIFICATION_SERVICE_TOKEN');
+    if (raw && raw.trim().length > 0) {
+      return raw.trim();
+    }
+    return this.internalApiToken;
+  }
+
   get publicBaseUrl(): string {
     return this.config.get<string>('PUBLIC_BASE_URL', 'http://localhost:3000').replace(/\/+$/, '');
   }

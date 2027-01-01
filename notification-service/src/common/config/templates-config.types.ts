@@ -9,7 +9,9 @@ export interface TemplatesConfig {
   templates: {
     'activity.verified': TemplateEntry;
     'activity.flagged': TemplateEntry;
+    'activity.rejected': TemplateEntry;
     'appeal.resolved': TemplateEntry;
+    'room.results_updated': TemplateEntry;
     'level.cleared': TemplateEntry;
     'rank.changed': TemplateEntry;
     'badge.awarded': TemplateEntry;

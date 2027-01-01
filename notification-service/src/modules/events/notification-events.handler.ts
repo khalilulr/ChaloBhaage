@@ -4,7 +4,7 @@ import {
   TEMPLATES_CONFIG_PROVIDER,
   TemplatesConfigProvider,
 } from '../../common/config/templates-config.provider';
-import { DomainEventEnvelope, mapEventToNotification } from '../../domain';
+import { DomainEventEnvelope, mapEventToNotifications } from '../../domain';
 import { TransactionHelper } from '../../prisma/transaction.helper';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AccountMergeService } from './account-merge.service';
@@ -29,7 +29,9 @@ export class RetryableEventError extends Error {
 export const CONSUMED_EVENT_TYPES = [
   'activity.verified',
   'activity.flagged',
+  'activity.rejected',
   'appeal.resolved',
+  'room.results_updated',
   'level.cleared',
   'rank.changed',
   'badge.awarded',
@@ -111,14 +113,20 @@ export class NotificationEventsHandler {
       return;
     }
 
-    const decision = mapEventToNotification(envelope, this.templatesProvider.getConfig());
+    if (await this.processedEvents.exists(envelope.event_id)) {
+      return;
+    }
+
+    const decision = mapEventToNotifications(envelope, this.templatesProvider.getConfig());
     if (decision.action === 'skip') {
       await this.processedEvents.markProcessed(envelope.event_id);
       return;
     }
 
     await this.txHelper.runInTransaction(async (tx) => {
-      await this.notificationsService.enqueueNotificationInTx(tx, decision.notification);
+      for (const notification of decision.notifications) {
+        await this.notificationsService.enqueueNotificationInTx(tx, notification);
+      }
       await this.processedEvents.markProcessed(envelope.event_id, tx);
     });
   }

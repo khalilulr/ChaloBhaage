@@ -9,6 +9,7 @@ export const CONTRACT_EVENTS = [
   'account.merge.acked',
   'activity.verified',
   'activity.flagged',
+  'activity.rejected',
   'appeal.resolved',
   'account.merged',
   'subject.deleted',

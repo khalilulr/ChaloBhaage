@@ -219,6 +219,27 @@ describe('decideHoldTransition', () => {
         decideHoldTransition({ trigger, existing_hold: forfeited, already_credited: false }),
       ).toMatchObject({ action: 'noop', reason: 'already_forfeited', write_ledger: false });
     }
+
+    // Holds forfeited by activity_rejected CAN be released once when appeal is overturned
+    const rejectedForfeited = makeHold({
+      state: 'forfeited',
+      amount: 45,
+      resolution: 'activity_rejected',
+    });
+    expect(
+      decideHoldTransition({
+        trigger: { kind: 'appeal_overturned' },
+        existing_hold: rejectedForfeited,
+        already_credited: false,
+      }),
+    ).toEqual({
+      action: 'release_hold',
+      amount: 45,
+      resolution: 'appeal_overturned',
+      write_ledger: true,
+      update_baseline: true,
+      emit_credited: true,
+    });
   });
 
   it('handles admin release/forfeit conflicts and idempotency', () => {
